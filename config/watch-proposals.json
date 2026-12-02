@@ -1,0 +1,258 @@
+[
+  {
+    "name": "Zhihao Jia",
+    "reason": "与陈天奇共同发表自动后端放置工作 Collage，参与 FlexFlow 与 GPU 推理系统。其 X 简介链接到 CMU 个人主页。",
+    "url": "https://www.cs.cmu.edu/~zhihaoj2/",
+    "identities": [
+      ["x", "JiaZhihao"],
+      ["arxiv-author", "Zhihao Jia"]
+    ]
+  },
+  {
+    "name": "Horace He",
+    "reason": "参与 PyTorch、torch.compile 和 GPT-Fast，本人主页列出 X 账号。",
+    "url": "https://horace.io/",
+    "identities": [
+      ["x", "cHHillee"],
+      ["github-user", "Chillee"]
+    ]
+  },
+  {
+    "name": "Lianmin Zheng",
+    "reason": "TVM 原论文与 Ansor 作者，陈天奇的合作作者。本人主页链接公开 X。",
+    "url": "https://lmzheng.net/",
+    "identities": [
+      [
+        "x",
+        "lm_zheng"
+      ],
+      [
+        "github-user",
+        "merrymercy"
+      ],
+      [
+        "arxiv-author",
+        "Lianmin Zheng"
+      ]
+    ]
+  },
+  {
+    "name": "Ziheng Jiang",
+    "reason": "TVM 原论文作者，早期负责图编译。",
+    "url": "https://www.usenix.org/conference/osdi18/presentation/chen",
+    "identities": [
+      [
+        "github-user",
+        "ZihengJiang"
+      ],
+      [
+        "arxiv-author",
+        "Ziheng Jiang"
+      ]
+    ]
+  },
+  {
+    "name": "Thierry Moreau",
+    "reason": "TVM 原论文作者，早期负责硬件栈并参与 VTA。",
+    "url": "https://www.usenix.org/conference/osdi18/presentation/chen",
+    "identities": [
+      [
+        "github-user",
+        "tmoreau89"
+      ],
+      [
+        "arxiv-author",
+        "Thierry Moreau"
+      ]
+    ]
+  },
+  {
+    "name": "Erwei Wang",
+    "reason": "MLIR-AIR 论文第一作者，公开 GitHub 同时涉及 AIR、AIE 和 IREE 后端。",
+    "url": "https://github.com/erwei-xilinx",
+    "identities": [
+      [
+        "github-user",
+        "erwei-xilinx"
+      ],
+      [
+        "arxiv-author",
+        "Erwei Wang"
+      ]
+    ]
+  },
+  {
+    "name": "Samuel Bayliss",
+    "reason": "MLIR-AIR 论文第二作者。",
+    "url": "https://arxiv.org/abs/2510.14871",
+    "identities": [
+      [
+        "arxiv-author",
+        "Samuel Bayliss"
+      ]
+    ]
+  },
+  {
+    "name": "Stephen Neuendorffer",
+    "reason": "MLIR-AIR 论文作者，参与 AMD/Xilinx 基于 MLIR 的 AIE 工具链。",
+    "url": "https://arxiv.org/abs/2510.14871",
+    "identities": [
+      [
+        "arxiv-author",
+        "Stephen Neuendorffer"
+      ]
+    ]
+  },
+  {
+    "name": "MLIR-AIR",
+    "reason": "补齐 AMD NPU 和 Versal AI Engine 编译器的官方仓库。",
+    "url": "https://github.com/Xilinx/mlir-air",
+    "identities": [
+      [
+        "github-repo",
+        "Xilinx/mlir-air"
+      ]
+    ]
+  },
+  {
+    "name": "Kaixin Yang",
+    "reason": "Triton-Ascend 官方维护者。",
+    "url": "https://raw.githubusercontent.com/triton-lang/triton-ascend/main/MAINTAINERS.md",
+    "identities": [
+      [
+        "github-user",
+        "kaixin1976"
+      ]
+    ]
+  },
+  {
+    "name": "Ziqi Hong",
+    "reason": "Triton-Ascend 官方维护者。",
+    "url": "https://raw.githubusercontent.com/triton-lang/triton-ascend/main/MAINTAINERS.md",
+    "identities": [
+      [
+        "github-user",
+        "hongziqi"
+      ]
+    ]
+  },
+  {
+    "name": "Chunli Zhang",
+    "reason": "Triton-Ascend 官方维护者。",
+    "url": "https://raw.githubusercontent.com/triton-lang/triton-ascend/main/MAINTAINERS.md",
+    "identities": [
+      [
+        "github-user",
+        "HEX1A0A"
+      ]
+    ]
+  },
+  {
+    "name": "Triton-Ascend",
+    "reason": "补齐昇腾 Triton 编译后端的官方仓库。",
+    "url": "https://github.com/triton-lang/triton-ascend",
+    "identities": [
+      [
+        "github-repo",
+        "triton-lang/triton-ascend"
+      ]
+    ]
+  },
+  {
+    "name": "Keren Zhou",
+    "reason": "Linear Layouts 共同一作，同时参与 Triton 编译器。",
+    "url": "https://www.jokeren.tech/project/triton/",
+    "identities": [
+      [
+        "github-user",
+        "jokeren"
+      ],
+      [
+        "arxiv-author",
+        "Keren Zhou"
+      ]
+    ]
+  },
+  {
+    "name": "Mario Lezcano-Casado",
+    "reason": "Linear Layouts 共同一作，论文署名 OpenAI。",
+    "url": "https://arxiv.org/abs/2505.23819",
+    "identities": [
+      [
+        "github-user",
+        "lezcano"
+      ],
+      [
+        "arxiv-author",
+        "Mario Lezcano-Casado"
+      ]
+    ]
+  },
+  {
+    "name": "Adam P. Goucher",
+    "reason": "Linear Layouts 共同一作，论文署名 OpenAI。",
+    "url": "https://arxiv.org/abs/2505.23819",
+    "identities": [
+      [
+        "github-user",
+        "apgoucher"
+      ],
+      [
+        "arxiv-author",
+        "Adam Goucher"
+      ]
+    ]
+  },
+  {
+    "name": "Thomas Raoux",
+    "reason": "Linear Layouts 合作者和 Triton 核心维护者。",
+    "url": "https://github.com/ThomasRaoux",
+    "identities": [
+      [
+        "github-user",
+        "ThomasRaoux"
+      ],
+      [
+        "arxiv-author",
+        "Thomas Raoux"
+      ]
+    ]
+  },
+  {
+    "name": "Philippe Tillet",
+    "reason": "Triton 项目作者、核心维护者，也是 Linear Layouts 合作者。",
+    "url": "https://github.com/ptillet",
+    "identities": [
+      [
+        "github-user",
+        "ptillet"
+      ],
+      [
+        "arxiv-author",
+        "Phil Tillet"
+      ]
+    ]
+  },
+  {
+    "name": "Ben Vanik",
+    "reason": "IREE 技术指导委员会成员，参与运行时与编译器接口。",
+    "url": "https://github.com/iree-org/iree/blob/main/CONTRIBUTING.md",
+    "identities": [
+      [
+        "github-user",
+        "benvanik"
+      ]
+    ]
+  },
+  {
+    "name": "Stella Laurenzo",
+    "reason": "IREE 技术指导委员会成员，参与编译器 API 和 Turbine。",
+    "url": "https://github.com/iree-org/iree/blob/main/CONTRIBUTING.md",
+    "identities": [
+      [
+        "github-user",
+        "stellaraccident"
+      ]
+    ]
+  }
+]

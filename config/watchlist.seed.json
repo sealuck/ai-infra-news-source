@@ -1,0 +1,534 @@
+{
+  "targets": [
+    {
+      "id": "niansong-zhang",
+      "kind": "person",
+      "name": "Niansong Zhang",
+      "trackingEnabled": true
+    },
+    {
+      "id": "cornell",
+      "kind": "organization",
+      "name": "Cornell University",
+      "trackingEnabled": true
+    },
+    {
+      "id": "cornell-csl",
+      "kind": "team",
+      "name": "Cornell Computer Systems Laboratory",
+      "trackingEnabled": true
+    },
+    {
+      "id": "allo",
+      "kind": "project",
+      "name": "Allo",
+      "trackingEnabled": true
+    },
+    {
+      "id": "pytorch",
+      "kind": "organization",
+      "name": "PyTorch",
+      "trackingEnabled": true
+    },
+    {
+      "id": "helion",
+      "kind": "project",
+      "name": "Helion",
+      "trackingEnabled": true
+    },
+    {
+      "id": "wllama",
+      "kind": "project",
+      "name": "wllama",
+      "trackingEnabled": true
+    },
+    {
+      "id": "ngxson",
+      "kind": "person",
+      "name": "Xuan-Son Nguyen",
+      "trackingEnabled": true
+    },
+    {
+      "id": "llama-cpp",
+      "kind": "project",
+      "name": "llama.cpp",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tvm",
+      "kind": "project",
+      "name": "Apache TVM",
+      "trackingEnabled": true
+    },
+    {
+      "id": "iree",
+      "kind": "project",
+      "name": "IREE",
+      "trackingEnabled": true
+    },
+    {
+      "id": "vllm",
+      "kind": "project",
+      "name": "vLLM",
+      "trackingEnabled": true
+    },
+    {
+      "id": "sglang",
+      "kind": "project",
+      "name": "SGLang",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tvm-ffi",
+      "kind": "project",
+      "name": "TVM-FFI",
+      "trackingEnabled": true
+    },
+    {
+      "id": "iree-turbine",
+      "kind": "project",
+      "name": "IREE Turbine",
+      "trackingEnabled": true
+    },
+    {
+      "id": "llvm",
+      "kind": "project",
+      "name": "LLVM / MLIR",
+      "trackingEnabled": true
+    },
+    {
+      "id": "openxla",
+      "kind": "project",
+      "name": "OpenXLA",
+      "trackingEnabled": true
+    },
+    {
+      "id": "stablehlo",
+      "kind": "project",
+      "name": "StableHLO",
+      "trackingEnabled": true
+    },
+    {
+      "id": "triton",
+      "kind": "project",
+      "name": "Triton",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tilelang",
+      "kind": "project",
+      "name": "TileLang",
+      "trackingEnabled": true
+    },
+    {
+      "id": "jax",
+      "kind": "project",
+      "name": "JAX",
+      "trackingEnabled": true
+    },
+    {
+      "id": "flashinfer",
+      "kind": "project",
+      "name": "FlashInfer",
+      "trackingEnabled": true
+    },
+    {
+      "id": "flashattention",
+      "kind": "project",
+      "name": "FlashAttention",
+      "trackingEnabled": true
+    },
+    {
+      "id": "cutlass",
+      "kind": "project",
+      "name": "CUTLASS / CuTe DSL",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tensorrt-llm",
+      "kind": "project",
+      "name": "TensorRT-LLM",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tensorrt",
+      "kind": "project",
+      "name": "TensorRT",
+      "trackingEnabled": true
+    },
+    {
+      "id": "aiter",
+      "kind": "project",
+      "name": "ROCm AITER",
+      "trackingEnabled": true
+    },
+    {
+      "id": "mlx",
+      "kind": "project",
+      "name": "MLX",
+      "trackingEnabled": true
+    },
+    {
+      "id": "dynamo",
+      "kind": "project",
+      "name": "NVIDIA Dynamo",
+      "trackingEnabled": true
+    },
+    {
+      "id": "onnxruntime",
+      "kind": "project",
+      "name": "ONNX Runtime",
+      "trackingEnabled": true
+    },
+    {
+      "id": "pypto",
+      "kind": "project",
+      "name": "PyPTO",
+      "trackingEnabled": true
+    },
+    {
+      "id": "tianqi-chen",
+      "kind": "person",
+      "name": "Tianqi Chen",
+      "trackingEnabled": true
+    },
+    {
+      "id": "woosuk-kwon",
+      "kind": "person",
+      "name": "Woosuk Kwon",
+      "trackingEnabled": true
+    },
+    {
+      "id": "simon-mo",
+      "kind": "person",
+      "name": "Simon Mo",
+      "trackingEnabled": true
+    },
+    {
+      "id": "ggerganov",
+      "kind": "person",
+      "name": "Georgi Gerganov",
+      "trackingEnabled": true
+    },
+    {
+      "id": "inclusionai",
+      "kind": "organization",
+      "name": "inclusionAI",
+      "trackingEnabled": true
+    },
+    {
+      "id": "microsoft-ai",
+      "kind": "organization",
+      "name": "Microsoft AI",
+      "trackingEnabled": true
+    },
+    {
+      "id": "nvidia",
+      "kind": "organization",
+      "name": "NVIDIA",
+      "trackingEnabled": true
+    },
+    {
+      "id": "amd",
+      "kind": "organization",
+      "name": "AMD",
+      "trackingEnabled": true
+    }
+  ],
+  "identifiers": [
+    {
+      "targetId": "niansong-zhang",
+      "namespace": "orcid",
+      "value": "0000-0002-2850-0176",
+      "sourceUrl": "https://orcid.org/0000-0002-2850-0176"
+    },
+    {
+      "targetId": "niansong-zhang",
+      "namespace": "github-user",
+      "value": "zzzdavid",
+      "sourceUrl": "https://github.com/zzzDavid"
+    },
+    {
+      "targetId": "niansong-zhang",
+      "namespace": "x",
+      "value": "niansong_zhang",
+      "sourceUrl": "https://github.com/zzzDavid"
+    },
+    {
+      "targetId": "allo",
+      "namespace": "github-repo",
+      "value": "cornell-zhang/allo",
+      "sourceUrl": "https://github.com/cornell-zhang/allo"
+    },
+    {
+      "targetId": "helion",
+      "namespace": "github-repo",
+      "value": "pytorch/helion",
+      "sourceUrl": "https://github.com/pytorch/helion"
+    },
+    {
+      "targetId": "wllama",
+      "namespace": "github-repo",
+      "value": "ngxson/wllama",
+      "sourceUrl": "https://github.com/ngxson/wllama"
+    },
+    {
+      "targetId": "ngxson",
+      "namespace": "x",
+      "value": "ngxson",
+      "sourceUrl": "https://x.com/ngxson"
+    },
+    {
+      "targetId": "llama-cpp",
+      "namespace": "github-repo",
+      "value": "ggml-org/llama.cpp",
+      "sourceUrl": "https://github.com/ggml-org/llama.cpp"
+    },
+    {
+      "targetId": "tvm",
+      "namespace": "github-repo",
+      "value": "apache/tvm",
+      "sourceUrl": "https://github.com/apache/tvm"
+    },
+    {
+      "targetId": "iree",
+      "namespace": "github-repo",
+      "value": "iree-org/iree",
+      "sourceUrl": "https://github.com/iree-org/iree"
+    },
+    {
+      "targetId": "vllm",
+      "namespace": "github-repo",
+      "value": "vllm-project/vllm",
+      "sourceUrl": "https://github.com/vllm-project/vllm"
+    },
+    {
+      "targetId": "sglang",
+      "namespace": "github-repo",
+      "value": "sgl-project/sglang",
+      "sourceUrl": "https://github.com/sgl-project/sglang"
+    },
+    {
+      "targetId": "tvm-ffi",
+      "namespace": "github-repo",
+      "value": "apache/tvm-ffi",
+      "sourceUrl": "https://github.com/apache/tvm-ffi"
+    },
+    {
+      "targetId": "iree-turbine",
+      "namespace": "github-repo",
+      "value": "iree-org/iree-turbine",
+      "sourceUrl": "https://github.com/iree-org/iree-turbine"
+    },
+    {
+      "targetId": "llvm",
+      "namespace": "github-repo",
+      "value": "llvm/llvm-project",
+      "sourceUrl": "https://github.com/llvm/llvm-project"
+    },
+    {
+      "targetId": "openxla",
+      "namespace": "github-repo",
+      "value": "openxla/xla",
+      "sourceUrl": "https://github.com/openxla/xla"
+    },
+    {
+      "targetId": "stablehlo",
+      "namespace": "github-repo",
+      "value": "openxla/stablehlo",
+      "sourceUrl": "https://github.com/openxla/stablehlo"
+    },
+    {
+      "targetId": "triton",
+      "namespace": "github-repo",
+      "value": "triton-lang/triton",
+      "sourceUrl": "https://github.com/triton-lang/triton"
+    },
+    {
+      "targetId": "tilelang",
+      "namespace": "github-repo",
+      "value": "tile-ai/tilelang",
+      "sourceUrl": "https://github.com/tile-ai/tilelang"
+    },
+    {
+      "targetId": "jax",
+      "namespace": "github-repo",
+      "value": "jax-ml/jax",
+      "sourceUrl": "https://github.com/jax-ml/jax"
+    },
+    {
+      "targetId": "flashinfer",
+      "namespace": "github-repo",
+      "value": "flashinfer-ai/flashinfer",
+      "sourceUrl": "https://github.com/flashinfer-ai/flashinfer"
+    },
+    {
+      "targetId": "flashattention",
+      "namespace": "github-repo",
+      "value": "Dao-AILab/flash-attention",
+      "sourceUrl": "https://github.com/Dao-AILab/flash-attention"
+    },
+    {
+      "targetId": "cutlass",
+      "namespace": "github-repo",
+      "value": "NVIDIA/cutlass",
+      "sourceUrl": "https://github.com/NVIDIA/cutlass"
+    },
+    {
+      "targetId": "tensorrt-llm",
+      "namespace": "github-repo",
+      "value": "NVIDIA/TensorRT-LLM",
+      "sourceUrl": "https://github.com/NVIDIA/TensorRT-LLM"
+    },
+    {
+      "targetId": "tensorrt",
+      "namespace": "github-repo",
+      "value": "NVIDIA/TensorRT",
+      "sourceUrl": "https://github.com/NVIDIA/TensorRT"
+    },
+    {
+      "targetId": "aiter",
+      "namespace": "github-repo",
+      "value": "ROCm/aiter",
+      "sourceUrl": "https://github.com/ROCm/aiter"
+    },
+    {
+      "targetId": "mlx",
+      "namespace": "github-repo",
+      "value": "ml-explore/mlx",
+      "sourceUrl": "https://github.com/ml-explore/mlx"
+    },
+    {
+      "targetId": "dynamo",
+      "namespace": "github-repo",
+      "value": "ai-dynamo/dynamo",
+      "sourceUrl": "https://github.com/ai-dynamo/dynamo"
+    },
+    {
+      "targetId": "onnxruntime",
+      "namespace": "github-repo",
+      "value": "microsoft/onnxruntime",
+      "sourceUrl": "https://github.com/microsoft/onnxruntime"
+    },
+    {
+      "targetId": "pypto",
+      "namespace": "github-repo",
+      "value": "hw-native-sys/pypto",
+      "sourceUrl": "https://github.com/hw-native-sys/pypto"
+    },
+    {
+      "targetId": "pytorch",
+      "namespace": "github-repo",
+      "value": "pytorch/pytorch",
+      "sourceUrl": "https://github.com/pytorch/pytorch"
+    },
+    {
+      "targetId": "tianqi-chen",
+      "namespace": "x",
+      "value": "tqchenml",
+      "sourceUrl": "https://tqchen.com/"
+    },
+    {
+      "targetId": "woosuk-kwon",
+      "namespace": "x",
+      "value": "woosuk_k",
+      "sourceUrl": "https://woosuk.ai/"
+    },
+    {
+      "targetId": "simon-mo",
+      "namespace": "x",
+      "value": "simon_mo_",
+      "sourceUrl": "https://x.com/simon_mo_"
+    },
+    {
+      "targetId": "ggerganov",
+      "namespace": "x",
+      "value": "ggerganov",
+      "sourceUrl": "https://github.com/ggerganov"
+    },
+    {
+      "targetId": "vllm",
+      "namespace": "x",
+      "value": "vllm_project",
+      "sourceUrl": "https://vllm.ai/"
+    },
+    {
+      "targetId": "sglang",
+      "namespace": "x",
+      "value": "sgl_project",
+      "sourceUrl": "https://sgl-project.github.io/"
+    },
+    {
+      "targetId": "inclusionai",
+      "namespace": "x",
+      "value": "AntLingAGI",
+      "sourceUrl": "https://x.com/AntLingAGI"
+    },
+    {
+      "targetId": "microsoft-ai",
+      "namespace": "x",
+      "value": "MicrosoftAI",
+      "sourceUrl": "https://microsoft.ai/"
+    },
+    {
+      "targetId": "nvidia",
+      "namespace": "x",
+      "value": "NVIDIAAI",
+      "sourceUrl": "https://x.com/NVIDIAAI"
+    },
+    {
+      "targetId": "amd",
+      "namespace": "x",
+      "value": "AMD",
+      "sourceUrl": "https://www.amd.com/"
+    },
+    {
+      "targetId": "niansong-zhang",
+      "namespace": "arxiv-author",
+      "value": "Niansong Zhang",
+      "sourceUrl": "https://www.zzzdavid.tech/"
+    }
+  ],
+  "relations": [
+    {
+      "id": "niansong-cornell",
+      "fromTargetId": "niansong-zhang",
+      "toTargetId": "cornell",
+      "kind": "affiliation",
+      "role": "student",
+      "sourceUrl": "https://www.zzzdavid.tech/"
+    },
+    {
+      "id": "niansong-csl",
+      "fromTargetId": "niansong-zhang",
+      "toTargetId": "cornell-csl",
+      "kind": "affiliation",
+      "role": "researcher",
+      "sourceUrl": "https://www.zzzdavid.tech/"
+    },
+    {
+      "id": "csl-cornell",
+      "fromTargetId": "cornell-csl",
+      "toTargetId": "cornell",
+      "kind": "part_of",
+      "role": "",
+      "sourceUrl": "https://www.csl.cornell.edu/"
+    },
+    {
+      "id": "niansong-allo",
+      "fromTargetId": "niansong-zhang",
+      "toTargetId": "allo",
+      "kind": "participation",
+      "role": "co-first author",
+      "sourceUrl": "https://doi.org/10.1145/3656401"
+    },
+    {
+      "id": "helion-pytorch",
+      "fromTargetId": "helion",
+      "toTargetId": "pytorch",
+      "kind": "part_of",
+      "role": "",
+      "sourceUrl": "https://github.com/pytorch/helion"
+    }
+  ]
+}

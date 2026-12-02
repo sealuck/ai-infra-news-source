@@ -1,0 +1,76 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "manifestHash", "policyHash", "paperPolicyHash", "entries"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "enum": [2] },
+    "manifestHash": { "type": "string" },
+    "policyHash": { "type": "string" },
+    "paperPolicyHash": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["primary", "references", "eventKind", "eventId", "topicId", "title", "reasonToRead", "summary"],
+        "properties": {
+          "primary": { "type": "string" },
+          "references": { "type": "array", "items": { "type": "string" } },
+          "eventKind": { "type": "string", "enum": ["paper", "release", "technical_update"] },
+          "eventId": { "type": "string" },
+          "topicId": { "type": "string" },
+          "title": { "type": "string" },
+          "reasonToRead": { "type": "string" },
+          "summary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["digest", "background", "authorBackground", "problem", "approach", "contributions", "results", "versionDelta", "abstractTranslation", "researchLinks"],
+            "properties": {
+              "digest": { "type": "string" },
+              "projects": { "type": "array", "items": { "type": "string" } },
+              "background": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["authors", "affiliations"],
+                "properties": {
+                  "authors": { "type": "array", "items": { "type": "string" } },
+                  "affiliations": { "type": "array", "items": { "type": "string" } }
+                }
+              },
+              "authorBackground": { "type": "string" },
+              "abstractTranslation": { "type": "string" },
+              "researchLinks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["label", "url"],
+                  "properties": {
+                    "label": { "type": "string" },
+                    "url": { "type": "string" }
+                  }
+                }
+              },
+              "problem": { "type": "string" },
+              "approach": { "type": "string" },
+              "contributions": { "type": "array", "items": { "type": "string" } },
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["result", "conditions"],
+                  "properties": {
+                    "result": { "type": "string" },
+                    "conditions": { "type": "string" }
+                  }
+                }
+              },
+              "versionDelta": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

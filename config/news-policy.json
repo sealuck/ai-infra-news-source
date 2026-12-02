@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "rules": [
+    { "id": "automated-build", "sources": ["github-release"], "pattern": "^(?:b\\d+|(?:nightly|daily)[-_ ]?\\d*)$", "reason": "逐提交构建或例行夜间构建" },
+    { "id": "maintenance", "sources": ["github-pr", "github-release"], "pattern": "^(?:\\[[^\\]]+\\]\\s*)*(?:(?:ci|tests?|docs?|style|chore|refactor|build|cmake)(?:\\([^)]*\\))?\\s*[: ]|(?:update|bump|integrate)\\b.{0,60}\\b(?:dependency|dependencies|submodule|llvm|version pin)\\b|replace\\b.{0,100}\\b(?:shorthand|backend lists)\\b)|\\b(?:fix typo|remove .{0,50}warning|test configuration)\\b", "reason": "构建、测试、文档、重构或依赖维护" },
+    { "id": "ordinary-fix", "sources": ["github-pr", "github-release"], "pattern": "^(?:\\[[^\\]]+\\]\\s*)*fix(?:es)?\\b", "unlessMeasuredPerformance": true, "reason": "普通修复，未提供可核实的性能进展" }
+  ],
+  "materialTitle": "\\b(?:compiler|lowering|runtime|inference|serving|gemm|moe|mlir|npu|tpu|kernel|pipeline|pipelining|fusion|fused|megakernel|mpmd|pallas|throughput|latency|speedup|performance|accelerat\\w*|optimi\\w*|vectoriz\\w*|support|introduc\\w*|implement\\w*|enable|launch|open.?source)\\b|kv[ -]?cache|\\[(?:feat|perf)\\]",
+  "performanceMeasure": "(?:\\d+(?:\\.\\d+)?\\s*(?:%|×|x\\b|us\\b|μs|ms\\b|tokens?\\/s)|\\d+(?:\\.\\d+)?\\s*(?:to|→|->)\\s*\\d+(?:\\.\\d+)?)"
+}

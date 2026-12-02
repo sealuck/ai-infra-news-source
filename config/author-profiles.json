@@ -1,0 +1,19 @@
+{
+  "profiles": [
+    {
+      "targetId": "niansong-zhang",
+      "name": "Niansong Zhang",
+      "organizationId": "cornell",
+      "organization": "Cornell University",
+      "home": "https://www.zzzdavid.tech/",
+      "organizationUrl": "https://zhang.ece.cornell.edu/index.html",
+      "representativeWorks": [
+        {
+          "arxivId": "2404.04815",
+          "role": "共同一作",
+          "roleUrl": "https://arxiv.org/html/2404.04815"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "titles": {
+    "github.com/apache/tvm/pull/21005": "Apache TVM · WebGPU 非阻塞提交",
+    "github.com/apache/tvm/pull/21007": "Apache TVM · KV 缓存增量检查点",
+    "github.com/iree-org/iree/pull/25299": "IREE · 按绑定字节数限制算子融合",
+    "github.com/hw-native-sys/pypto/pull/3508": "PyPTO · Vector helper 直接读取 FIFO 接收槽",
+    "github.com/openxla/xla/pull/53099": "OpenXLA · IFRT 编译与加载分离",
+    "github.com/openxla/xla/pull/53127": "OpenXLA · ragged-dot 的 Triton/XTile 后端",
+    "github.com/openxla/xla/pull/53482": "OpenXLA · CUDA 显存导出 dma-buf",
+    "github.com/ggml-org/llama.cpp/pull/26348": "llama.cpp · Q2_0 VNNI 实现与基准",
+    "github.com/ggml-org/llama.cpp/pull/32342": "llama.cpp · Gemma 4 多序列 prefill 优化",
+    "github.com/ggml-org/llama.cpp/pull/32413": "llama.cpp · 语音合成模型接入",
+    "github.com/ggml-org/llama.cpp/pull/32491": "llama.cpp · Hibiki 流式语音翻译",
+    "github.com/ggml-org/llama.cpp/pull/32686": "llama.cpp · Adreno 850 量化矩阵乘",
+    "github.com/ggml-org/llama.cpp/pull/32694": "llama.cpp · Inkling 2 Mini 支持",
+    "github.com/ggml-org/llama.cpp/pull/29307": "llama.cpp · 长输出工具调用解析基准",
+    "github.com/sgl-project/sglang/pull/50469": "SGLang · HiCache 写回调度与 A/B 测试",
+    "github.com/sgl-project/sglang/pull/50968": "SGLang · 昇腾 DSA 尾部状态传输",
+    "github.com/sgl-project/sglang/pull/51957": "SGLang · 根据积压调整最短 prefill 优先策略",
+    "github.com/vllm-project/vllm/pull/67377": "vLLM · MI355X 上的 DeepSeek-V4.1-Flash 优化",
+    "github.com/vllm-project/vllm/pull/69065": "vLLM · 16 位 GDN 状态多 token 解码",
+    "github.com/vllm-project/vllm/pull/69168": "vLLM · Inkling 2 Mini 的 RTX 5090 基准",
+    "github.com/flashinfer-ai/flashinfer/pull/9807": "FlashInfer · FP8 MLA 解码减少 split-KV",
+    "github.com/pytorch/helion/blob/main/helion/_compiler/compile_environment.py": "Helion · 编译环境实现",
+    "cerebras.ai/blog/high-level-code-wafer-scale-performance": "Cerebras · Tungsten 与 Aviary 介绍",
+    "labs.cerebras.ai/getting-started": "Cerebras · Labs SDK 入门",
+    "blogs.windows.com/msedgedev/2026/11/19/hybrid-intelligence-on-the-web-introducing-aion-instruct-and-prompt-api-in-microsoft-edge": "Microsoft Edge · Aion Instruct 与 Prompt API",
+    "blog.cloudflare.com/open-clairic": "Cloudflare · Clairic 模型发布",
+    "openai.com/index/advancing-chip-design-with-our-models": "OpenAI · 用模型优化 AMD 芯片 RTL",
+    "alibabacloud.com/en/press-room/alibaba-unveils-qwen4-max": "阿里云 · Qwen4-Max 发布",
+    "huggingface.co/blog/RadixArk/daisyrose-27b-pushing-the-frontier-of-post-trainin": "RadixArk · DaisyRose-27B 与 Miles 后训练",
+    "huggingface.co/blog/ggml-org/llama-cpp-v1": "llama.cpp 与 ggml 1.0 发布说明",
+    "arxiv.org/html/2611.17048v1": "AURA 2.0 论文",
+    "github.com/pytorch/helion/pull/4480": "Helion/Pallas · 跨组流水实现",
+    "github.com/pytorch/helion/pull/4481": "Helion/Pallas · 跨组预取深度"
+  },
+  "internal": [
+    "https://example.invalid/internal-digest"
+  ],
+  "editionContext": {
+    "arxiv:2611.23848": [
+      "https://x.com/simon_mo_/status/2123519695286575582"
+    ],
+    "arxiv:2611.26106": [
+      "https://arxiv.org/abs/2611.25636",
+      "https://x.com/ngxson/status/2124292964230857092"
+    ]
+  }
+}

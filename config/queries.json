@@ -1,0 +1,71 @@
+{
+  "arxivCategories": [
+    "cs.PL",
+    "cs.DC",
+    "cs.AR",
+    "cs.PF",
+    "cs.AI",
+    "cs.LG",
+    "cs.SE",
+    "cs.CR"
+  ],
+  "topics": {
+    "compiler/codegen": [
+      "kernel code generation"
+    ],
+    "compiler/graph": [
+      "graph compiler",
+      "operator fusion"
+    ],
+    "compiler/scheduling": [
+      "tile scheduling",
+      "software pipelining"
+    ],
+    "compiler/lowering": [
+      "MLIR lowering",
+      "NPU compiler",
+      "PIM compilation"
+    ],
+    "compiler/verification": [
+      "kernel verification"
+    ],
+    "compiler/agent-tuning": [
+      "agentic kernel optimization",
+      "autotuning"
+    ],
+    "distributed/overlap": [
+      "communication-computation overlap",
+      "collective scheduling",
+      "all-to-all"
+    ]
+  },
+  "daily": {
+    "releaseRepositories": [],
+    "mirrors": [
+      "https://www.teapaw.org",
+      "https://nitter.tiekoetter.com"
+    ],
+    "feeds": [
+      {
+        "name": "OpenAI",
+        "url": "https://openai.com/news/rss.xml"
+      },
+      {
+        "name": "AWS Machine Learning",
+        "url": "https://aws.amazon.com/blogs/machine-learning/feed/"
+      },
+      {
+        "name": "NVIDIA Technical Blog",
+        "url": "https://developer.nvidia.com/blog/feed/"
+      }
+    ],
+    "modelPublishers": [
+      "inclusionAI",
+      "Qwen",
+      "deepseek-ai",
+      "moonshotai",
+      "zai-org",
+      "MiniMaxAI"
+    ]
+  }
+}

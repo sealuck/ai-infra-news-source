@@ -1,0 +1,38 @@
+/** @param {string} value */
+export function folded(value) {
+  return value.normalize('NFKC').toLocaleLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+/** @param {string} a @param {string} b */
+function near(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const edits = [...a].flatMap((character, i) => character !== b[i] ? [i] : []);
+    return edits.length === 1 || (edits.length === 2 && edits[1] === edits[0] + 1
+      && a[edits[0]] === b[edits[1]] && a[edits[1]] === b[edits[0]]);
+  }
+  const [long, short] = a.length > b.length ? [a, b] : [b, a];
+  const index = [...short].findIndex((character, i) => character !== long[i]);
+  return index < 0 || long.slice(index + 1) === short.slice(index);
+}
+
+/** @param {string} query @param {string} title @param {string} content @returns {number} */
+export function searchScore(query, title, content) {
+  const q = folded(query);
+  if (!q) return 0;
+  const heading = folded(title);
+  const text = folded(content);
+  const score = (term) => {
+    if (heading.includes(term)) return 5;
+    if (text.includes(term)) return 3;
+    if (/^[a-z][a-z0-9-]{3,}$/i.test(term)) {
+      if (heading.match(/[a-z][a-z0-9-]{2,}/g)?.some(word => near(term, word))) return 2;
+      if (text.match(/[a-z][a-z0-9-]{2,}/g)?.some(word => near(term, word))) return 1;
+    }
+    return 0;
+  };
+  const terms = q.split(' ').map(score);
+  if (terms.includes(0)) return -1;
+  return terms.reduce((sum, points) => sum + points, 0);
+}

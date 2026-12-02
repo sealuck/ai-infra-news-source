@@ -1,0 +1,44 @@
+{
+  "tenon": {
+    "source": "https://arxiv.org/abs/2611.25636"
+  },
+  "helion": {
+    "merged_at": "2026-11-23T00:42:19Z",
+    "title": "[metal] Build MPP's computed matmul operands in registers",
+    "html_url": "https://github.com/pytorch/helion/pull/4593"
+  },
+  "wllamaNpm": {
+    "v4": "2026-11-22T18:57:34.916Z"
+  },
+  "wllamaRelease": {
+    "published_at": "2026-11-22T19:11:56Z",
+    "tag_name": "4.0.0",
+    "html_url": "https://github.com/ngxson/wllama/releases/tag/4.0.0"
+  },
+  "wllamaPost": {
+    "utc": "Sun Nov 22 19:10:08 +0000 2026",
+    "text": "wllama v4.0.0 is out!\n\nUp to 2.8x faster on Chrome, support video input and full-duplex realtime audio\n\nHybrid CPU + WebGPU support on Chrome and Firefox, allow using bigger models!",
+    "source": "https://api.fxtwitter.com/ngxson/status/2124581211280404803",
+    "url": "https://x.com/ngxson/status/2124581211280404803"
+  },
+  "wllamaFollowup": {
+    "utc": "Sun Nov 22 19:19:11 +0000 2026",
+    "text": "v4.0.0 uses wasm mem32 instead of mem64. This may sound like a weird choice at first, but that's because mem32 is up to 22% faster 🤯\n\nTo circumvent the limitation of 4GB heap size, I split the wasm runtime into different instances and link them up using RPC",
+    "source": "https://api.fxtwitter.com/ngxson/status/2124583489160819193",
+    "url": "https://x.com/ngxson/status/2124583489160819193"
+  },
+  "llamaPr": {
+    "merged_at": "2026-11-22T17:36:04Z",
+    "title": "chat : implement token aware parsing",
+    "source": "https://api.github.com/repos/ggml-org/llama.cpp/pulls/29307",
+    "url": "https://github.com/ggml-org/llama.cpp/pull/29307"
+  },
+  "llamaRelease": {
+    "published_at": "2026-11-23T00:49:23Z",
+    "tag_name": "b12638",
+    "html_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b12638"
+  },
+  "2026-11-23-coverage-0": {
+    "error": "Response status code does not indicate success: 404 (Not Found)."
+  }
+}

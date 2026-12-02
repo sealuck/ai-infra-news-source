@@ -1,0 +1,97 @@
+[
+  {
+    "id": "compiler",
+    "parentId": null,
+    "label": "编译器"
+  },
+  {
+    "id": "compiler/mlir",
+    "parentId": "compiler",
+    "label": "MLIR 与 Dialect"
+  },
+  {
+    "id": "compiler/codegen",
+    "parentId": "compiler",
+    "label": "算子代码生成"
+  },
+  {
+    "id": "compiler/layout",
+    "parentId": "compiler",
+    "label": "张量布局与布局代数"
+  },
+  {
+    "id": "compiler/graph",
+    "parentId": "compiler",
+    "label": "图编译与融合"
+  },
+  {
+    "id": "compiler/scheduling",
+    "parentId": "compiler",
+    "label": "调度与流水"
+  },
+  {
+    "id": "compiler/lowering",
+    "parentId": "compiler",
+    "label": "异构后端与 lowering"
+  },
+  {
+    "id": "compiler/verification",
+    "parentId": "compiler",
+    "label": "编译正确性验证"
+  },
+  {
+    "id": "runtime",
+    "parentId": null,
+    "label": "推理运行时"
+  },
+  {
+    "id": "runtime/browser",
+    "parentId": "runtime",
+    "label": "浏览器推理"
+  },
+  {
+    "id": "runtime/serving",
+    "parentId": "runtime",
+    "label": "服务与调度"
+  },
+  {
+    "id": "distributed",
+    "parentId": null,
+    "label": "分布式与通信"
+  },
+  {
+    "id": "distributed/overlap",
+    "parentId": "distributed",
+    "label": "计算通信重叠"
+  },
+  {
+    "id": "hardware",
+    "parentId": null,
+    "label": "硬件与后端"
+  },
+  {
+    "id": "models",
+    "parentId": null,
+    "label": "模型"
+  },
+  {
+    "id": "infra",
+    "parentId": null,
+    "label": "AI infra"
+  },
+  {
+    "id": "compiler/agent-tuning",
+    "parentId": "compiler",
+    "label": "Agent 算子生成与调优"
+  },
+  {
+    "id": "compiler/triton-tuning",
+    "parentId": "compiler",
+    "label": "Triton 算子调优"
+  },
+  {
+    "id": "compiler/lowering/pim",
+    "parentId": "compiler/lowering",
+    "label": "近存与存内计算"
+  }
+]

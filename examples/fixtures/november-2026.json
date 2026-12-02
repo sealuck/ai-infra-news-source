@@ -1,0 +1,266 @@
+{
+  "id": "november-2026",
+  "records": {
+    "tenon": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "tenon"
+      ],
+      "source": "arxiv",
+      "externalId": "2611.25636",
+      "scope": "arxiv:authors",
+      "url": "https://arxiv.org/abs/2611.25636",
+      "timestampField": null,
+      "revisionKey": "v1",
+      "submittedUtc": "2026-11-19T07:23:03Z"
+    },
+    "helion": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "helion"
+      ],
+      "source": "github-pr",
+      "externalId": "pytorch/helion#4593",
+      "scope": "pytorch/helion",
+      "url": "https://github.com/pytorch/helion/pull/4593",
+      "timestampField": "merged_at"
+    },
+    "wllamaNpm": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "wllamaNpm"
+      ],
+      "source": "npm",
+      "externalId": "@wllama/wllama",
+      "scope": "@wllama/wllama",
+      "url": "https://www.npmjs.com/package/@wllama/wllama/v/4.0.0",
+      "timestampField": "v4",
+      "revisionKey": "4.0.0"
+    },
+    "wllamaRelease": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "wllamaRelease"
+      ],
+      "source": "github-release",
+      "externalId": "ngxson/wllama",
+      "scope": "ngxson/wllama",
+      "url": "https://github.com/ngxson/wllama/releases/tag/4.0.0",
+      "timestampField": "published_at",
+      "revisionKey": "4.0.0"
+    },
+    "wllamaPost": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "wllamaPost"
+      ],
+      "source": "x",
+      "externalId": "2124581211280404803",
+      "scope": "ngxson",
+      "url": "https://x.com/ngxson/status/2124581211280404803",
+      "timestampField": "utc"
+    },
+    "wllamaFollowup": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "wllamaFollowup"
+      ],
+      "source": "x",
+      "externalId": "2124583489160819193",
+      "scope": "ngxson",
+      "url": "https://x.com/ngxson/status/2124583489160819193",
+      "timestampField": "utc"
+    },
+    "llamaPr": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "llamaPr"
+      ],
+      "source": "github-pr",
+      "externalId": "ggml-org/llama.cpp#29307",
+      "scope": "ggml-org/llama.cpp",
+      "url": "https://github.com/ggml-org/llama.cpp/pull/29307",
+      "timestampField": "merged_at"
+    },
+    "llamaRelease": {
+      "file": "examples/fixtures/november-captures.json",
+      "select": [
+        "llamaRelease"
+      ],
+      "source": "github-release",
+      "externalId": "ggml-org/llama.cpp",
+      "scope": "ggml-org/llama.cpp",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/tag/b12638",
+      "timestampField": "published_at",
+      "revisionKey": "b12638"
+    }
+  },
+  "issues": {
+    "2026-11-23": {
+      "observedAt": "2026-11-23T01:15:00Z",
+      "captures": [
+        "tenon",
+        "helion",
+        "wllamaNpm",
+        "wllamaRelease",
+        "wllamaPost",
+        "wllamaRelease",
+        "llamaPr",
+        "llamaRelease"
+      ],
+      "coverage": [
+        {
+          "source": "github-release",
+          "scope": "ngxson/wllama/tag/v4.0.0",
+          "status": "failed",
+          "file": "examples/fixtures/november-captures.json",
+          "select": [
+            "2026-11-23-coverage-0"
+          ],
+          "errorField": "error"
+        }
+      ],
+      "decisions": [
+        {
+          "kind": "new_event",
+          "eventId": "helion-metal-register-matmul",
+          "eventKind": "technical_update",
+          "revisionKey": "initial",
+          "topicId": "compiler/codegen",
+          "title": "Helion 将 Metal 矩阵乘操作数构建移到寄存器",
+          "reasonToRead": "Metal 代码生成的上游改动",
+          "evidence": [
+            "helion"
+          ],
+          "summary": {
+            "change": "在寄存器中构建计算得到的矩阵乘操作数。",
+            "results": []
+          },
+          "targets": [
+            {
+              "id": "helion",
+              "role": "project"
+            },
+            {
+              "id": "pytorch",
+              "role": "organization"
+            }
+          ]
+        },
+        {
+          "kind": "new_event",
+          "eventId": "wllama-4",
+          "eventKind": "release",
+          "revisionKey": "initial",
+          "topicId": "runtime/browser",
+          "title": "wllama 4.0.0 发布",
+          "reasonToRead": "WebAssembly 与 WebGPU 浏览器推理进展",
+          "evidence": [
+            "wllamaNpm",
+            "wllamaRelease",
+            "wllamaPost"
+          ],
+          "summary": {
+            "change": "支持 CPU 与 WebGPU 混合推理，并通过多个 Wasm 实例加载超过单实例 4 GB 限制的模型。"
+          },
+          "targets": [
+            {
+              "id": "wllama",
+              "role": "project"
+            },
+            {
+              "id": "ngxson",
+              "role": "author"
+            }
+          ]
+        },
+        {
+          "kind": "new_event",
+          "eventId": "llama-token-aware-parsing",
+          "eventKind": "technical_update",
+          "revisionKey": "initial",
+          "topicId": "runtime/serving",
+          "title": "llama.cpp 合入基于 token 的解析",
+          "reasonToRead": "长输出中的工具调用解析路径更新",
+          "evidence": [
+            "llamaPr",
+            "llamaRelease"
+          ],
+          "summary": {
+            "change": "在解析时保留特殊 token 的身份，已包含于 b12638 构建。"
+          },
+          "targets": [
+            {
+              "id": "llama-cpp",
+              "role": "project"
+            }
+          ]
+        },
+        {
+          "kind": "new_event",
+          "eventId": "tenon",
+          "eventKind": "paper",
+          "revisionKey": "initial",
+          "topicId": "compiler/lowering",
+          "title": "Tenon: A Unified Programming Framework for Retargetable PIM Compilation",
+          "reasonToRead": "跨 PIM 后端的数据布局与可移植编译",
+          "evidence": [
+            "tenon"
+          ],
+          "summary": {
+            "background": {
+              "organization": "Cornell University",
+              "authors": [
+                {
+                  "targetId": "niansong-zhang",
+                  "role": "一作",
+                  "representativeWorks": [
+                    {
+                      "title": "Allo",
+                      "role": "共同一作",
+                      "url": "https://doi.org/10.1145/3656401"
+                    }
+                  ]
+                }
+              ]
+            },
+            "problem": "不同 PIM 架构需要各自的数据布局和编译工具链。",
+            "contributions": [
+              "统一表示 PIM 后端并映射工作和数据。"
+            ],
+            "results": [],
+            "approach": "将目标建模为多级计算和存储网格，使用线性布局代数优化数据移动。"
+          },
+          "targets": [
+            {
+              "id": "niansong-zhang",
+              "role": "author"
+            },
+            {
+              "id": "cornell",
+              "role": "organization"
+            }
+          ]
+        }
+      ]
+    },
+    "2026-11-24": {
+      "observedAt": "2026-11-24T01:15:00Z",
+      "captures": [
+        "wllamaRelease",
+        "wllamaFollowup"
+      ],
+      "coverage": [],
+      "decisions": [
+        {
+          "kind": "add_evidence",
+          "eventId": "wllama-4",
+          "evidence": [
+            "wllamaRelease",
+            "wllamaFollowup"
+          ]
+        }
+      ]
+    }
+  }
+}

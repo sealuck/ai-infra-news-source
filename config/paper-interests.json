@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "topicRoots": ["compiler"],
+  "topics": [
+    { "id": "compiler/mlir", "enabled": true, "terms": ["MLIR", "multi-level intermediate representation", "MLIR dialect"] },
+    { "id": "compiler", "enabled": true, "discover": false, "terms": ["compiler", "compilers", "compilation", "compiling", "intermediate representation", "LLVM peephole optimizations"] },
+    { "id": "compiler/codegen", "enabled": true, "terms": ["code generation", "codegen", "GPU kernel generation", "GPU kernel optimization", "tensor compiler"], "requiresAny": ["compiler", "compilation", "MLIR", "LLVM", "GPU", "CUDA", "Triton", "tensor", "machine code"] },
+    { "id": "compiler/triton-tuning", "enabled": true, "terms": ["kernel parameter selection", "kernel tuning", "autotuning", "auto tuning", "autotuner", "kernel optimization", "kernel configuration"], "requiresAny": ["Triton", "tritonBLAS"] },
+    { "id": "compiler/agent-tuning", "enabled": true, "terms": ["LLM generated GPU kernels", "LLM generated Triton kernels", "kernel generation", "kernel optimization", "kernel tuning", "kernel synthesis", "kernel autotuning", "kernel auto tuning"], "requiresAny": ["agent", "agents", "agentic", "LLM", "LLMs", "large language model", "large language models"] },
+    { "id": "compiler/layout", "enabled": true, "terms": ["linear layout", "linear layouts", "layout algebra", "layout algebras", "layout abstraction", "layout abstractions", "tensor layout", "tensor layouts", "layout conversion", "layout conversions", "data layout optimization", "CuTe layout", "CuTe layouts"], "requiresAny": ["code generation", "codegen", "MLIR", "LLVM", "Triton", "tensor program", "tensor computation", "tensor kernel", "tensor kernels", "GPU", "GPUs", "CuTe", "PIM"] },
+    { "id": "compiler/graph", "enabled": true, "terms": ["graph compiler", "graph compilation", "graph compilers", "operator fusion", "cross-operator fusion", "cross-operator fusions", "tensor-graph superoptimizer"], "requiresAny": ["tensor", "tensors", "deep learning", "neural network", "neural networks", "MLIR", "XLA", "TVM", "PyTorch", "GPU", "GPUs"] },
+    { "id": "compiler/scheduling", "enabled": true, "terms": ["loop transformation", "loop transformations", "loop tiling", "polyhedral compilation", "software pipelining", "warp specialization", "auto-vectorization"], "requiresAny": ["compiler", "compilers", "compilation", "MLIR", "LLVM", "Triton", "GPU", "GPUs", "tensor", "polyhedral", "program transformation", "program transformations", "autotuning"] },
+    { "id": "compiler/lowering", "enabled": true, "terms": ["compiler lowering", "MLIR lowering", "IR lowering", "dialect lowering", "micro-kernel lowering", "instruction selection", "register allocation", "PIM compilation"] },
+    { "id": "compiler/verification", "enabled": true, "terms": ["compiler verification", "translation validation", "compilation correctness", "GPU kernel correctness", "formal verification of warp-specialized GPU kernels", "selective speculative load hardening"] }
+  ],
+  "excludeTerms": [],
+  "channels": {
+    "authors": { "enabled": true, "targetIds": ["niansong-zhang", "tianqi-chen"], "names": [] },
+    "topics": { "enabled": true },
+    "links": {
+      "enabled": true,
+      "targetIds": ["allo", "llvm", "iree", "iree-turbine", "tvm", "triton", "tilelang", "jax", "helion", "pypto"],
+      "pages": ["https://www.zzzdavid.tech/"],
+      "paperIds": [],
+      "maxPapers": 30
+    }
+  },
+  "retrieval": { "lookbackDays": 7, "pageSize": 50, "maxPages": 4, "requestIntervalMs": 3000, "cacheHours": 6 }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "ai-infra-news",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.14.1",
+    "npm": "11.11.0"
+  },
+  "packageManager": "npm@11.11.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "export:pages": "npm run build && node scripts/preview-pages.mjs --build-only",
+    "package:public-service": "node scripts/package-public-service.mjs",
+    "preview:pages": "node scripts/preview-pages.mjs",
+    "test": "npm run build && node --test dist/test/replay.test.js dist/test/live.test.js dist/test/papers.test.js",
+    "news": "node dist/src/bin/news.js"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "katex": "0.19.1"
+  }
+}
