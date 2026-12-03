@@ -633,14 +633,19 @@ for (const control of document.querySelectorAll('.topic-control[data-topics]')) 
     return path;
   }
 
-  function select(id) {
-    const node = byId.get(id);
-    input.value = id;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    if (clear) clear.hidden = !id;
+  function updateSelection() {
+    const node = byId.get(input.value);
+    if (clear) clear.hidden = !node;
     summary.firstElementChild.textContent = node?.label ?? '全部';
     summary.title = node ? [...parents(node), node].map(part => part.label).join(' / ') : '全部';
     summary.setAttribute('aria-label', '主题 · ' + summary.title);
+    for (const [id, entry] of rows) entry.choice.setAttribute('aria-pressed', String(id === input.value));
+  }
+
+  function select(id) {
+    input.value = id;
+    updateSelection();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
     close();
   }
 
@@ -678,6 +683,7 @@ for (const control of document.querySelectorAll('.topic-control[data-topics]')) 
 
   details.querySelector('.topic-options').append(tree(''));
   for (const node of parents(byId.get(input.value))) setOpen(rows.get(node.id), true);
+  updateSelection();
 
   pickerSearch(details, query => {
     const matches = query ? nodes.filter(node => pickerKey(node.label).includes(query) || pickerKey(node.id).includes(query)) : nodes;
@@ -685,9 +691,8 @@ for (const control of document.querySelectorAll('.topic-control[data-topics]')) 
     const expanded = new Set(matches.flatMap(node => parents(node).map(parent => parent.id)));
     if (query && !previousExpansion) previousExpansion = new Set([...rows].filter(([, row]) => row.branch && !row.branch.hidden).map(([id]) => id));
     for (const [id, entry] of rows) {
-      const { node, item, choice, branch } = entry;
+      const { node, item, branch } = entry;
       item.hidden = Boolean(query && !matching.has(id) && !expanded.has(id) && !parents(node).some(parent => matching.has(parent.id)));
-      choice.setAttribute('aria-pressed', String(id === input.value));
       if (branch && previousExpansion) setOpen(entry, query ? expanded.has(id) || matching.has(id) : previousExpansion.has(id));
     }
     if (!query) previousExpansion = undefined;
