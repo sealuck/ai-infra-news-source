@@ -11,7 +11,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "export:pages": "npm run build && node scripts/preview-pages.mjs --build-only",
-    "package:public-service": "node scripts/package-public-service.mjs",
     "preview:pages": "node scripts/preview-pages.mjs",
     "test": "npm run build && node --test dist/test/replay.test.js dist/test/live.test.js dist/test/papers.test.js",
     "news": "node dist/src/bin/news.js"
