@@ -17,7 +17,6 @@ export interface Sources {
   releaseRepositories?: string[];
   releaseUrls?: string[];
   paperCategories?: string[];
-  githubAuthors?: string[];
   accounts: string[];
   mirrors: string[];
   categories: string[];
@@ -214,13 +213,14 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
 
   const highVolume: string[] = sources.repositories.filter(repo => repo === 'llvm/llvm-project');
   const searchGroups = [...highVolume.map(repo => [repo]), ...grouped(sources.repositories.filter(repo => !highVolume.includes(repo)), 5)];
-  const searchMerges = (scope: string, qualifiers: string, accept: (repo: string, author: string) => boolean, advanced = false) => scan('github-pr', scope, async () => {
+  const merges = bounded(searchGroups, repos => scan('github-pr', repos.join(','), async () => {
+    const allowed = new Set(repos.map(repo => repo.toLowerCase()));
+    const qualifiers = repos.map(repo => 'repo:' + repo).join(' ');
     const githubTime = (utc: string) => utc.slice(0, 19) + '+00:00';
     const date = githubTime(window.from) + '..' + githubTime(window.until);
     const query = qualifiers + ' is:pr is:merged merged:' + date;
     for (let page = 1; page <= 2; page++) {
-      const url = api + '/search/issues?q=' + encodeURIComponent(query) + '&sort=updated&order=desc&per_page=100&page=' + page
-        + (advanced ? '&advanced_search=true' : '');
+      const url = api + '/search/issues?q=' + encodeURIComponent(query) + '&sort=updated&order=desc&per_page=100&page=' + page;
       let data: Json;
       try { data = object(await readJson(read, url)); }
       catch (error) {
@@ -234,7 +234,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
         const identity = link.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i);
         if (!identity) continue;
         const author = asText((item.user as Json | null)?.login);
-        if (!accept(identity[1], author)) continue;
+        if (!allowed.has(identity[1].toLowerCase())) continue;
         const time = timestamp(object(item.pull_request).merged_at);
         if (!time) missingTimestamp++;
         if (!inWindow(time, window)) continue;
@@ -246,15 +246,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
       if (page === 2) return { cursor: url, error: 'GitHub search page limit reached' };
     }
     return;
-  });
-  const merges = bounded(searchGroups, repos => searchMerges(repos.join(','), repos.map(repo => 'repo:' + repo).join(' '),
-    repo => repos.some(value => value.toLowerCase() === repo.toLowerCase())), 2);
-  const authorMerges = merges.then(() => bounded(grouped(sources.githubAuthors ?? [], 5), authors => {
-    const byLogin = new Set(authors.map(author => author.toLowerCase()));
-    const qualifiers = authors.map(author => 'author:' + author);
-    return searchMerges('authors:' + authors.join(','), '(' + qualifiers.join(' OR ') + ')',
-      (_repo, login) => byLogin.has(login.toLowerCase()), true);
-  }, 2));
+  }), 2);
 
   const social = bounded(sources.accounts, account => scan('x', account, () => timeline(account, sources.mirrors, window, read, add)));
 
@@ -318,7 +310,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
 
   const papers = (async () => {
     if (sources.paperTracking) {
-      const seeds = Promise.all([releaseVerification, merges, authorMerges]).then(() => records.filter(record => record.source !== 'arxiv'));
+      const seeds = Promise.all([releaseVerification, merges]).then(() => records.filter(record => record.source !== 'arxiv'));
       const found = await collectInterestPapers(sources.paperTracking, window, seeds, read, limit, sources.paperCategories, transport === readHtml);
       records.push(...found.records);
       coverage.push(...found.coverage);
@@ -344,7 +336,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
     }), 6);
   })();
 
-  await Promise.all([releaseVerification, merges, authorMerges, models, papers]);
+  await Promise.all([releaseVerification, merges, models, papers]);
   return { records, coverage, metrics: { seconds: Math.round(performance.now() - started) / 1000, requests, retries } };
 }
 

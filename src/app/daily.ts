@@ -13,6 +13,7 @@ import { assertChineseNews, eventLink, groupNews, newsPolicy, screenNews } from 
 import { newsTitle } from '../core/news-title.js';
 import { loadPaperInterests, matchPaperInterest, paperInterestHash, resolvePaperTracking } from './paper-interests.js';
 import { watchCatalog } from './watch-settings.js';
+import { trackedRepositories } from './repository-tracking.js';
 
 interface DailyManifest {
   schemaVersion: 1;
@@ -42,7 +43,10 @@ export function configuredSources(db?: DatabaseSync): Sources {
   const identities = (namespace: string) => [...new Map(base.filter(item => item.namespace === namespace)
     .map(item => [item.value.toLowerCase(), item.value])).values()];
   const interests = loadPaperInterests(db);
-  const pausedPages = new Set(watchCatalog().identifiers.filter(item => !enabled.has(item.targetId)).map(item => item.sourceUrl.replace(/\/$/, '')));
+  const tracking = trackedRepositories(db);
+  const pausedPages = new Set(watchCatalog().identifiers
+    .filter(item => item.namespace !== 'github-repo' && !enabled.has(item.targetId)).map(item => item.sourceUrl.replace(/\/$/, '')));
+  for (const item of tracking) if (!item.enabled) pausedPages.add('https://github.com/' + item.repository);
   // Keep the configured policy snapshot intact for publication hash checks.
   const paperTracking = resolvePaperTracking(interests, seed);
   paperTracking.pages = interests.channels.links.pages.filter(page => !pausedPages.has(page.replace(/\/$/, '')));
@@ -50,16 +54,23 @@ export function configuredSources(db?: DatabaseSync): Sources {
   const added = new Set(seed.targets.filter(target => target.added).map(target => target.id));
   for (const item of base.filter(item => added.has(item.targetId))) {
     if (item.namespace === 'x') paperTracking.linkScopes.push({ source: 'x', scope: item.value.toLowerCase() });
-    if (item.namespace === 'github-user') paperTracking.linkScopes.push({ source: 'github-pr-author', scope: item.value.toLowerCase() });
-    if (item.namespace === 'github-repo') {
-      for (const source of ['github-release', 'github-pr']) paperTracking.linkScopes.push({ source, scope: item.value.toLowerCase() });
+  }
+  const repositories = tracking.filter(item => item.enabled).map(item => item.repository);
+  const relatedTargets = new Set([...added, ...interests.channels.links.targetIds, ...interests.channels.authors.targetIds]);
+  const previousTargets = new Map(seed.identifiers.filter(item => item.namespace === 'github-repo')
+    .map(item => [item.value.toLowerCase(), item.targetId]));
+  paperTracking.linkScopes = paperTracking.linkScopes.filter(scope => scope.source !== 'github-pr' && scope.source !== 'github-release');
+  for (const repo of repositories) {
+    const scope = repo.toLowerCase();
+    const target = previousTargets.get(scope);
+    if (!target || relatedTargets.has(target)) {
+      for (const source of ['github-release', 'github-pr']) paperTracking.linkScopes.push({ source, scope });
     }
   }
-  const repositories = identities('github-repo');
   const releaseNames = new Set((queries.daily.releaseRepositories ?? []).map(repo => repo.toLowerCase()));
   return { ...queries.daily, repositories, releaseRepositories: repositories.filter(repo => releaseNames.has(repo.toLowerCase())),
     paperCategories: queries.arxivCategories, accounts: identities('x'),
-    githubAuthors: identities('github-user'), paperAuthors: [], categories: [], paperTracking };
+    paperAuthors: [], categories: [], paperTracking };
 }
 
 export function createDailyManifest(window: DailyManifest['window'], batch: Pick<Collection, 'coverage' | 'metrics'> & { records: SourceRecord[] }) {

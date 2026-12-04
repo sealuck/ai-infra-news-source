@@ -208,8 +208,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     }
     for (const id of interests.channels.links.paperIds) link(id, 'configured-paper', 'https://arxiv.org/abs/' + id);
     for (const record of seeds) {
-      if (!tracking.linkScopes.some(scope => scope.source === record.source && scope.scope === record.scope.toLowerCase()
-        || record.source === 'github-pr' && scope.source === 'github-pr-author' && scope.scope === String(record.payload.author ?? '').toLowerCase())) continue;
+      if (!tracking.linkScopes.some(scope => scope.source === record.source && scope.scope === record.scope.toLowerCase())) continue;
       for (const id of linkedArxivIds([record.payload.text, record.payload.body, record.payload.links].flat().join(' '))) link(id, record.scope, record.url);
     }
     await Promise.all((tracking.pages ?? interests.channels.links.pages).map(async page => {

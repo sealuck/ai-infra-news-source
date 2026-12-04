@@ -68,7 +68,7 @@ test('historical replay deduplicates identical capture and groups GitHub, npm an
   assert(report.coverage.some(row => row.status === 'failed' && row.error));
   assert.deepEqual(replay(db, fixture, first), report);
   assert.equal(count(db, 'SELECT COUNT(*) AS n FROM review_item'), 4);
-  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM schema_migration'), 9);
+  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM schema_migration'), 10);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 }));
 

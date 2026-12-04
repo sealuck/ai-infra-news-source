@@ -3,10 +3,11 @@ import { loadPaperInterests } from '../app/paper-interests.js';
 import { editableWatchTargets } from '../app/watch-settings.js';
 import { listWatchProposals, watchNamespaces } from '../app/watch-proposals.js';
 import { hash } from '../core/json.js';
+import { repositoryCategories, trackedRepositories } from '../app/repository-tracking.js';
 import { esc, page } from './views.js';
 
 const names = { x: 'X 用户名', 'github-user': 'GitHub 用户名', 'github-repo': 'GitHub 仓库', 'arxiv-author': 'arXiv 作者名' };
-const examples = { x: '@username', 'github-user': 'username', 'github-repo': 'owner/repo', 'arxiv-author': 'Given Name Family Name' };
+const examples = { x: '@username', 'arxiv-author': 'Given Name Family Name' };
 const kinds: Record<string, string> = { person: '作者', project: '项目', organization: '组织', team: '团队' };
 type WatchTarget = ReturnType<typeof editableWatchTargets>[number];
 type PaperTopic = ReturnType<typeof loadPaperInterests>['topics'][number];
@@ -46,6 +47,25 @@ function watchForm(target?: WatchTarget, draft?: URLSearchParams, keyword = '') 
     + '<span class="settings-help">多个标识每行填写一个。</span><button type="submit">' + (target ? '保存关注对象' : '添加关注') + '</button></div></form>';
 }
 
+type Repository = ReturnType<typeof trackedRepositories>[number];
+
+function repositoryForm(item?: Repository, draft?: URLSearchParams) {
+  const category = draft?.get('category') ?? item?.category ?? 'inference';
+  const project = draft?.get('project') ?? item?.project ?? '';
+  const repository = draft?.get('repository') ?? item?.repository ?? '';
+  return '<form method="post" action="/configure?tab=repositories" class="settings-form">'
+    + (item ? hidden('id', item.repository) + hidden('version', draft?.get('version') ?? item.version) : '')
+    + '<div class="settings-fields"><label>类别<select name="category">'
+    + [...repositoryCategories].map(([key, label]) => '<option value="' + key + '"'
+      + (key === category ? ' selected' : '') + '>' + esc(label) + '</option>').join('')
+    + '</select></label><label>项目<input name="project" required maxlength="100" placeholder="vLLM" value="' + esc(project) + '"></label>'
+    + '<label>GitHub 仓库<input name="repository" required maxlength="220" placeholder="vllm-project/vllm" value="'
+    + esc(repository) + '"' + (item ? ' readonly' : '') + '></label></div>'
+    + '<div class="settings-save"><label class="filter-checkbox"><input type="checkbox" name="enabled"'
+    + checked(draft ? draft.has('enabled') : item?.enabled ?? true) + '>参与采集</label>'
+    + '<button type="submit">' + (item ? '保存仓库' : '添加仓库') + '</button></div></form>';
+}
+
 function topicForm(topic?: PaperTopic, isDefault = false, draft?: URLSearchParams) {
   const field = (name: string, fallback = '') => esc(draft?.get(name) ?? fallback);
   return '<form method="post" action="/configure?tab=papers" class="settings-form">'
@@ -63,15 +83,18 @@ function topicForm(topic?: PaperTopic, isDefault = false, draft?: URLSearchParam
 
 export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: URLSearchParams, error?: string) {
   const papers = tabs.get('tab') === 'papers';
-  const candidates = !papers && tabs.get('view') === 'candidates';
+  const repositories = tabs.get('tab') === 'repositories';
+  const watch = !papers && !repositories;
+  const candidates = watch && tabs.get('view') === 'candidates';
   const navigation = '<nav class="settings-tabs" aria-label="设置类别">'
-    + '<a href="/configure?tab=watch"' + (papers ? '' : ' aria-current="page"') + '>关注名单</a>'
+    + '<a href="/configure?tab=watch"' + (watch ? ' aria-current="page"' : '') + '>关注名单</a>'
+    + '<a href="/configure?tab=repositories"' + (repositories ? ' aria-current="page"' : '') + '>跟踪仓库</a>'
     + '<a href="/configure?tab=papers"' + (papers ? ' aria-current="page"' : '') + '>论文关键词</a></nav>';
   const notice = error ? '<p class="status" role="alert">' + esc(error) + '</p>'
     : tabs.has('saved') ? '<p role="status">已保存，下次采集使用新配置。</p>'
     : tabs.get('reviewed') === 'approve' ? '<p role="status">已加入关注，下次采集生效。</p>'
     : tabs.get('reviewed') === 'skip' ? '<p role="status">已略过候选。</p>' : '';
-  const group = papers ? 'paper-editor' : 'watch-editor';
+  const group = papers ? 'paper-editor' : repositories ? 'repository-editor' : 'watch-editor';
   const row = (title: string, description: string, state: string, form: string, open: boolean) =>
     '<details class="settings-row" name="' + group + '"' + (open ? ' open' : '') + '><summary>'
     + (state ? '<span class="settings-state muted">' + esc(state) + '</span>' : '') + '<strong>' + esc(title) + '</strong>'
@@ -79,7 +102,26 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
   const forId = (id: string) => draft?.get('id') === id ? draft : undefined;
   const newDraft = draft && !draft.has('id') ? draft : undefined;
   let content: string;
-  if (papers) {
+  if (repositories) {
+    const items = trackedRepositories(db).sort((a, b) => a.project.localeCompare(b.project) || a.repository.localeCompare(b.repository));
+    const selected = draft?.get('id') ?? tabs.get('repository');
+    content = '<div class="settings-section-head"><h2>跟踪仓库</h2>'
+      + createAction('添加仓库', repositoryForm(undefined, newDraft), Boolean(newDraft), group) + '</div>'
+      + [...repositoryCategories].map(([key, label]) => {
+        const projects = new Map<string, Repository[]>();
+        for (const item of items.filter(item => item.category === key)) {
+          const group = projects.get(item.project) ?? [];
+          group.push(item);
+          projects.set(item.project, group);
+        }
+        if (!projects.size) return '';
+        return '<section><h3>' + esc(label) + '</h3>'
+          + [...projects].map(([project, repos]) => '<h4>' + esc(project) + '</h4><div class="settings-list">'
+            + repos.map(item => row(item.repository, '', item.enabled ? '采集中' : '已暂停',
+              repositoryForm(item, forId(item.repository)), item.repository === selected)).join('') + '</div>').join('')
+          + '</section>';
+      }).join('');
+  } else if (papers) {
     const interests = loadPaperInterests(db);
     const defaults = new Set(loadPaperInterests().topics.map(topic => topic.id));
     const labels = new Map(db.prepare('SELECT id, label FROM topic').all().map(topic => [String(topic.id), String(topic.label)]));
@@ -118,6 +160,6 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
         : '<p class="settings-empty">' + (keyword ? '没有匹配的待审核对象。' : '暂无待审核候选。') + '</p>') + '</div>';
   }
   return page('采集设置', '<div class="listing-layout settings-layout"><aside class="settings-sidebar">' + navigation + '</aside><section class="listing-column"'
-    + (papers ? '' : ' data-watch-settings') + ' aria-label="' + (papers ? '论文关键词' : '关注名单') + '">'
+    + (watch ? ' data-watch-settings' : '') + ' aria-label="' + (papers ? '论文关键词' : repositories ? '跟踪仓库' : '关注名单') + '">'
     + notice + content + '</section></div>', { activeList: 'configure' });
 }

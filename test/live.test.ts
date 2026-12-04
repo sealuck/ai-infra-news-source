@@ -579,12 +579,12 @@ test('daily arXiv RSS retries a temporary response within a separate request tim
   assert.match(captured.coverage.find(row => row.source === 'paper-rss')!.error!, /Latest announcement batch/);
 });
 
-test('archiving proposes the verified PR author and web approval adds it to daily collection', async () => {
+test('archiving proposes a verified X author and web approval adds it to daily collection', async () => {
   const window = issueWindow('2026-11-24');
   const source: SourceRecord = {
-    source: 'github-pr', scope: 'example/compiler', externalId: 'example/compiler#1', revisionKey: '1',
-    url: 'https://github.com/example/compiler/pull/1', published: { precision: 'instant', utc: window.from },
-    submitted: null, payload: { title: 'Introduce GPU graph lowering', author: 'review-fixture-author' },
+    source: 'x', scope: 'review_fixture', externalId: '1234', revisionKey: '1',
+    url: 'https://x.com/review_fixture/status/1234', published: { precision: 'instant', utc: window.from },
+    submitted: null, payload: { title: 'Introduce GPU graph lowering', author: 'review_fixture', name: 'review-fixture-author', verifiedAt: window.from },
   };
   const manifest = createDailyManifest(window, { records: [source], coverage: [] });
   const db = openDatabase(':memory:');
@@ -628,18 +628,66 @@ test('archiving proposes the verified PR author and web approval adds it to dail
     assert(awaitingReview);
     assert.doesNotMatch(awaitingReview, /review-fixture-author/);
     const sources = configuredSources(db);
-    assert(sources.githubAuthors?.includes('review-fixture-author'));
-    const batch = await scanDaily({ ...sources, repositories: [], accounts: [], feeds: [], modelPublishers: [], paperTracking: undefined },
-      window, 1, async url => {
-        const query = new URL(url).searchParams;
-        assert.match(query.get('q') ?? '', /author:review-fixture-author/);
-        assert.equal(query.get('advanced_search'), 'true');
-        return JSON.stringify({ total_count: 1, items: [{
-          html_url: source.url, title: source.payload.title, user: { login: source.payload.author },
-          pull_request: { merged_at: window.from },
-        }] });
-      });
-    assert.equal(batch.records[0].externalId, source.externalId);
+    assert(sources.accounts.includes('review_fixture'));
+    assert.doesNotMatch(updatedWatch, /name="github-user"/);
+  } finally {
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+  }
+});
+
+test('daily PR collection ignores author searches in saved collection settings', async () => {
+  const window = issueWindow('2026-12-04');
+  const sources = {
+    repositories: ['example/compiler'], githubAuthors: ['legacy-user'], accounts: [], mirrors: [],
+    feeds: [], modelPublishers: [], paperCategories: [], paperAuthors: [], categories: [],
+  };
+  const requests: string[] = [];
+  const result = await scanDaily(sources, window, 1, async url => {
+    requests.push(new URL(url).searchParams.get('q') ?? '');
+    return JSON.stringify({ total_count: 1, items: [{
+      html_url: 'https://github.com/example/compiler/pull/17', title: 'New compiler feature',
+      user: { login: 'another-user' }, pull_request: { merged_at: window.from },
+    }] });
+  });
+  assert.equal(requests.length, 1);
+  assert.match(requests[0], /^repo:example\/compiler is:pr is:merged/);
+  assert.equal(result.records[0].externalId, 'example/compiler#17');
+  assert.equal(result.records[0].payload.author, 'another-user');
+});
+
+test('repository settings group and pause PR sources independently of author tracking', async () => {
+  const db = openDatabase(':memory:');
+  seedDatabase(db);
+  const server = createReviewServer(db, 0);
+  const repo = 'vllm-project/vllm';
+  try {
+    db.prepare(`UPDATE watch_target SET tracking_enabled = 0 WHERE id IN (
+      SELECT target_id FROM watch_identifier WHERE namespace = 'github-repo' AND value = ?
+    )`).run(repo);
+    assert(configuredSources(db).repositories.includes(repo));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const endpoint = origin + '/configure?tab=repositories';
+    const html = await (await fetch(endpoint)).text();
+    assert.match(html, /<h3>推理引擎<\/h3>[\s\S]*<h4>vLLM<\/h4>[\s\S]*vllm-project\/vllm/);
+    const add = await fetch(endpoint, {
+      method: 'POST', headers: { Origin: origin }, redirect: 'manual',
+      body: new URLSearchParams({ category: 'inference', project: 'Fixture', repository: 'https://github.com/example/engine.git', enabled: 'on' }),
+    });
+    assert.equal(add.status, 303);
+    assert(configuredSources(db).repositories.includes('example/engine'));
+    const view = await (await fetch(new URL(add.headers.get('location')!, origin))).text();
+    const version = /name="id" value="example\/engine"><input type="hidden" name="version" value="([^"]+)"/.exec(view)?.[1];
+    assert(version);
+    const pause = await fetch(endpoint, {
+      method: 'POST', headers: { Origin: origin }, redirect: 'manual',
+      body: new URLSearchParams({ id: 'example/engine', version, category: 'inference', project: 'Fixture', repository: 'example/engine' }),
+    });
+    assert.equal(pause.status, 303);
+    assert(!configuredSources(db).repositories.includes('example/engine'));
+    assert(configuredSources(db).repositories.includes(repo));
   } finally {
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     db.close();

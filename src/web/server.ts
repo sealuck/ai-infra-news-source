@@ -9,6 +9,7 @@ import { beijingDate } from '../core/time.js';
 import { folded } from '../core/search.js';
 import { loadPaperInterests, savePaperTopic } from '../app/paper-interests.js';
 import { saveWatchTarget } from '../app/watch-settings.js';
+import { saveTrackedRepository } from '../app/repository-tracking.js';
 import { settingsPage, watchCandidatesPath } from './settings.js';
 import { addBatchLabels, addComment, changeLabel, listLabels, saveEntry, targetOptions } from '../app/entries.js';
 import { agentSearchPanel, archiveActions, draftFor, hasReadingDetail, readingCards, revisionWorkspace, saveRevisionSection, topicControls, workspaceClient } from './workspace.js';
@@ -317,9 +318,10 @@ export function createReviewServer(db: DatabaseSync, port: number, { readOnly = 
       if (url.pathname === '/configure' && req.method === 'POST') {
         const form = new URLSearchParams(await readBody(req, 'application/x-www-form-urlencoded'));
         const tab = url.searchParams.get('tab');
-        const next = new URLSearchParams({ tab: tab === 'papers' ? 'papers' : 'watch', saved: '1' });
+        const next = new URLSearchParams({ tab: tab === 'papers' || tab === 'repositories' ? tab : 'watch', saved: '1' });
         try {
           if (tab === 'papers') next.set('direction', savePaperTopic(db, form));
+          else if (tab === 'repositories') next.set('repository', saveTrackedRepository(db, form));
           else saveWatchTarget(db, form);
         } catch (error) {
           if (!(error instanceof assert.AssertionError)) throw error;

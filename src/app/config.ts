@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { readJson } from '../core/json.js';
 import { root, transaction } from '../db/connection.js';
 import { seedWatchProposals } from './watch-proposals.js';
+import { seedTrackedRepositories } from './repository-tracking.js';
 
 interface Topic {
   id: string;
@@ -39,6 +40,7 @@ export function seedDatabase(db: DatabaseSync) {
     }
     for (const topic of topics) addTopic(topic, new Set());
 
+    seedTrackedRepositories(db);
     const insertTarget = db.prepare('INSERT INTO watch_target VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING');
     for (const item of seed.targets) insertTarget.run(item.id, item.kind, item.name, Number(item.trackingEnabled));
 

@@ -6,7 +6,7 @@ import { root, transaction } from '../db/connection.js';
 
 export type Namespace = 'x' | 'github-user' | 'github-repo' | 'arxiv-author';
 export type Identity = [Namespace, string];
-export const watchNamespaces = ['x', 'github-user', 'github-repo', 'arxiv-author'] as const;
+export const watchNamespaces = ['x', 'arxiv-author'] as const;
 interface Proposal {
   name: string;
   reason: string;
@@ -79,10 +79,6 @@ export function proposeArchivedAuthors(db: DatabaseSync, itemId: string, revisio
       !knownIdentity(db, ['x', handle])?.tracking_enabled) {
       propose(db, { name, reason, url, identities: [['x', handle]], itemId });
     }
-    if (source.source === 'github-pr' && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/i.test(url) &&
-      !/(?:bot|actions)$/i.test(handle)) {
-      propose(db, { name, reason, url, identities: [['github-user', handle]], itemId });
-    }
   }
 }
 
@@ -90,7 +86,11 @@ export function listWatchProposals(db: DatabaseSync) {
   return db.prepare(`SELECT id, evidence_ref FROM watch_proposal
     WHERE state = 'pending' AND json_type(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.identities') = 'array'
     ORDER BY json_extract(evidence_ref, '$.itemId') IS NOT NULL, rowid`).all()
-    .map(row => ({ ...JSON.parse(String(row.evidence_ref)) as Proposal, id: String(row.id) }));
+    .map(row => {
+      const proposal = JSON.parse(String(row.evidence_ref)) as Proposal;
+      const identities = proposal.identities.filter(([namespace]) => namespace === 'x' || namespace === 'arxiv-author');
+      return { ...proposal, identities, id: String(row.id) };
+    }).filter(proposal => proposal.identities.length > 0);
 }
 
 export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unknown) {

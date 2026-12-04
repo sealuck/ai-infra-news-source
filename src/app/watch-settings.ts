@@ -48,7 +48,7 @@ export function saveWatchTarget(db: DatabaseSync, form: URLSearchParams) {
   assert(name && name.length <= 120, '请填写关注名称，最多 120 个字符。');
   const newKind = form.get('kind');
   const identities = watchNamespaces.flatMap(namespace => submittedValues(form, namespace).map(value => [namespace, value] as Identity));
-  assert(identities.length && identities.length <= 20 && identities.every(validIdentity), '请填写 1 至 20 个有效标识。GitHub 项目用 owner/repo，arXiv 用作者英文全名。');
+  assert(identities.length && identities.length <= 20 && identities.every(validIdentity), '请填写 1 至 20 个有效标识。arXiv 用作者英文全名。');
   transaction(db, () => {
     const previous = form.has('id') ? editableWatchTargets(db).find(target => target.id === id) : undefined;
     assert(!form.has('id') || previous?.version === form.get('version'), '该关注对象已更新，请刷新后重试。');
