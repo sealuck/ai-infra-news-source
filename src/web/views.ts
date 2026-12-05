@@ -375,7 +375,7 @@ if (historyNext) {
       }
       if (next) historyNext.setAttribute('href', next);
       else historyNext.hidden = true;
-      status.textContent = added.length ? '已加载 ' + added.length + ' 条。' : '没有更多条目。';
+      status.textContent = added.length ? '' : '没有更多条目。';
     } catch { status.textContent = '加载失败，请重试。'; }
     finally {
       loading = false;

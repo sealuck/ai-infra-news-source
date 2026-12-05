@@ -146,7 +146,7 @@ async function showPage() {
     offset = start + added.length;
     needsReset = false;
     next.hidden = offset >= matches.records.length;
-    status.textContent = reset ? '' : added.length ? '已加载 ' + added.length + ' 条。' : '没有更多条目。';
+    status.textContent = reset || added.length ? '' : '没有更多条目。';
   } catch {
     status.textContent = '加载失败，请重试。';
     next.hidden = false;

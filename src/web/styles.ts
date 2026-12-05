@@ -253,6 +253,7 @@ summary { cursor: pointer; color: var(--accent); }
 .history-pagination a { display: inline-flex; align-items: center; min-height: 38px; padding: 4px 14px; border: 1px solid var(--control); border-radius: var(--radius); background: var(--surface); text-decoration: none; }
 .history-pagination a:hover { background: var(--active); }
 .history-pagination a[aria-disabled="true"], .history-pagination p { color: var(--muted); font-size: 14px; }
+.history-pagination p:empty { position: absolute; }
 .list-scope { color: var(--muted); font-size: 12px; font-weight: 400; }
 .actions {
   display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap;
