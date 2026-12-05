@@ -172,8 +172,8 @@ function hasStructuredAnalysis(event: Event, revision: Revision, { draft, actor 
     || Boolean(actor && normalize(draft.sections.background) !== normalize(originalDraft(event, revision).sections.background));
 }
 
-export function hasReadingDetail(event: Event, revision: Revision, prepared: ReturnType<typeof draftFor>) {
-  return (event.kind === 'paper' && paperLinks(event.id, revision.revision_key) !== null) || hasStructuredAnalysis(event, revision, prepared);
+export function hasReadingDetail(event: Pick<Event, 'kind'>) {
+  return event.kind === 'paper';
 }
 
 export function abstractPairs(english: string, chinese: string) {
@@ -273,7 +273,7 @@ export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems
     const title = newsTitle(draft.title, event.kind);
     const sources = displaySources(readOnly ? publicLinks(draft.sources) : draft.sources, { id: event.id, title });
     return {
-      ...row, title, kind: event.kind, published, blocks, hasDetail: hasReadingDetail(event, revision, prepared),
+      ...row, title, kind: event.kind, published, blocks, hasDetail: hasReadingDetail(event),
       sources: paper ? paperCardSources(sources, event.id, revision.revision_key) : sources,
       authors, affiliations,
     };

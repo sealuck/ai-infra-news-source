@@ -116,11 +116,14 @@ test('paper imports get a versioned reading page and brief releases stay in the 
   });
   const db = openDatabase(':memory:');
   importDigests(db, readJson(join(root, 'inputs', 'digests-2026-11-16-to-23.json')));
+  const eventId = 'github-release:nvidia/tensorrt@v11.5';
+  const analysis = db.prepare("UPDATE event_revision SET summary_json = json_set(summary_json, '$.approach', ?) WHERE event_id = ?")
+    .run('独立的实现分析，仅用于验证详情入口的类型判断。', eventId);
+  assert(Number(analysis.changes) > 0);
   const server = createReviewServer(db, 0).listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
-    const eventId = 'github-release:nvidia/tensorrt@v11.5';
     const url = origin + '/events/' + encodeURIComponent(eventId);
     const paperPath = '/events/arxiv%3A2611.13741';
     const paper = await fetch(origin + paperPath);

@@ -208,9 +208,7 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
 
 function eventPage(db: DatabaseSync, id: string, listQuery: string, readOnly = false): { redirect: string } | { html: string } {
   const event = getEvent(db, id);
-  const detailed = event.revisions.slice().reverse().map(revision => ({ revision, prepared: draftFor(db, event, revision) }))
-    .filter(({ revision, prepared }) => hasReadingDetail(event, revision, prepared));
-  if (!detailed.length) {
+  if (!hasReadingDetail(event)) {
     const latest = event.revisions.at(-1)!;
     const first = event.reports.find(report => report.revisionId === latest.id);
     const edition = latestEdition(db);
@@ -218,6 +216,7 @@ function eventPage(db: DatabaseSync, id: string, listQuery: string, readOnly = f
     const path = latest.state === 'archived' ? '/archive' : historical ? '/history' : '/inbox';
     return { redirect: path + listQuery + '#review-' + encodeURIComponent(latest.item_id) };
   }
+  const detailed = event.revisions.slice().reverse().map(revision => ({ revision, prepared: draftFor(db, event, revision) }));
   const [latest] = detailed;
   const sections = detailed.map(({ revision, prepared }, index) => revisionWorkspace(db, event, revision, prepared, index === 0, readOnly));
   const versions = sections.slice(1).map((html, index) => '<details class="previous-revisions"><summary>此前版本 '
