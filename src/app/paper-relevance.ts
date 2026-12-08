@@ -1,0 +1,74 @@
+type PaperText = { title: string; abstract: string };
+export const minimumIndependentPapers = 3;
+
+const contribution = /\b(?:we (?:present|propose|introduce|develop|design|build|demonstrate|evaluate|show|find|report|provide|implement)|our (?:compiler|approach|method|framework|system|evaluation|results)|this (?:paper|work|study) (?:presents|proposes|introduces|develops|evaluates|demonstrates))\b/i;
+const background = /^(?:existing|prior|previous|earlier|related) (?:work|works|studies|approaches|methods|systems|compilers|research)\b|\b(?:as a baseline|(?:compare|compared) (?:with|against|to))\b/i;
+const compilerTerms = /\b(?:compilers?|compilation|compil(?:e|ed|es|ing))\b/i;
+const representationTerms = /\bintermediate[\s\p{Pd}]+representations?\b/iu;
+const compilerEvidence = [
+  /\b(?:LLVM|MLIR|Clang|GCC|CompCert|Yosys|XLA|PJRT)\b/i,
+  /\b(?:instruction (?:sets?|selection|scheduling)|register allocation|static single assignment|closure conversion|binary (?:lifting|rewriting|translation))\b/i,
+  /\b(?:(?:machine|native|assembly) code|bytecode|(?:source|target|functional|programming|executable|kernel) languages?|(?:source|target) programs?|program transformations?)\b/i,
+  /\b(?:(?:DL|deep learning|tensor) compilers?|compiler (?:correctness|optimizations?|passes?|backends?)|(?:optimization|lowering) passes?|(?:tensor|GPU) (?:programs?|kernels?)|statically[- ]scheduled accelerators?)\b/i,
+  /\b(?:verified|retargetable|just[- ]in[- ]time|ahead[- ]of[- ]time) compilation\b/i,
+];
+const hasCompilerEvidence = (text: string) => compilerEvidence.some(pattern => pattern.test(text));
+const isBroadCompilerTerm = (term: string) => {
+  const text = term.normalize('NFKC').trim();
+  return compilerTerms.exec(text)?.[0] === text || representationTerms.exec(text)?.[0] === text;
+};
+
+export function paperTextEvidence({ title, abstract }: PaperText) {
+  const sentences = abstract.trim().split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+  const ownWork = sentences.filter(sentence => contribution.test(sentence));
+  return [
+    { kind: 'title', score: 10, sections: [title] },
+    { kind: 'contribution', score: 8, sections: ownWork },
+    { kind: 'abstract', score: 6, sections: sentences.filter(sentence => !contribution.test(sentence)
+      && (!ownWork.length || !background.test(sentence))) },
+  ] as const;
+}
+
+function phrasePattern(term: string) {
+  const phrase = term.normalize('NFKC').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/[\s\p{Pd}]+/gu, '[\\s\\p{Pd}]+');
+  const variants = /[a-z]{3,}$/i.test(term) && !/s$/i.test(term) ? '(?:s|es)?' : '';
+  return new RegExp('(?:^|[^a-z0-9])' + phrase + variants + '(?=$|[^a-z0-9])', 'iu');
+}
+
+export function rankPaperTerms(evidence: ReturnType<typeof paperTextEvidence>, terms: string[], context: string[] = [],
+  { requireTechnicalEvidence = false } = {}) {
+  const phrases = terms.map(term => ({ term, pattern: phrasePattern(term),
+    requireCompilerEvidence: requireTechnicalEvidence && isBroadCompilerTerm(term) }));
+  const qualifiers = context.map(phrasePattern);
+  const requiresCompilerEvidence = phrases.some(phrase => phrase.requireCompilerEvidence);
+  const [title, ownWork] = evidence;
+  const compilerFocus = requiresCompilerEvidence && [...title.sections, ...ownWork.sections].some(section =>
+    compilerTerms.test(section) || (representationTerms.test(section) && hasCompilerEvidence(section)));
+  // A title may name the contribution without explaining its technical scope.
+  const titleCorroborated = requiresCompilerEvidence && ownWork.sections.some(hasCompilerEvidence);
+  const matches = new Set<string>();
+  const rejectedCompilerTerms = new Set<string>();
+  let strongest: Pick<(typeof evidence)[number], 'kind' | 'score'> | undefined;
+  for (const { kind, score, sections } of evidence) {
+    for (const section of sections) {
+      const text = section.normalize('NFKC');
+      if (qualifiers.length && !qualifiers.some(pattern => pattern.test(text))) continue;
+      for (const { term, pattern, requireCompilerEvidence } of phrases) {
+        if (!pattern.test(text)) continue;
+        if (requireCompilerEvidence && !hasCompilerEvidence(text) && !(kind === 'title' && titleCorroborated)) continue;
+        if (requireCompilerEvidence && !compilerFocus) {
+          rejectedCompilerTerms.add(term);
+          continue;
+        }
+        matches.add(term);
+        strongest ??= { kind, score };
+      }
+    }
+  }
+  return { score: strongest?.score ?? 0, evidence: strongest?.kind ?? null, terms: [...matches],
+    rejectedCompilerTerms: [...rejectedCompilerTerms] };
+}
+
+export const paperContributionCriterion = 'Judge relevance by what the paper itself develops, applies, evaluates, or technically analyzes. '
+  + 'Use the full title and abstract, including equivalent wording. An incidental mention, field label, or baseline alone is insufficient.';

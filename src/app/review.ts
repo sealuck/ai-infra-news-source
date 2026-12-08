@@ -7,6 +7,7 @@ import { transaction } from '../db/connection.js';
 import type { Approval } from './approval.js';
 import { saveRecords } from './publication.js';
 import { proposeArchivedAuthors } from './watch-proposals.js';
+import { proposePaperRepositories } from './repository-tracking.js';
 
 const outcomes = {
   archive: { from: ['pending', 'skipped'], to: 'archived' },
@@ -104,7 +105,7 @@ function deleteArchivedContent(db: DatabaseSync, itemId: string, revisionId: str
   ).run(revisionId);
 }
 
-function applyDecision(db: DatabaseSync, candidate: unknown, at: string) {
+export function applyReviewDecision(db: DatabaseSync, candidate: unknown, at: string) {
   const request = verifyRequest(candidate);
   const note = request.note ?? '';
   const requestHash = hash([request.action, request.expectedVersion, note]);
@@ -131,6 +132,7 @@ function applyDecision(db: DatabaseSync, candidate: unknown, at: string) {
   if (request.action === 'archive') {
     writeArchive(db, request.itemId, id, at, note);
     proposeArchivedAuthors(db, request.itemId, String(item.revision_id));
+    proposePaperRepositories(db, String(item.revision_id));
   }
   if (request.action === 'delete') deleteArchivedContent(db, request.itemId, String(item.revision_id));
 
@@ -138,7 +140,7 @@ function applyDecision(db: DatabaseSync, candidate: unknown, at: string) {
 }
 
 export function decide(db: DatabaseSync, request: ReviewRequest, now = new Date().toISOString()) {
-  return transaction(db, () => applyDecision(db, request, utcInstant(now)));
+  return transaction(db, () => applyReviewDecision(db, request, utcInstant(now)));
 }
 
 export function decideBatch(db: DatabaseSync, requests: unknown[]) {
@@ -146,7 +148,7 @@ export function decideBatch(db: DatabaseSync, requests: unknown[]) {
   return transaction(db, () => requests.map(request => {
     db.exec('SAVEPOINT review_request');
     try {
-      const result = applyDecision(db, request, at);
+      const result = applyReviewDecision(db, request, at);
       db.exec('RELEASE review_request');
       return { ok: true as const, ...result };
     } catch (error) {
@@ -168,8 +170,8 @@ export function queuedArchiveVerifications(db: DatabaseSync, limit: number): Arc
   }));
 }
 
-export function finishArchiveVerification(db: DatabaseSync, job: ArchiveVerificationJob, approval: Approval) {
-  transaction(db, () => {
+export function finishArchiveVerification(db: DatabaseSync, job: ArchiveVerificationJob, approval: Approval, inTransaction = false) {
+  const finish = () => {
     const row = db.prepare(
       'SELECT a.snapshot_json FROM archive_entry a JOIN review_item i ON i.id = a.review_item_id ' +
       "WHERE i.state = 'archived' AND i.id = ? AND a.decision_id = ? AND json_extract(a.snapshot_json, '$.verification') = 'queued'",
@@ -196,5 +198,7 @@ export function finishArchiveVerification(db: DatabaseSync, job: ArchiveVerifica
     if (approval.background) snapshot.summary.background = { ...snapshot.summary.background as object, ...approval.background };
     snapshot.verification = approval.verification;
     db.prepare('UPDATE archive_entry SET snapshot_json = ? WHERE review_item_id = ?').run(JSON.stringify(snapshot), job.itemId);
-  });
+  };
+  if (inTransaction) finish();
+  else transaction(db, finish);
 }

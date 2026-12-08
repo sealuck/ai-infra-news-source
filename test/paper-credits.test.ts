@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { importDigests } from '../src/app/import-digests.js';
+import { loadPaperAwardCatalog } from '../src/app/paper-award-catalog.js';
+import { compactPaperAward, paperAwardsForEvidence, verifiedPaperAwards, verifiedProjectOrganizations, type PaperCredit } from '../src/app/paper-credits.js';
+import { enrichPaperReadings, readPaperReading } from '../src/app/paper-reading.js';
+import { publicSnapshot } from '../src/app/public-snapshot.js';
+import { getEvent, listItems } from '../src/app/queries.js';
+import { openDatabase } from '../src/db/connection.js';
+import { cards, paperCredits } from '../src/web/views.js';
+import { draftFor, readingCards, revisionWorkspace } from '../src/web/workspace.js';
+
+test('project organization credits use the repository identified by a PR or release source', () => {
+  const references = [
+    { source: 'github-pr', url: 'https://github.com/vllm-project/vllm/pull/123' },
+    { source: 'github-release', url: 'https://github.com/vllm-project/vllm/releases/tag/test/v1?from=feed' },
+    { source: 'github-pr', url: 'https://github.com/another-org/sglang/pull/123' },
+    { source: 'digest-reference', url: 'https://github.com/sgl-project/sglang/pull/123' },
+  ];
+  assert.deepEqual(verifiedProjectOrganizations(references), [
+    { name: 'PyTorch Foundation', url: 'https://pytorch.org/blog/pytorch-foundation-welcomes-vllm/' },
+  ]);
+});
+
+test('catalogue award matches the verified author without a locally reviewed anchor paper', () => {
+  const cacheBlend = loadPaperAwardCatalog().find(record => record.venue === 'EuroSys' && record.title.startsWith('CacheBlend:'));
+  const author = cacheBlend?.matchedAuthors?.find(author => author.name === 'Jiayi Yao');
+  assert.ok(cacheBlend?.workIndex && author);
+  const db = openDatabase(':memory:');
+  try {
+    const awards = verifiedPaperAwards(db);
+    const evidence = (authorId: string, paper: string, date: string) => [{ date, notes: [],
+      identities: [{ name: author.name, authorId, paper }] }];
+    const [direct] = paperAwardsForEvidence(evidence(author.id, cacheBlend.workIndex, '2024-05-26'), awards);
+    assert.match(direct.label, /CacheBlend.+EuroSys 2025 Best (?:Paper|Papers)/);
+    assert.equal(direct.url, 'https://2025.eurosys.org/awards.html');
+    assert.equal(direct.forCurrentPaper, true);
+    assert.equal(direct.awardInfo.position, cacheBlend.authors!.indexOf(author.name) + 1);
+    const [later] = paperAwardsForEvidence(evidence(author.id, 'https://openalex.org/W112233', '2026-12-08'), awards);
+    assert.equal(later.label, direct.label);
+    assert.equal(later.forCurrentPaper, undefined);
+    assert.deepEqual(paperAwardsForEvidence(evidence('https://openalex.org/A112233', 'https://openalex.org/W112233', '2026-12-08'), awards), []);
+  } finally {
+    db.close();
+  }
+});
+
+test('a shared paper award is shown once and keeps its specific award category', () => {
+  const authors = ['Later Author', 'First Author'];
+  const notes = new Map<string, PaperCredit>(authors.map((name, index) => [name.toLowerCase(), {
+    name, label: 'Full Paper Title', url: 'https://example.com/awards', workIndex: 'https://openalex.org/W123',
+    awardInfo: { venue: 'ASPLOS', year: 2026, name: 'Best Paper Honorable Mention', position: 2 - index },
+  }]));
+  const priorAward = paperCredits(authors, [], notes, 'card');
+  assert.match(priorAward, /<mark class="paper-credit-award">First Author 曾以一作获 2026 ASPLOS 最佳论文荣誉提名<\/mark>/);
+  assert.doesNotMatch(priorAward, /第 2 作者|Full Paper Title/);
+  for (const note of notes.values()) note.forCurrentPaper = true;
+  const currentAward = paperCredits(authors, [], notes, 'card');
+  assert.equal(currentAward.match(/2026 ASPLOS 最佳论文荣誉提名/g)?.length, 1);
+  assert.match(currentAward, /<dt>奖项<\/dt>/);
+  assert.doesNotMatch(currentAward, /曾获|曾以|Full Paper Title/);
+  assert.equal(paperCredits(authors, [], notes, 'detail').match(/Full Paper Title/g)?.length, 2);
+});
+
+test('an independently verified OpenAlex correction applies only to the signed work', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const awards = verifiedPaperAwards(db);
+    const authorId = 'https://openalex.org/A5161493748';
+    const canonicalId = 'https://openalex.org/A5059293268';
+    const evidence = (paper: string, date: string, id = authorId) =>
+      [{ date, identities: [{ name: 'Niansong Zhang', authorId: id, paper }], notes: [] }];
+    const [tenon] = paperAwardsForEvidence(evidence('https://openalex.org/W7237262569', '2026-11-19'), awards);
+    assert.equal(compactPaperAward(tenon.awardInfo), '曾以第 6 作者获 2026 TRETS 最佳论文');
+    const [air] = paperAwardsForEvidence(evidence('https://openalex.org/W7124680514', '2025-10-16', canonicalId), awards);
+    assert.equal(compactPaperAward(air.awardInfo), '曾以一作获 2025 ISPD 最佳论文');
+    assert.deepEqual(paperAwardsForEvidence(evidence('https://openalex.org/W112233', '2026-11-19'), awards), []);
+  } finally {
+    db.close();
+  }
+});
+
+test('paper credit enrichment handles brief editions, retries and award identity without matching names alone', async context => {
+  context.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-08T12:00:00Z') });
+  const anchor = '2611.29590';
+  const later = '2612.10001';
+  const namesake = '2612.10002';
+  const authorId = 'https://openalex.org/A123';
+  const workLink = 'https://doi.org/10.1234/compiler-study';
+  const affiliation = 'Engineering NVIDIA Research, Santa Clara · notOpenAI';
+  const ids = [anchor, later, namesake];
+  const published = { precision: 'instant' as const, utc: '2026-12-07T02:00:00.000Z' };
+  let laterStatus = 503;
+  let worksStatus = 200;
+  const htmlRequests: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (input: URL | string) => {
+    const url = new URL(input);
+    if (url.hostname === 'arxiv.org') {
+      htmlRequests.push(url.href);
+      return new Response('<article class="ltx_document"><div class="ltx_creator">'
+        + '<span class="ltx_personname">Sean Welleck</span><span class="ltx_affiliation_institution">' + affiliation
+        + '</span></div></article>');
+    }
+    assert.equal(url.hostname, 'api.openalex.org');
+    const paper = ids.find(id => url.pathname.toLowerCase().endsWith(id));
+    if (paper === later && laterStatus !== 200) return new Response('', { status: laterStatus });
+    if (paper) {
+      return Response.json({ id: 'https://openalex.org/W' + (100 + ids.indexOf(paper)),
+        doi: 'https://doi.org/10.48550/arXiv.' + paper,
+        authorships: [{ raw_author_name: 'Sean Welleck',
+          author: { id: paper === namesake ? 'https://openalex.org/A456' : authorId, display_name: 'Sean Welleck' } }] });
+    }
+    if (url.searchParams.has('search')) return Response.json({ results: [] });
+    const id = /A\d+/.exec(url.searchParams.get('filter') ?? '')?.[0];
+    assert.equal(url.searchParams.get('sort'), 'cited_by_count:desc');
+    if (worksStatus !== 200) return new Response('', { status: worksStatus });
+    return Response.json({ results: [{
+      id: 'https://openalex.org/W212', title: 'Verified Prior Compiler Study', doi: workLink,
+      publication_date: '2025-01-03', cited_by_count: 63,
+      primary_location: { source: { type: 'conference' } },
+      authorships: [{ author: { id: 'https://openalex.org/' + id } }],
+    }] });
+  });
+  const directory = mkdtempSync(join(tmpdir(), 'paper-credit-'));
+  const file = join(directory, 'workbench.sqlite');
+  const db = openDatabase(file);
+  try {
+    importDigests(db, { schemaVersion: 1, id: 'auto-paper-credit-test', source: 'test', entries: ids.map(id => ({
+      eventId: 'arxiv:' + id, eventKind: 'paper', revisionKey: 'v1', topicId: 'compiler/mlir',
+      title: '用于 GPU 的 MLIR 编译器', reasonToRead: '编译实现', targets: [],
+      summary: { reviewDepth: 'brief', digest: '编译器实现。', background: { authors: ['Sean Welleck'] } },
+      primary: { source: 'arxiv', scope: id, externalId: id, revisionKey: 'v1', url: 'https://arxiv.org/abs/' + id + 'v1',
+        published, submitted: null, payload: { title: 'MLIR Compiler ' + id, abstract: 'We present an MLIR compiler.',
+          authors: ['Sean Welleck'], history: [{ version: 'v1', submittedAt: published.utc }] } },
+      references: [], reports: [{ issue: id === anchor ? '2026-12-07' : '2026-12-08', section: 'new' }],
+    })) });
+    const outcomes = await enrichPaperReadings(db, () => true, 1);
+    const delayed = outcomes.find(outcome => outcome.eventId === 'arxiv:' + later)!;
+    assert.equal(delayed.retry, true);
+    assert.equal(readPaperReading(db, delayed.revisionId)?.evidence.authorEvidence, undefined);
+    assert.equal(htmlRequests.length, 3);
+    const readyToRetry = db.prepare("UPDATE paper_reading SET retry_after_utc = '2000-01-01T00:00:00Z' WHERE revision_id = ?");
+    readyToRetry.run(delayed.revisionId);
+    laterStatus = 404;
+    assert.deepEqual((await enrichPaperReadings(db)).map(outcome => outcome.retry), [true]);
+    assert.equal(db.prepare('SELECT retry_after_utc FROM paper_reading WHERE revision_id = ?').get(delayed.revisionId)?.retry_after_utc,
+      '2026-12-09T12:00:00.000Z');
+    readyToRetry.run(delayed.revisionId);
+    laterStatus = 200;
+    worksStatus = 429;
+    assert.deepEqual((await enrichPaperReadings(db)).map(outcome => outcome.retry), [true]);
+    const partial = readPaperReading(db, delayed.revisionId)?.evidence;
+    assert.equal(partial?.authorEvidencePending, true);
+    assert.equal(partial?.authorEvidence?.identities?.length, 1);
+    assert.equal(partial?.authorEvidence?.notes?.length, 0);
+    readyToRetry.run(delayed.revisionId);
+    worksStatus = 200;
+    assert.deepEqual((await enrichPaperReadings(db)).map(outcome => outcome.retry), [false]);
+    assert.equal(htmlRequests.length, 3);
+    const ready = readingCards(db, listItems(db, 'current'));
+    const laterCard = cards(ready.filter(row => row.event_id === 'arxiv:' + later), id => id);
+    const namesakeCard = cards(ready.filter(row => row.event_id === 'arxiv:' + namesake), id => id);
+    assert.match(laterCard, /<mark class="paper-credit-award">Sean Welleck 曾以第 5 作者获 2021 NeurIPS 杰出论文<\/mark>/);
+    assert.match(laterCard, /Engineering <strong class="paper-credit-institution">NVIDIA Research<\/strong>, Santa Clara · notOpenAI/);
+    assert.doesNotMatch(laterCard, /MAUVE · NeurIPS 2021 杰出论文奖/);
+    assert.doesNotMatch(namesakeCard, /杰出论文奖/);
+    assert.match(namesakeCard, /Sean Welleck/);
+    assert.doesNotMatch(namesakeCard, /paper-credit-name|paper-credit-award/);
+    assert.doesNotMatch(namesakeCard, /Verified Prior Compiler Study|paper-credit-note/);
+    const event = getEvent(db, 'arxiv:' + later);
+    assert.match(revisionWorkspace(db, event, event.revisions[0], draftFor(db, event, event.revisions[0]), true, true),
+      /MAUVE · NeurIPS 2021 杰出论文奖/);
+    const other = getEvent(db, 'arxiv:' + namesake);
+    assert.match(revisionWorkspace(db, other, other.revisions[0], draftFor(db, other, other.revisions[0]), true, true),
+      /href="https:\/\/doi\.org\/10\.1234\/compiler-study"[^>]*>第一作者 · Verified Prior Compiler Study/);
+    const publicDb = publicSnapshot(file, '2026-12-08', '2026-12-08', { includeArchives: false });
+    try {
+      assert.equal(publicDb.prepare('SELECT 1 FROM event WHERE id = ?').get('arxiv:' + anchor), undefined);
+      const publicRows = readingCards(publicDb, listItems(publicDb, 'current', { publicEditions: true }), true);
+      const publicCards = cards(publicRows, id => id, false, '', true);
+      assert.match(publicCards, /曾以第 5 作者获 2021 NeurIPS 杰出论文/);
+      assert.doesNotMatch(publicCards, /MAUVE · NeurIPS 2021 杰出论文奖/);
+      const exported = getEvent(publicDb, 'arxiv:' + later);
+      assert.match(revisionWorkspace(publicDb, exported, exported.revisions[0], draftFor(publicDb, exported, exported.revisions[0]), true, true),
+        /MAUVE · NeurIPS 2021 杰出论文奖/);
+    } finally { publicDb.close(); }
+  } finally {
+    db.close();
+    rmSync(file, { force: true });
+    rmdirSync(directory);
+  }
+});

@@ -10,9 +10,10 @@
   "packageManager": "npm@11.11.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "package:workbench": "node scripts/package-workbench.mjs",
     "export:pages": "npm run build && node scripts/preview-pages.mjs --build-only",
     "preview:pages": "node scripts/preview-pages.mjs",
-    "test": "npm run build && node --test dist/test/replay.test.js dist/test/live.test.js dist/test/papers.test.js",
+    "test": "npm run build && node --test dist/test/*.test.js scripts/paper-award-matching.test.mjs",
     "news": "node dist/src/bin/news.js"
   },
   "devDependencies": {
@@ -20,6 +21,14 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "katex": "0.19.1"
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3"
+  },
+  "overrides": {
+    "standardwebhooks": {
+      "@stablelib/ed25519": "2.1.1"
+    }
   }
 }

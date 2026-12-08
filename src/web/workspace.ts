@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { listComments, readEntryEdit, revisionEntities, saveEntry, sectionLabels, type EntryDraft, type Section } from '../app/entries.js';
 import { paperLinks, readAbstractTranslation, readPaperMetadata, readPaperReading } from '../app/paper-reading.js';
+import { paperAuthorNotes, storedPaperAuthorEvidence, verifiedPaperAwards, verifiedProjectOrganizations } from '../app/paper-credits.js';
 import { publicSourceUrl } from '../app/public-feed.js';
+import { revisionCodeRepositories } from '../app/repository-tracking.js';
 import { getEvent, getEvents, listTopics, type listItems } from '../app/queries.js';
 import { folded } from '../core/search.js';
 import { hash } from '../core/json.js';
 import { newsTitle } from '../core/news-title.js';
 import { displayDigest, paperDigestParts } from '../core/news-digest.js';
 import type { TimeEvidence } from '../core/time.js';
-import { creditList, esc, paragraphs, readingLinks, readingParagraphs, safeLink } from './views.js';
+import { esc, paperCredits, paragraphs, readingLinks, readingParagraphs, safeLink } from './views.js';
 import { displaySources, paperCardSources, stripPaperSourceNotes, trimSourceFooters } from './source-links.js';
 
 type Topic = { id: string; parentId: string; label: string };
@@ -66,18 +68,25 @@ function uniqueNames(names: string[]) {
   });
 }
 
-function revisionCredits(db: DatabaseSync, event: Event, revision: Revision, draft: EntryDraft) {
-  const reported = reportedCredits(object(originalSummary(revision).background));
+function revisionCredits(db: DatabaseSync, event: Event, revision: Revision, draft: EntryDraft,
+  awards: ReturnType<typeof verifiedPaperAwards>) {
+  const summary = originalSummary(revision);
+  const reported = reportedCredits(object(summary.background));
   const entities = revisionEntities(db, revision.id);
-  const byline = event.kind === 'paper' ? readPaperReading(db, revision.id)?.evidence.html?.byline ?? [] : [];
-  const authors = draft.entities?.author ?? (reported.authors.length ? reported.authors
-    : byline.length ? byline.map(author => author.name) : entities.author);
-  const affiliations = draft.entities?.organization ?? (reported.affiliations.length ? reported.affiliations
-    : [...byline.flatMap(author => author.affiliations), ...entities.organization]);
-  return { authors: uniqueNames(authors), affiliations: uniqueNames(affiliations), reported };
+  const reading = event.kind === 'paper' ? readPaperReading(db, revision.id)?.evidence : undefined;
+  const byline = reading?.html?.byline ?? [];
+  const publishedAuthors = reading?.metadata?.authors ?? [];
+  const authors = draft.entities?.author ?? (publishedAuthors.length ? publishedAuthors
+    : reported.authors.length ? reported.authors : byline.length ? byline.map(author => author.name) : entities.author);
+  const affiliations = draft.entities?.organization ?? (byline.length ? byline.flatMap(author => author.affiliations)
+    : reported.affiliations.length ? reported.affiliations : entities.organization);
+  const revisionSummary = object(revision.summary);
+  const evidence = storedPaperAuthorEvidence(revisionSummary.authorEvidence, reading?.authorEvidence);
+  return { authors: uniqueNames(authors), affiliations: uniqueNames(affiliations), reported,
+    authorNotes: paperAuthorNotes(event.id, evidence, awards, revisionSummary.authorAwards) };
 }
 
-function originalDraft(event: Event, revision: Revision): EntryDraft {
+function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): EntryDraft {
   const snapshot = object(revision.snapshot);
   const summary = originalSummary(revision);
   const background = object(summary.background);
@@ -105,6 +114,9 @@ function originalDraft(event: Event, revision: Revision): EntryDraft {
     const ref = object(row);
     if (typeof ref.url === 'string') sources.set(ref.url, plain(ref.label).trim() || plain(ref.title).trim() || sources.get(ref.url) || '');
   }
+  if (db && event.kind === 'paper') for (const repo of revisionCodeRepositories(db, revision.id, summary)) {
+    sources.set('https://github.com/' + repo, '配套代码 · ' + repo);
+  }
   const originalSources = [...sources].map(([url, label]) => ({ label, url }));
   return {
     title: revision.title, topicId: revision.topic_id,
@@ -130,9 +142,9 @@ function originalDraft(event: Event, revision: Revision): EntryDraft {
 
 export function draftFor(db: DatabaseSync, event: Event, revision: Revision) {
   const edited = readEntryEdit(db, revision.id);
-  if (!edited) return { draft: originalDraft(event, revision), version: 0, actor: '' };
+  if (!edited) return { draft: originalDraft(event, revision, db), version: 0, actor: '' };
   if (revision.importedDigest && !Object.hasOwn(edited.draft.sections, 'digest')) {
-    const original = originalDraft(event, revision);
+    const original = originalDraft(event, revision, db);
     edited.draft.sections.digest = original.sections.digest;
     const links = new Map(edited.draft.sources.map(source => [source.url, source]));
     for (const source of original.sources) if (!links.has(source.url)) links.set(source.url, source);
@@ -202,31 +214,33 @@ export function abstractPairs(english: string, chinese: string) {
 const abstractTitle = '原文摘要';
 
 function paperEvidence(db: DatabaseSync, event: Event, revision: Revision, originalId: string, readOnly: boolean) {
-  const links = event.kind === 'paper' && paperLinks(event.id, revision.revision_key);
-  if (!links) return { byline: '', reading: '' };
+  if (event.kind !== 'paper') return { byline: '', reading: '' };
+  const links = paperLinks(event.id, revision.revision_key);
   const saved = readPaperReading(db, revision.id);
   const { html } = saved?.evidence ?? {};
   const metadata = readPaperMetadata(db, event.id, revision.id);
   const linkedAuthors = html?.byline.filter(author => uniqueNames(author.affiliations).length) ?? [];
-  const byline = linkedAuthors.length ? '<details class="paper-byline"><summary>查看原文作者与机构对应</summary><dl>'
+  const byline = links && linkedAuthors.length ? '<details class="paper-byline"><summary>查看原文作者与机构对应</summary><dl>'
     + linkedAuthors.map(author => '<div><dt>' + esc(author.name) + '</dt><dd>'
       + esc(uniqueNames(author.affiliations).join('、')) + '</dd></div>').join('') + '</dl><p>'
     + safeLink(links.html, revision.revision_key + ' 原文') + '</p></details>' : '';
+  const summary = originalSummary(revision);
+  const abstract = metadata?.abstract || plain(summary.originalAbstract);
+  if (!links && !abstract) return { byline: '', reading: '' };
   const state = saved?.delayed ? '<p class="muted">部分原文证据暂未取到，系统会自动重试。</p>'
-    : !metadata?.abstract ? (readOnly ? '<p>' + safeLink(links.abstract, '在 arXiv 阅读原文摘要') + '</p>'
+    : !abstract && links ? (readOnly ? '<p>' + safeLink(links.abstract, '在 arXiv 阅读原文摘要') + '</p>'
       : '<p class="muted">正在补充本版本的论文题录与原文出处。</p>') : '';
-  const abstract = metadata?.abstract ?? '';
-  const imported = object(originalSummary(revision).abstractTranslation);
+  const imported = object(summary.abstractTranslation);
   const translation = abstract ? readAbstractTranslation(db, revision.id, abstract)
     || (imported.originalHash === hash(abstract) ? plain(imported.text) : '') : '';
   const pairs = abstract && translation ? abstractPairs(abstract, translation) : [];
-  const original = abstract ? '<p lang="en"><strong>' + esc(metadata?.title) + '</strong></p>' : '';
+  const original = metadata?.title && abstract ? '<p lang="en"><strong>' + esc(metadata.title) + '</strong></p>' : '';
   const body = pairs.length
     ? pairs.map(pair => '<div class="abstract-pair"><p lang="en">' + esc(pair.english)
       + '</p><p lang="zh-CN">' + esc(pair.chinese) + '</p></div>').join('')
     : (abstract ? '<div class="section-text" lang="en">' + paragraphs(abstract) + '</div>' : '')
       + (translation ? '<h4>中文译文</h4><div class="section-text" lang="zh-CN">' + paragraphs(translation) + '</div>' : '');
-  const sections = html?.sections.length ? '<details class="paper-index"><summary>原文章节</summary><ul>'
+  const sections = links && html?.sections.length ? '<details class="paper-index"><summary>原文章节</summary><ul>'
     + html.sections.map(section => '<li>' + safeLink(links.html + '#' + section.anchor, section.title) + '</li>').join('') + '</ul></details>' : '';
   const reading = '<section class="entry-section paper-abstract"><h3 id="' + originalId + '">' + abstractTitle + '</h3>'
     + state + original + body + sections + '</section>';
@@ -242,6 +256,7 @@ function publicLinks(sources: EntryDraft['sources']) {
 
 export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems>, readOnly = false) {
   const events = getEvents(db, rows.map(row => row.event_id));
+  const awards = verifiedPaperAwards(db);
   return rows.map(row => {
     const event = events.get(row.event_id)!;
     const revision = event.revisions.find(candidate => candidate.id === row.revision_id);
@@ -249,7 +264,7 @@ export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems
     const prepared = draftFor(db, event, revision);
     const { draft, actor } = prepared;
     const background = object(originalSummary(revision).background);
-    const { authors, affiliations } = revisionCredits(db, event, revision, draft);
+    const { authors, affiliations, authorNotes } = revisionCredits(db, event, revision, draft, awards);
     const published = revision.published as TimeEvidence;
     const paper = event.kind === 'paper';
     const digest = displayDigest(draft.sections.digest ?? '', published, event.kind, affiliations);
@@ -271,24 +286,17 @@ export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems
       blocks.splice(blocks[0]?.background ? 1 : 0, 0, { text: draft.reasonToRead });
     }
     const title = newsTitle(draft.title, event.kind);
-    const sources = displaySources(readOnly ? publicLinks(draft.sources) : draft.sources, { id: event.id, title });
+    const sources = displaySources(readOnly ? publicLinks(draft.sources) : draft.sources, { id: event.id, title, evidence: event.evidence });
     return {
       ...row, title, kind: event.kind, published, blocks, hasDetail: hasReadingDetail(event),
       sources: paper ? paperCardSources(sources, event.id, revision.revision_key) : sources,
-      authors, affiliations,
+      authors, affiliations, authorNotes,
+      projectOrganizations: !paper && !affiliations.length ? verifiedProjectOrganizations(event.evidence) : [],
     };
   });
 }
 
 const hidden = (name: string, value: string | number) => '<input type="hidden" name="' + name + '" value="' + esc(value) + '">';
-export function agentSearchPanel(endpoint: string, scope: string, date: string, batchForm: string) {
-  return '<details class="agent-search"><summary><span>Agent 辅助检索</span>' + scope + date + '</summary>'
-    + '<div class="agent-search-body"><form data-agent-search action="' + esc(endpoint) + '" method="post">'
-    + '<input name="question" type="search" aria-label="检索问题" placeholder="例如：哪些论文优化了 GPU 算子的调度？" maxlength="500" required>'
-    + '<button type="submit">检索</button></form><p class="agent-search-status" role="status"></p><ol data-agent-results></ol></div>'
-    + '</details>' + batchForm;
-}
-
 export function archiveActions(revision: Revision) {
   const actions = revision.state === 'archived'
     ? '<button class="secondary" type="submit" value="restore">取消归档</button>'
@@ -307,10 +315,8 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
   const idField = () => hidden('eventId', eventId) + hidden('revisionId', revision.id);
   const sectionId = (key: string) => 'section-' + esc(revision.id) + '-' + key;
   const evidence = paperEvidence(db, event, revision, sectionId('original'), readOnly);
-  const credits = event.kind === 'paper' ? revisionCredits(db, event, revision, draft) : null;
-  const paperMetadata = credits ? creditList([
-    { label: '作者', names: credits.authors }, { label: '机构', names: credits.affiliations },
-  ], 'paper-credits detail-credits') : '';
+  const credits = event.kind === 'paper' ? revisionCredits(db, event, revision, draft, verifiedPaperAwards(db)) : null;
+  const paperMetadata = credits ? paperCredits(credits.authors, credits.affiliations, credits.authorNotes, 'detail') : '';
   // The unedited draft synthesizes these two lines from the same metadata shown with the background.
   const generatedByline = credits && !actor ? new Set([
     '署名 ' + credits.reported.authors.join('、'), '论文单位 ' + credits.reported.affiliations.join('、'),
@@ -323,10 +329,11 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
     .filter(key => sectionText(key)?.trim()
     && (key !== 'digest' || !structured) && (key !== 'reading' || !credits));
   const sectionTitle = (key: Section) => key === 'digest' ? '研究速览' : sectionLabels[key];
-  const originalLabels = credits && actor ? new Map(originalDraft(event, revision).sources.map(source => [source.url, source.label])) : null;
+  const originalLabels = credits && actor ? new Map(originalDraft(event, revision, db).sources.map(source => [source.url, source.label])) : null;
   const references = credits ? [...draft.sources, ...readingLinks(draft.sections.reading ?? '')] : draft.sources;
   const sources = displaySources((readOnly ? publicLinks(references) : references).map(source => !source.label.trim() || /^(?:核验材料|出处)$/.test(source.label.trim())
-    ? { ...source, label: originalLabels?.get(source.url) || source.label } : source), { id: event.id, title: newsTitle(draft.title, event.kind) })
+    ? { ...source, label: originalLabels?.get(source.url) || source.label } : source),
+    { id: event.id, title: newsTitle(draft.title, event.kind), evidence: event.evidence })
     .filter(source => !credits || !/^https:\/\/(?:www\.)?papers\.cool\/arxiv\//.test(source.url));
   const sourceTitle = credits ? '相关资料' : '出处';
   const outlineLink = (key: string, label: string) => '<li><a href="#' + sectionId(key) + '">' + esc(label) + '</a></li>';
@@ -406,12 +413,361 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
 }
 
 export const workspaceClient = String.raw`
+function selectedTrackingTags(input) {
+  return new Set(new FormData(input.form).getAll('category').map(name => name.toLowerCase()));
+}
+
+const trackingTagChoices = [...(document.getElementById('tracking-tag-names')?.content.querySelectorAll('button') ?? [])];
+const trackingTagName = option => option.dataset.trackingTagOption;
+const trackingTagKey = value => value.normalize('NFKC').trim().toLowerCase();
+
+function updateTrackingTagSuggestions(input) {
+  const query = trackingTagKey(input.value.split(/[,，]/).at(-1));
+  const selected = selectedTrackingTags(input);
+  const matches = trackingTagChoices.filter(option => {
+    const name = trackingTagKey(trackingTagName(option));
+    return !selected.has(name) && (name.includes(query) || trackingTagKey(option.textContent).includes(query));
+  });
+  input.closest('[data-tracking-tag-add]').querySelector('[data-tracking-tag-options]')
+    .replaceChildren(...matches.map(option => option.cloneNode(true)));
+}
+
+function appendTrackingTag(input, name, label, persisted) {
+  const group = input.closest('[data-tracking-tags]');
+  const add = input.closest('[data-tracking-tag-add]');
+  const chip = document.getElementById('tracking-tag-chip').content.firstElementChild.cloneNode(true);
+  chip.querySelector('input').value = name;
+  chip.querySelector('span').textContent = label;
+  chip.querySelector('button').setAttribute('aria-label', '移除' + group.dataset.trackingTags + ' ' + label);
+  chip.toggleAttribute('data-persisted-tracking-tag', persisted);
+  add.before(chip);
+}
+
+function addTrackingTags(input, value) {
+  const selected = selectedTrackingTags(input);
+  const additions = [];
+  for (const piece of value.split(/[,，]/)) {
+    const typed = piece.normalize('NFKC').trim();
+    if (!typed) continue;
+    const key = trackingTagKey(typed);
+    const option = trackingTagChoices.find(choice =>
+      trackingTagKey(trackingTagName(choice)) === key || trackingTagKey(choice.textContent) === key);
+    const name = option ? trackingTagName(option) : typed;
+    if (selected.has(trackingTagKey(name))) continue;
+    additions.push({ name, label: option?.textContent ?? name });
+    selected.add(trackingTagKey(name));
+  }
+  if (!additions.length) return;
+
+  const typed = input.value;
+  const finish = () => {
+    if (input.value === typed) input.value = '';
+    updateTrackingTagSuggestions(input);
+    if (input.closest('[data-tracking-tag-add]').open && document.activeElement === document.body) {
+      input.focus({ preventScroll: true });
+    }
+  };
+  if (!input.form.elements.namedItem('version')) {
+    for (const { name, label } of additions) appendTrackingTag(input, name, label, false);
+    finish();
+    input.focus({ preventScroll: true });
+    return;
+  }
+
+  void updateTrackingTags(input.form, 'add', { values: additions.map(item => item.name) }, (result, badges) => {
+    const created = new Set(result.added);
+    for (const badge of badges?.children ?? []) {
+      const name = badge.dataset.trackingTagKey;
+      if (!created.has(name)) continue;
+      appendTrackingTag(input, name, badge.textContent, true);
+      if (!trackingTagChoices.some(option => trackingTagKey(trackingTagName(option)) === trackingTagKey(name))) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.dataset.trackingTagOption = name;
+        const wrapper = badges.cloneNode(false);
+        wrapper.append(badge.cloneNode(true));
+        option.append(wrapper);
+        trackingTagChoices.push(option);
+      }
+    }
+    finish();
+  });
+}
+
+function removeTrackingTag(button) {
+  const chip = button.closest('.label-chip-group');
+  const picker = button.closest('[data-tracking-tags]').querySelector('[data-tracking-tag-add] > summary');
+  if (!chip.hasAttribute('data-persisted-tracking-tag')) {
+    chip.remove();
+    picker.focus({ preventScroll: true });
+    return;
+  }
+
+  const restoreFocus = document.activeElement === button;
+  void updateTrackingTags(button.form, 'remove', { category: chip.querySelector('input[name=category]').value }, () => {
+    chip.remove();
+    if (restoreFocus && document.activeElement === document.body) picker.focus({ preventScroll: true });
+  });
+}
+
+async function updateTrackingTags(form, action, change, onSaved) {
+  const section = form.closest('.listing-column');
+  if (section.dataset.saving) return;
+  const status = form.querySelector('[data-settings-status]');
+  const version = form.elements.namedItem('version');
+  const scope = new URL(form.getAttribute('action'), location.href).searchParams.get('tab');
+  const focused = document.activeElement;
+  const controls = [...form.querySelectorAll('[data-remove-tracking-tag], [data-tracking-tag-option], [data-add-tracking-tag]')]
+    .filter(control => !control.disabled);
+  const verb = action === 'add' ? '添加' : '移除';
+  section.dataset.saving = '1';
+  for (const control of controls) control.disabled = true;
+  status.removeAttribute('data-error');
+  status.textContent = '正在' + verb + '…';
+  try {
+    const response = await fetch('/api/settings/tracking-tags/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+      body: JSON.stringify({ scope, id: form.elements.namedItem('id').value, version: version.value, ...change }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '标签' + verb + '失败，请重试。');
+    if (signal.aborted || !form.isConnected) return;
+    version.value = result.version;
+    const summary = form.closest('.settings-row').querySelector(':scope > summary');
+    const previous = summary.querySelector(':scope > .repository-badges');
+    const badges = new DOMParser().parseFromString(result.badges, 'text/html').body.firstElementChild;
+    if (previous && badges) previous.replaceWith(badges);
+    else if (previous) previous.remove();
+    else if (badges) summary.querySelector('strong').after(badges);
+    onSaved(result, badges);
+    status.textContent = '已' + verb;
+  } catch (error) {
+    if (signal.aborted) return;
+    status.dataset.error = '';
+    status.textContent = error instanceof TypeError ? '暂时无法确认' + verb + '结果，请刷新后查看。' : error.message;
+  } finally {
+    for (const control of controls) control.disabled = false;
+    delete section.dataset.saving;
+    if (controls.includes(focused) && focused.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
+  }
+}
+
+onPage(document, 'input', event => {
+  if (event.target.matches('[data-tracking-tag-input]')) updateTrackingTagSuggestions(event.target);
+});
+onPage(document, 'click', event => {
+  const active = document.querySelector('[data-tracking-tag-add][open]');
+  if (active && !active.contains(event.target)) active.open = false;
+  const picker = event.target.closest('[data-tracking-tag-add]');
+  if (picker) {
+    const input = picker.querySelector('[data-tracking-tag-input]');
+    if (!picker.open && event.target.closest('summary')) {
+      updateTrackingTagSuggestions(input);
+      requestAnimationFrame(() => { if (picker.open) input.focus({ preventScroll: true }); });
+    }
+    const option = event.target.closest('[data-tracking-tag-option]');
+    if (option || event.target.closest('[data-add-tracking-tag]'))
+      addTrackingTags(input, option ? trackingTagName(option) : input.value);
+  }
+  const remove = event.target.closest('[data-remove-tracking-tag]');
+  if (remove) removeTrackingTag(remove);
+});
+onPage(document, 'keydown', event => {
+  const picker = event.target.closest('[data-tracking-tag-add][open]');
+  if (!picker || event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    picker.open = false;
+    picker.querySelector('summary').focus();
+  } else if (event.key === 'Enter' && event.target.matches('[data-tracking-tag-input]')) {
+    event.preventDefault();
+    addTrackingTags(event.target, event.target.value);
+  }
+});
+
+onPage(document, 'submit', event => {
+  const confirmation = event.submitter?.dataset.confirmRemove;
+  if (confirmation && !window.confirm(confirmation)) event.preventDefault();
+});
+
+onPage(document, 'submit', async event => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches('[data-settings-save]')) return;
+  event.preventDefault();
+  const section = form.closest('.listing-column');
+  if (section.dataset.saving) return;
+  const button = event.submitter;
+  const row = form.closest('details, .settings-candidate');
+  const restoreFocus = document.activeElement === button;
+  const data = new URLSearchParams(button ? new FormData(form, button) : new FormData(form));
+  const status = form.querySelector('[data-settings-status]') ?? form.appendChild(document.createElement('span'));
+  status.classList.add('repository-save-status');
+  status.setAttribute('role', 'status');
+  status.removeAttribute('data-error');
+  status.textContent = form.hasAttribute('data-paper-topic') && data.get('action') !== 'remove' ? '正在验证关键词…' : '正在保存…';
+  section.dataset.saving = '1';
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(form.getAttribute('action'), { method: 'POST', body: data, signal });
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (signal.aborted || !section.isConnected) return;
+    if (!response.ok) {
+      status.dataset.error = '';
+      status.textContent = page.querySelector('[role=alert]')?.textContent || '保存失败，请重试。';
+      return;
+    }
+    const replacement = page.querySelector('.listing-column');
+    if (!replacement) throw new Error('Missing settings panel');
+    const anchor = [row, row?.nextElementSibling, row?.previousElementSibling].find(item => item?.id && page.getElementById(item.id));
+    const top = anchor?.getBoundingClientRect().top;
+    const scroll = window.scrollY;
+    const saved = row?.id ? page.getElementById(row.id) : null;
+    if (row?.matches('.settings-row') && saved) saved.open = row.open;
+    const focusSaved = restoreFocus && document.activeElement === document.body;
+    if (section.hasAttribute('data-watch-settings') && response.redirected) history.replaceState(history.state, '', response.url);
+    section.replaceWith(replacement);
+    if (anchor) window.scrollBy(0, document.getElementById(anchor.id).getBoundingClientRect().top - top);
+    else window.scrollTo(0, scroll);
+    mountPage();
+    if (focusSaved) {
+      const control = saved?.querySelector('button[type=submit]:not(.danger)')
+        ?? (anchor ? document.getElementById(anchor.id)?.querySelector('summary, button') : replacement.querySelector('h2'));
+      if (control) {
+        if (control.matches('h2')) control.tabIndex = -1;
+        control.focus({ preventScroll: true });
+      }
+    }
+  } catch {
+    if (!signal.aborted) {
+      status.dataset.error = '';
+      status.textContent = '暂时无法确认保存结果，请刷新后查看。';
+    }
+  } finally {
+    if (button) button.disabled = false;
+    delete section.dataset.saving;
+    if (restoreFocus && form.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
+  }
+});
+
+onPage(document, 'submit', async event => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches('[data-manual-prepare], [data-manual-confirm]')) return;
+  event.preventDefault();
+  const button = event.submitter ?? form.querySelector('button[type=submit]');
+  if (button.disabled) return;
+  const confirming = form.hasAttribute('data-manual-confirm');
+  const status = form.querySelector('[role=status]') ?? form.appendChild(document.createElement('p'));
+  status.setAttribute('role', 'status');
+  status.textContent = confirming ? '正在归档…' : '正在读取来源并生成草稿…';
+  const data = new URLSearchParams(new FormData(form));
+  button.disabled = true;
+  try {
+    const response = await fetch(form.getAttribute('action'), {
+      method: 'POST', body: data, signal, headers: { Accept: confirming ? 'application/json' : 'text/html' },
+    });
+    if (response.ok && confirming) {
+      const { location: destination } = await response.json();
+      if (!signal.aborted) location.assign(destination);
+      return;
+    }
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    if (signal.aborted || !form.isConnected) return;
+    if (!response.ok) {
+      status.textContent = page.querySelector('[role=alert]')?.textContent || '提交失败，请重试。';
+      return;
+    }
+    const current = form.closest('.manual-archive-card');
+    const next = page.querySelector('.manual-archive-card');
+    if (!next) throw new Error('Missing archive draft');
+    const top = current.getBoundingClientRect().top;
+    current.replaceWith(next);
+    window.scrollBy(0, next.getBoundingClientRect().top - top);
+    mountPage();
+    next.tabIndex = -1;
+    next.focus({ preventScroll: true });
+  } catch {
+    if (!signal.aborted) status.textContent = '暂时无法确认提交结果，请刷新后查看。';
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const modelForm = document.querySelector('[data-model-settings]');
+if (modelForm) {
+  const provider = modelForm.elements.provider;
+  const model = modelForm.elements.model;
+  const base = modelForm.elements.baseUrl;
+  const key = modelForm.elements.apiKey;
+  const keyStatus = modelForm.querySelector('[data-model-key-status]');
+  const profiles = JSON.parse(modelForm.querySelector('[data-model-profiles]').dataset.modelProfiles);
+  const test = modelForm.querySelector('[data-model-test]');
+  const result = modelForm.querySelector('[data-model-status]');
+  function showCredentialState() {
+    const normalized = URL.parse(base.value.trim())?.href.replace(/\/+$/, '');
+    const configured = profiles.find(profile => profile.provider === provider.value &&
+      (provider.value !== 'openai-compatible' || profile.baseUrl === normalized));
+    const hasKey = configured?.hasKey === true;
+    keyStatus.hidden = !hasKey;
+    key.placeholder = hasKey ? '••••••••' : '';
+  }
+  function showProviderFields() {
+    const codex = provider.value === 'codex';
+    const custom = provider.value === 'openai-compatible';
+    for (const row of modelForm.querySelectorAll('[data-model-api]')) row.hidden = codex;
+    modelForm.querySelector('[data-model-base]').hidden = !custom;
+    model.required = base.required = custom;
+    base.disabled = !custom;
+    model.placeholder = provider.value === 'deepseek' ? 'deepseek-flash' : '';
+    test.hidden = codex;
+    showCredentialState();
+  }
+  provider.addEventListener('change', () => {
+    const configured = profiles.find(profile => profile.provider === provider.value);
+    model.value = configured?.model ?? '';
+    base.value = configured?.baseUrl ?? '';
+    modelForm.elements.jsonMode.value = configured?.jsonMode ?? 'object';
+    key.value = '';
+    result.textContent = '';
+    showProviderFields();
+  });
+  base.addEventListener('input', showCredentialState);
+  showProviderFields();
+  modelForm.addEventListener('submit', async event => {
+    if (event.submitter !== test) return;
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(modelForm));
+    body.set('action', 'test');
+    test.disabled = true;
+    result.textContent = '正在测试连接…';
+    try {
+      const response = await fetch(modelForm.getAttribute('action'), { method: 'POST', headers: { Accept: 'application/json' }, body });
+      const data = await response.json();
+      if (result.textContent) result.textContent = response.ok ? data.message : data.error;
+    } catch {
+      if (result.textContent) result.textContent = '连接测试未完成，请重试。';
+    } finally { test.disabled = false; }
+  });
+}
+
 const watchSettings = document.querySelector('[data-watch-settings]');
 if (watchSettings) {
   const links = [...watchSettings.querySelectorAll('[data-watch-view]')];
   const panels = [...watchSettings.querySelectorAll('[data-watch-panel]')];
   const viewField = watchSettings.querySelector('.settings-search [name=view]');
   const clearSearch = watchSettings.querySelector('[data-watch-clear]');
+  function updateWatchForm(form) {
+    const kind = form.elements.namedItem('kind');
+    const organization = kind && kind.value !== 'person';
+    const arxiv = form.elements.namedItem('arxivEnabled');
+    form.classList.toggle('watch-form-organization', Boolean(organization));
+    if (arxiv) arxiv.disabled = Boolean(organization);
+    for (const input of form.querySelectorAll('[data-watch-paper-proof] input')) input.disabled = !arxiv?.checked || arxiv.disabled;
+  }
+  for (const form of watchSettings.querySelectorAll('[data-watch-form]')) updateWatchForm(form);
+  watchSettings.addEventListener('change', event => {
+    const field = event.target;
+    if (field.matches('[name=arxivEnabled], [name=kind]') && field.form?.hasAttribute('data-watch-form')) updateWatchForm(field.form);
+  });
 
   function showWatchView() {
     const pending = new URLSearchParams(location.search).get('view') === 'candidates';
@@ -432,7 +788,7 @@ if (watchSettings) {
     history.pushState(null, '', link.href);
     showWatchView();
   });
-  window.addEventListener('popstate', showWatchView);
+  onPage(window, 'popstate', showWatchView);
 }
 
 const sharedFilters = document.querySelector('[data-shared-filters]');
@@ -467,7 +823,7 @@ if (sharedFilters) {
   tags?.addEventListener('change', event => {
     if (event.target.matches('input[name="label"]')) sharedFilters.requestSubmit();
   });
-  if (tags) document.addEventListener('click', event => {
+  if (tags) onPage(document, 'click', event => {
     const link = event.target.closest('[data-archive-label]');
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const option = [...tags.querySelectorAll('input[name="label"]')].find(input => input.value === link.dataset.archiveLabel);
@@ -476,53 +832,8 @@ if (sharedFilters) {
     option.checked = true;
     sharedFilters.requestSubmit();
   });
-  window.addEventListener('pageshow', syncListLinks);
+  onPage(window, 'pageshow', syncListLinks);
   syncListLinks();
-}
-
-const agentSearch = document.querySelector('[data-agent-search]');
-if (agentSearch) {
-  const panel = agentSearch.closest('.agent-search');
-  const status = panel.querySelector('[role=status]');
-  const results = panel.querySelector('[data-agent-results]');
-  const button = agentSearch.querySelector('button');
-  agentSearch.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (button.disabled) return;
-    const question = agentSearch.elements.question.value.trim();
-    if (!question) {
-      status.textContent = '请输入检索问题。';
-      return;
-    }
-    button.disabled = true;
-    results.replaceChildren();
-    status.textContent = '正在检索当前筛选范围…';
-    try {
-      const response = await fetch(agentSearch.action, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }),
-      });
-      const output = await response.json();
-      if (!response.ok) throw new Error(output.error);
-      const params = new URL(agentSearch.action).searchParams;
-      params.delete('scope');
-      for (const item of output.items) {
-        const row = document.createElement('li');
-        const link = document.createElement('a');
-        link.href = '/events/' + encodeURIComponent(item.id) + (params.size ? '?' + params : '');
-        link.textContent = item.title;
-        const reason = document.createElement('p');
-        reason.textContent = item.reason;
-        row.append(link, reason);
-        results.append(row);
-      }
-      const empty = output.items.length ? '' : '未找到直接相关条目。';
-      status.textContent = empty + (output.limited ? '本次仅检查了初筛候选，可缩小范围后再试。' : '');
-    } catch (error) {
-      status.textContent = error.message || '检索失败，请重试。';
-    } finally {
-      button.disabled = false;
-    }
-  });
 }
 
 function setupPicker(control, details) {
@@ -531,7 +842,7 @@ function setupPicker(control, details) {
     details.open = false;
     summary.focus({ preventScroll: true });
   }
-  document.addEventListener('click', event => {
+  onPage(document, 'click', event => {
     if (details.open && !event.composedPath().includes(control)) details.open = false;
   });
   control.addEventListener('keydown', event => {
@@ -765,7 +1076,7 @@ function markOutlineLink() {
   }
 }
 if (outlineLinks.length) {
-  window.addEventListener('hashchange', markOutlineLink);
+  onPage(window, 'hashchange', markOutlineLink);
   markOutlineLink();
 }
 
@@ -790,7 +1101,7 @@ for (const menu of sectionMenus) {
     summary.focus({ preventScroll: true });
   });
 }
-if (sectionMenus.length) document.addEventListener('click', event => {
+if (sectionMenus.length) onPage(document, 'click', event => {
   for (const menu of sectionMenus) if (!menu.contains(event.target)) menu.open = false;
 });
 
@@ -866,7 +1177,7 @@ for (const trigger of document.querySelectorAll('.section-comment')) {
     form.elements.body.focus({ preventScroll: true });
   });
 }
-document.addEventListener('keydown', event => {
+onPage(document, 'keydown', event => {
   if (event.key === 'Escape') closeComments();
 });
 
@@ -940,31 +1251,57 @@ function selectedLabelValues(picker) {
 function clearLabelPicker(picker) {
   picker.querySelector('[name=newLabels]').value = '';
   for (const input of picker.querySelectorAll('[data-label-checklist] input:checked')) input.checked = false;
+  filterLabelPicker(picker);
+}
+
+function filterLabelPicker(picker) {
+  const query = picker.querySelector('[name=newLabels]').value.split(/[,，]/).at(-1).trim().toLowerCase();
+  const options = [...picker.querySelector('[data-label-checklist]').children];
+  for (const option of options) {
+    const input = option.querySelector('input');
+    const value = input?.value ?? option.dataset.addLabel;
+    option.hidden = !input?.checked && !value.toLowerCase().includes(query);
+  }
+  const empty = picker.querySelector('[data-empty-labels]');
+  empty.hidden = options.some(option => !option.hidden);
+  empty.textContent = options.length ? '没有匹配的标签' : knownLabels.length ? '可用标签已全部添加' : '暂无已有标签';
 }
 
 function populateLabelPicker(picker) {
   const checklist = picker.querySelector('[data-label-checklist]');
+  const batch = picker.hasAttribute('data-batch-labels');
   const checked = new Set([...checklist.querySelectorAll('input:checked')].map(input => input.value));
   const applied = new Set([...picker.closest('[data-label-entry]')?.querySelectorAll('[data-remove-label]') ?? []]
     .map(button => button.dataset.removeLabel));
   const available = knownLabels.filter(label => !applied.has(label));
   checklist.replaceChildren(...available.map(label => {
-    const option = document.createElement('label');
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.value = label;
-    input.checked = checked.has(label);
+    const option = document.createElement(batch ? 'label' : 'button');
+    option.className = 'tag-option';
+    if (batch) {
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'visually-hidden';
+      input.value = label;
+      input.checked = checked.has(label);
+      option.append(input);
+    } else {
+      option.type = 'button';
+      option.dataset.addLabel = label;
+    }
     const name = document.createElement('span');
+    name.className = 'category-badge';
     name.textContent = label;
-    option.append(input, name);
+    let hash = 2166136261;
+    for (const char of label.toLowerCase()) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+    name.style.setProperty('--category-hue', (hash >>> 0) % 360);
+    option.append(name);
     return option;
   }));
-  const empty = picker.querySelector('[data-empty-labels]');
-  empty.hidden = available.length > 0;
-  empty.textContent = knownLabels.length ? '可用标签已全部添加' : '暂无已有标签';
+  filterLabelPicker(picker);
 }
 
 function updateLabelChoices(choices) {
+  if (signal.aborted) return;
   knownLabels = choices;
   for (const picker of document.querySelectorAll('.label-add[open]')) populateLabelPicker(picker);
   if (!filterLabels) return;
@@ -986,24 +1323,25 @@ function updateLabelChoices(choices) {
 function labelChip(label, entry) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'chip secondary';
+  button.className = 'label-chip-remove secondary';
   button.dataset.removeLabel = label;
   button.setAttribute('aria-label', '移除标签 ' + label);
-  button.textContent = label + ' ×';
-  if (location.pathname !== '/archive' || !entry.closest('[data-review-row]')) return button;
-  const url = new URL(location.href);
-  url.hash = '';
-  if (!url.searchParams.getAll('label').includes(label)) url.searchParams.append('label', label);
-  url.searchParams.set('labelPanel', 'open');
-  const link = document.createElement('a');
-  link.className = 'chip label-text';
-  link.dataset.archiveLabel = label;
-  link.href = url.href;
-  link.textContent = label;
-  const group = document.createElement('span');
-  group.className = 'archive-label-group';
   button.textContent = '×';
-  group.append(link, button);
+  const filterable = location.pathname === '/archive' && entry.closest('[data-review-row]');
+  const chip = document.createElement(filterable ? 'a' : 'span');
+  chip.className = 'chip label-text';
+  chip.textContent = label;
+  if (filterable) {
+    const url = new URL(location.href);
+    url.hash = '';
+    if (!url.searchParams.getAll('label').includes(label)) url.searchParams.append('label', label);
+    url.searchParams.set('labelPanel', 'open');
+    chip.dataset.archiveLabel = label;
+    chip.href = url.href;
+  }
+  const group = document.createElement('span');
+  group.className = 'label-chip-group';
+  group.append(chip, button);
   return group;
 }
 
@@ -1039,7 +1377,7 @@ function bindEntryLabels(entry) {
   const status = entry.querySelector('[role=status]');
   const input = add.elements.newLabels;
 
-  async function change(action, label) {
+  async function change(action, label, focusTarget) {
     if (updatingLabels.has(eventId)) return;
     updatingLabels.add(eventId);
     const matching = [...document.querySelectorAll('[data-label-entry]')].filter(item => item.dataset.labelEntry === eventId);
@@ -1053,30 +1391,32 @@ function bindEntryLabels(entry) {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       for (const item of matching) item.querySelector('[data-applied-labels]').replaceChildren(...result.labels.map(label => labelChip(label, item)));
+      if (action === 'add') add.reset();
       updateLabelChoices(result.choices);
-      if (action === 'add') {
-        add.reset();
-        picker.open = false;
-      }
-      summary.focus({ preventScroll: true });
     } catch (error) { status.textContent = error.message || '标签保存失败'; }
     finally {
       for (const item of matching) for (const control of item.querySelectorAll('button, input')) control.disabled = false;
       updatingLabels.delete(eventId);
+      if (!signal.aborted && (document.activeElement === document.body || entry.contains(document.activeElement))) {
+        const target = focusTarget?.isConnected && picker.open ? focusTarget : summary;
+        target.focus({ preventScroll: true });
+      }
     }
   }
 
   add.addEventListener('submit', event => {
     event.preventDefault();
-    const labels = selectedLabelValues(picker);
+    const labels = splitLabelInput(input.value);
     if (!labels.length) {
-      status.textContent = '请输入新标签或勾选已有标签';
+      status.textContent = '请输入新标签或选择已有标签';
       input.focus({ preventScroll: true });
       return;
     }
-    void change('add', labels);
+    void change('add', labels, input);
   });
   entry.addEventListener('click', event => {
+    const choice = event.target.closest('[data-add-label]');
+    if (choice) { void change('add', [choice.dataset.addLabel], input); return; }
     const button = event.target.closest('[data-remove-label]');
     if (button) void change('remove', button.dataset.removeLabel);
   });
@@ -1106,15 +1446,600 @@ for (const picker of document.querySelectorAll('[data-batch-labels]')) {
     picker.querySelector('summary').focus({ preventScroll: true });
   });
 }
-document.addEventListener('history:append', event => {
+onPage(document, 'history:append', event => {
   for (const row of event.detail) {
     for (const entry of row.querySelectorAll('[data-label-entry]')) bindEntryLabels(entry);
     for (const container of row.querySelectorAll('.feed-text')) renderSectionMath(container);
   }
 });
-document.addEventListener('click', event => {
+onPage(document, 'input', event => {
+  const picker = event.target.closest('.label-add');
+  if (!picker) return;
+  if (event.target.matches('[data-label-checklist] input:checked')) {
+    picker.querySelector('[name=newLabels]').value = '';
+  }
+  filterLabelPicker(picker);
+});
+onPage(document, 'click', event => {
   for (const picker of document.querySelectorAll('.label-add[open]')) {
     if (!event.composedPath().includes(picker)) picker.open = false;
   }
 });
+`;
+
+export const assistantClient = String.raw`
+const agentSearch = document.querySelector('[data-agent-search]');
+if (agentSearch) {
+  const panel = agentSearch.closest('.agent-search');
+  const launcher = document.querySelector('.agent-launch');
+  const thread = panel.querySelector('[data-agent-thread]');
+  const input = agentSearch.elements.question;
+  const button = agentSearch.querySelector('button');
+  const resizeCorner = panel.querySelector('[data-agent-resize-edge="corner"]');
+  const previewTitle = document.querySelector('[data-agent-preview-title]');
+  const previewCopy = document.querySelector('[data-agent-preview-copy]');
+  const scrollToLatest = () => { thread.scrollTop = thread.scrollHeight; };
+  function fitComposer() {
+    if (!panel.matches(':popover-open')) return;
+    agentSearch.classList.remove('is-multiline');
+    const lineHeight = Number.parseFloat(getComputedStyle(input).lineHeight);
+    const wraps = input.value !== '' && input.scrollHeight > Math.ceil(lineHeight);
+    agentSearch.classList.toggle('is-multiline', wraps);
+  }
+  input.addEventListener('input', fitComposer);
+  const sizeKey = 'ai-infra-assistant-size';
+  function parseSize(raw) {
+    try {
+      const stored = JSON.parse(raw || 'null');
+      return {
+        ...(Number.isFinite(stored?.width) && stored.width >= 240 ? { width: stored.width } : {}),
+        ...(Number.isFinite(stored?.height) && stored.height >= 300 ? { height: stored.height } : {}),
+      };
+    } catch { return {}; }
+  }
+  let size = parseSize(readPreference(sizeKey));
+  function applySize() {
+    for (const edge of ['width', 'height']) {
+      const variable = '--agent-panel-' + edge;
+      if (size[edge] === undefined) panel.style.removeProperty(variable);
+      else panel.style.setProperty(variable, size[edge] + 'px');
+    }
+    fitComposer();
+  }
+  applySize();
+  function resizeTo(width, height) {
+    const bounds = panel.getBoundingClientRect();
+    if (width !== undefined) size.width = Math.round(Math.max(240, Math.min(width, bounds.right - 18)));
+    if (height !== undefined) size.height = Math.round(Math.max(300, Math.min(height, bounds.bottom - 18)));
+    applySize();
+  }
+  function rememberSize() {
+    try {
+      if (Object.keys(size).length) localStorage.setItem(sizeKey, JSON.stringify(size));
+      else localStorage.removeItem(sizeKey);
+    } catch { /* Resizing remains available without storage. */ }
+  }
+  function resetSize() {
+    size = {};
+    applySize();
+    rememberSize();
+  }
+  let drag;
+  panel.addEventListener('pointerdown', event => {
+    const grip = event.target.closest('[data-agent-resize-edge]');
+    if (!grip || !event.isPrimary || event.button !== 0) return;
+    const { width, height } = panel.getBoundingClientRect();
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, width, height, edge: grip.dataset.agentResizeEdge };
+    grip.setPointerCapture(event.pointerId);
+  });
+  panel.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId) return;
+    const width = drag.edge === 'top' ? undefined : drag.width + drag.x - event.clientX;
+    const height = drag.edge === 'left' ? undefined : drag.height + drag.y - event.clientY;
+    resizeTo(width, height);
+  });
+  panel.addEventListener('lostpointercapture', event => {
+    if (drag?.id !== event.pointerId) return;
+    drag = undefined;
+    rememberSize();
+  });
+  resizeCorner.addEventListener('dblclick', resetSize);
+  resizeCorner.addEventListener('keydown', event => {
+    if (event.key === 'Home') {
+      event.preventDefault();
+      resetSize();
+      return;
+    }
+    const arrow = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[event.key];
+    if (!arrow) return;
+    event.preventDefault();
+    const { width, height } = panel.getBoundingClientRect();
+    resizeTo(arrow[0] ? width + arrow[0] * 24 : undefined, arrow[1] ? height + arrow[1] * 24 : undefined);
+    rememberSize();
+  });
+  function fitAssistant() {
+    const column = document.querySelector('.listing-column') ?? document.querySelector('main');
+    const available = launcher.getBoundingClientRect().right - column.getBoundingClientRect().right - 12;
+    panel.style.setProperty('--agent-free-width', Math.max(0, Math.floor(available)) + 'px');
+    fitComposer();
+  }
+  window.addEventListener('resize', fitAssistant);
+  const openKey = 'ai-infra-assistant-open';
+  const draftKey = 'ai-infra-assistant-draft';
+  const changedKey = 'ai-infra-assistant-changed';
+  const snapshotKey = 'ai-infra-assistant-snapshot';
+  const pendingKey = 'ai-infra-assistant-pending';
+  const notice = panel.querySelector('.agent-status');
+  const announcement = panel.querySelector('[data-agent-announcement]');
+  const welcome = thread.querySelector('.agent-welcome');
+  let version = '';
+  let poll;
+  let syncing = false;
+  let syncAgain = false;
+  let submission;
+  let sending = false;
+  let retryAt = 0;
+  let stopping = false;
+  let focusOnOpen = false;
+  let lastTurns = [];
+  const renderedTurns = new Map();
+  const activeTurn = () => lastTurns.findLast(turn => !turn.result && !turn.error && turn.phase !== 'stopped');
+  const followingLatest = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
+  const syncError = '连接中断，正在重新连接资讯助手。';
+  const submitError = '暂时无法确认是否已收到，恢复连接后会核对原请求。';
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null');
+    const url = URL.parse(pending?.url ?? '');
+    if (url?.origin === location.origin && url.pathname === '/api/agent-search' && typeof pending.id === 'string'
+      && typeof pending.question === 'string' && pending.question.trim()) submission = pending;
+  } catch { /* Optional browser storage. */ }
+  function rememberSubmission(value) {
+    submission = value;
+    try {
+      if (value) sessionStorage.setItem(pendingKey, JSON.stringify(value));
+      else sessionStorage.removeItem(pendingKey);
+    } catch { /* Optional browser storage. */ }
+  }
+  function readPreference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function savePreference(key, value) {
+    try { if (localStorage.getItem(key) !== value) localStorage.setItem(key, value); } catch { /* Optional browser storage. */ }
+  }
+  function panelOpen() { return panel.matches(':popover-open'); }
+  function showPanel(open) {
+    if (open && !panelOpen()) panel.showPopover();
+    if (!open && panelOpen()) panel.hidePopover();
+  }
+  input.addEventListener('input', () => savePreference(draftKey, input.value));
+  launcher.addEventListener('click', () => {
+    focusOnOpen = !panelOpen();
+    panel.classList.toggle('agent-enter', focusOnOpen);
+  });
+  panel.addEventListener('toggle', event => {
+    const open = event.newState === 'open';
+    savePreference(openKey, open ? '1' : '0');
+    if (open) {
+      fitAssistant();
+      scrollToLatest();
+      if (focusOnOpen) input.focus({ preventScroll: true });
+      void syncThread();
+    } else panel.classList.remove('agent-enter');
+    focusOnOpen = false;
+  });
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    panel.hidePopover();
+    launcher.focus({ preventScroll: true });
+  });
+  function updateComposer() {
+    const active = activeTurn();
+    const busy = Boolean(submission || active || stopping);
+    const waiting = stopping || active?.phase === 'stopping';
+    button.type = busy ? 'button' : 'submit';
+    button.toggleAttribute('data-agent-running', busy);
+    button.disabled = waiting;
+    const label = busy ? waiting ? '正在停止' : '停止' : '发送';
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-keyshortcuts', busy ? 'Control+C' : 'Enter');
+    button.title = label + (waiting ? '' : busy ? '（Ctrl+C）' : '（Enter）');
+  }
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    event.preventDefault();
+    if (button.type === 'submit' && input.value.trim()) agentSearch.requestSubmit();
+  });
+  document.addEventListener('keydown', event => {
+    if (!panelOpen() || button.type !== 'button' || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+      event.key.toLowerCase() !== 'c' || event.defaultPrevented || event.isComposing) return;
+    if (window.getSelection()?.toString() || (document.activeElement === input && input.selectionStart !== input.selectionEnd)) return;
+    event.preventDefault();
+    void stopReply();
+  });
+  button.addEventListener('click', () => { if (button.type === 'button') void stopReply(); });
+  function referenceLink(item, local, label = item.title) {
+    const url = URL.parse(item.url, location.origin);
+    if (!url) return null;
+    if (local ? url.origin !== location.origin || !url.pathname.startsWith('/events/') : url.protocol !== 'https:') return null;
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.textContent = label;
+    if (label === '[' + item.ref + ']') link.className = 'agent-citation';
+    if (!local) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    return link;
+  }
+  function references(reply, heading, entries, local) {
+    if (!entries?.length) return;
+    const results = document.createElement('ul');
+    results.className = 'agent-results';
+    for (const item of entries) {
+      const link = referenceLink(item, local, '[' + item.ref + '] ' + item.title);
+      if (!link) continue;
+      const row = document.createElement('li');
+      row.append(link);
+      if (item.excerpt) {
+        const excerpt = document.createElement('p');
+        excerpt.textContent = item.excerpt;
+        row.append(excerpt);
+      }
+      results.append(row);
+    }
+    if (!results.children.length) return;
+    const label = document.createElement('strong');
+    label.textContent = heading;
+    reply.append(label, results);
+  }
+  function linkCitations(html, output) {
+    const refs = new Map([...output.local ?? [], ...output.web ?? []].map(item => [item.ref, item]));
+    if (!refs.size) return;
+    const walker = document.createTreeWalker(html, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement.closest('a, code, pre, .agent-math') && /\[[LW]\d+\]/.test(node.data)) nodes.push(node);
+    }
+    for (const node of nodes) {
+      node.replaceWith(...node.data.split(/(\[[LW]\d+\])/g).map((value, index) => {
+        const item = index % 2 && refs.get(value.slice(1, -1));
+        return item && referenceLink(item, item.ref.startsWith('L'), value) || document.createTextNode(value);
+      }));
+    }
+  }
+  function showAnswer(reply, output) {
+    const body = document.createElement('div');
+    body.className = 'agent-answer agent-answer-plain';
+    body.textContent = output.answer;
+    reply.append(body);
+    void loadAssistantMarkdown().then(async markdown => {
+      if (!body.isConnected) return;
+      const following = followingLatest();
+      body.innerHTML = markdown.render(output.answer);
+      body.classList.remove('agent-answer-plain');
+      linkCitations(body, output);
+      if (following) scrollToLatest();
+      const formulas = body.querySelectorAll('.agent-math');
+      if (!formulas.length) return;
+      await loadWorkspaceKatex();
+      if (!body.isConnected) return;
+      const followMath = followingLatest();
+      for (const formula of formulas) window.katex.render(formula.textContent, formula,
+        { displayMode: formula.classList.contains('agent-math-display'), throwOnError: false, trust: false, maxExpand: 300, maxSize: 20 });
+      if (followMath) scrollToLatest();
+    }).catch(() => { linkCitations(body, output); });
+  }
+  function archiveLink(output) {
+    const url = URL.parse(output?.archivedUrl || '', location.origin);
+    return url?.origin === location.origin && url.pathname === '/archive' && url.hash.startsWith('#review-') ? url : null;
+  }
+  function changeLink(value, text) {
+    const url = URL.parse(value ?? '', location.origin);
+    if (!value || !url || (url.origin !== location.origin && url.protocol !== 'https:')) return null;
+    const link = document.createElement('a');
+    link.href = url.href;
+    link.textContent = text;
+    if (url.origin !== location.origin) {
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    return link;
+  }
+  function proposedChanges(reply, turn) {
+    for (const proposal of turn.proposals ?? []) {
+      const change = document.createElement('div');
+      change.className = 'agent-change';
+      const heading = document.createElement('strong');
+      heading.textContent = proposal.title;
+      change.append(heading);
+      if (proposal.details.length && proposal.state !== 'applied' && proposal.state !== 'dismissed') {
+        const details = document.createElement('details');
+        details.open = proposal.details.length <= 3;
+        const summary = document.createElement('summary');
+        summary.textContent = '查看拟修改内容';
+        const list = document.createElement('ul');
+        for (const detail of proposal.details) {
+          const row = document.createElement('li');
+          row.append(changeLink(detail.href, detail.text) ?? document.createTextNode(detail.text));
+          list.append(row);
+        }
+        details.append(summary, list);
+        change.append(details);
+      }
+      if (proposal.state === 'pending' && (turn.result || turn.error || turn.phase === 'stopped')) {
+        const actions = document.createElement('div');
+        actions.className = 'agent-change-actions';
+        for (const [decision, title] of [['dismiss', '放弃'], ['confirm', proposal.kind === 'archive' ? '确认归档' : '确认修改']]) {
+          const control = document.createElement('button');
+          control.type = 'button';
+          control.textContent = title;
+          if (decision === 'dismiss') control.className = 'secondary';
+          control.addEventListener('click', async () => {
+            const controls = [...actions.querySelectorAll('button')];
+            for (const item of controls) item.disabled = true;
+            notice.textContent = '';
+            try {
+              const response = await fetch('/api/agent-search/change', { method: 'POST',
+                headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(12000),
+                body: JSON.stringify({ requestId: turn.id, proposalId: proposal.id, decision }) });
+              if (!response.ok) throw new Error((await response.json()).error);
+              savePreference(changedKey, proposal.id + ':' + decision);
+            } catch (error) {
+              notice.textContent = error.name === 'TimeoutError' ? '暂时无法确认提交结果，重新连接后请查看状态。' : error.message;
+            } finally {
+              await syncThread();
+              for (const item of controls) item.disabled = false;
+            }
+          });
+          actions.append(control);
+        }
+        change.append(actions);
+      } else {
+        const status = document.createElement('p');
+        const labels = { pending: '等待任务结束后确认', applied: '已保存', dismissed: '已放弃', expired: '预览已失效，请重新发起操作', failed: '未保存' };
+        status.textContent = proposal.error || labels[proposal.state] || '';
+        const receipt = proposal.state === 'applied' && changeLink(proposal.href, '查看结果');
+        if (receipt) status.append(' · ', receipt);
+        change.append(status);
+      }
+      reply.append(change);
+    }
+  }
+  function activityLabel(turn) {
+    const running = turn.tools?.findLast(tool => tool.state === 'running');
+    return turn.phase === 'stopping' ? '正在停止…' : running ? running.label + '…'
+      : turn.phase === 'writing' ? '正在生成回复…' : '正在分析请求…';
+  }
+  function activity(reply, turn, previous) {
+    const tools = turn.tools ?? [];
+    const busy = !turn.result && !turn.error && turn.phase !== 'stopped';
+    if (!tools.length) {
+      if (busy) {
+        const status = document.createElement('p');
+        status.className = 'agent-activity-status';
+        status.textContent = activityLabel(turn);
+        reply.append(status);
+      }
+      return;
+    }
+    const details = document.createElement('details');
+    details.className = 'agent-activity';
+    details.open = previous ?? busy;
+    const summary = document.createElement('summary');
+    summary.textContent = busy ? activityLabel(turn) : '工具记录 · ' + tools.length + ' 次';
+    const list = document.createElement('ol');
+    for (const tool of tools) {
+      const item = document.createElement('li');
+      const description = document.createElement('span');
+      description.textContent = tool.label;
+      const status = document.createElement('span');
+      status.className = 'agent-tool-status';
+      status.textContent = tool.summary ?? (tool.state === 'done' ? '完成' : tool.state === 'error' ? '失败'
+        : turn.phase === 'stopped' ? '已停止' : turn.error ? '中断' : '执行中');
+      item.append(description, status);
+      list.append(item);
+    }
+    details.append(summary, list);
+    reply.append(details);
+  }
+  function turnNodes(turn, activityOpen) {
+    const message = document.createElement('p');
+    message.className = 'agent-message';
+    message.textContent = turn.question;
+    const reply = document.createElement('div');
+    reply.className = 'agent-reply';
+    const output = turn.result;
+    activity(reply, turn, activityOpen);
+    if (turn.phase === 'stopped' || turn.error) {
+      const status = document.createElement('p');
+      status.className = turn.error ? 'agent-turn-error' : 'agent-activity-status';
+      status.textContent = turn.error ?? '已停止生成';
+      reply.append(status);
+    }
+    if (turn.partial && !output) showAnswer(reply, { answer: turn.partial });
+    proposedChanges(reply, turn);
+    if (typeof output?.answer !== 'string') return [message, reply];
+    references(reply, '库内资讯', output.local, true);
+    showAnswer(reply, output);
+    const archived = archiveLink(output);
+    if (archived) {
+      const link = document.createElement('a');
+      link.href = archived.href;
+      link.textContent = '查看已归档条目';
+      reply.append(link);
+    }
+    references(reply, '网上来源', output.web, false);
+    return [message, reply];
+  }
+  function renderSnapshot(snapshot) {
+    const following = !version || followingLatest();
+    version = snapshot.version;
+    lastTurns = snapshot.turns;
+    const latest = lastTurns.at(-1);
+    const active = activeTurn();
+    const accessibleStatus = active ? activityLabel(active) : latest?.phase === 'stopped' ? '已停止生成'
+      : latest?.error ?? (latest?.result ? '回复已生成' : '');
+    if (announcement.textContent !== accessibleStatus) announcement.textContent = accessibleStatus;
+    updateComposer();
+    const ids = new Set(lastTurns.map(turn => turn.id));
+    for (const [id, cached] of renderedTurns) {
+      if (ids.has(id)) continue;
+      cached.node.remove();
+      renderedTurns.delete(id);
+    }
+    if (latest) welcome.remove();
+    else if (!welcome.isConnected) thread.append(welcome);
+    for (const turn of lastTurns) {
+      const signature = JSON.stringify(turn);
+      const cached = renderedTurns.get(turn.id);
+      if (cached?.signature === signature) continue;
+      const node = cached?.node ?? document.createElement('div');
+      const oldActivity = node.querySelector('.agent-activity');
+      const focusedActivity = oldActivity?.contains(document.activeElement);
+      const open = oldActivity?.open;
+      node.replaceChildren(...turnNodes(turn, open));
+      if (!cached) thread.append(node);
+      if (focusedActivity) node.querySelector('summary')?.focus({ preventScroll: true });
+      renderedTurns.set(turn.id, { node, signature });
+    }
+    previewTitle.textContent = latest ? '最近的任务' : '资讯助手';
+    previewCopy.textContent = latest ? latest.question.replace(/\s+/g, ' ').slice(0, 180) : '检索资讯、整理归档或处理项目任务。';
+    if (following) scrollToLatest();
+  }
+  async function syncThread() {
+    clearTimeout(poll);
+    if (syncing) { syncAgain = true; return; }
+    syncing = true;
+    try {
+      const query = new URLSearchParams({ since: version });
+      if (submission) query.set('requestId', submission.id);
+      const response = await fetch('/api/agent-search?' + query, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('暂时无法同步资讯助手。');
+      const snapshot = await response.json();
+      if (snapshot.turns) {
+        renderSnapshot(snapshot);
+        if (!activeTurn()) {
+          try { sessionStorage.setItem(snapshotKey, JSON.stringify(snapshot)); } catch { /* Optional browser storage. */ }
+        }
+      }
+      if (notice.textContent === syncError) notice.textContent = '';
+      if (submission?.id === query.get('requestId')) {
+        if (snapshot.requested) receivedSubmission(submission.id);
+        else if (snapshot.requested === null && Date.now() >= retryAt) void sendSubmission();
+      }
+    } catch {
+      if (!notice.textContent || notice.textContent === submitError) notice.textContent = syncError;
+    } finally {
+      syncing = false;
+      updateComposer();
+      if (syncAgain) { syncAgain = false; void syncThread(); }
+      else if (panelOpen() || activeTurn() || submission) poll = setTimeout(syncThread, submission ? 1800 : activeTurn() ? 450 : 3000);
+    }
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === openKey) showPanel(event.newValue === '1');
+    if (event.key === draftKey && event.newValue !== input.value) {
+      input.value = event.newValue ?? '';
+      fitComposer();
+    }
+    if (event.key === changedKey) void syncThread();
+    if (event.key === sizeKey) {
+      size = parseSize(event.newValue);
+      applySize();
+    }
+  });
+  function restorePanel() {
+    input.value = readPreference(draftKey) ?? input.value;
+    showPanel(readPreference(openKey) === '1');
+    fitAssistant();
+    void syncThread();
+  }
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) restorePanel();
+  });
+  window.addEventListener('pagehide', () => clearTimeout(poll));
+  document.addEventListener('visibilitychange', () => {
+    if ((submission || panelOpen()) && document.visibilityState === 'visible') void syncThread();
+  });
+  window.addEventListener('online', () => { retryAt = 0; void syncThread(); });
+  async function stopReply() {
+    const current = submission;
+    const requestId = current?.id ?? activeTurn()?.id;
+    if (!requestId || stopping || activeTurn()?.phase === 'stopping') return;
+    stopping = true;
+    updateComposer();
+    try {
+      const response = await fetch('/api/agent-search/stop', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ requestId, ...(current ? { pendingQuestion: current.question } : {}) }), keepalive: true,
+      });
+      if (!response.ok) throw new Error('暂时无法停止，请重试。');
+      receivedSubmission(requestId);
+      savePreference(changedKey, requestId + ':stop');
+    } catch (error) {
+      notice.textContent = error.message;
+    } finally {
+      stopping = false;
+      await syncThread();
+    }
+  }
+  function receivedSubmission(id) {
+    if (submission?.id !== id) return;
+    rememberSubmission(undefined);
+    if (notice.textContent === submitError || notice.textContent === syncError) notice.textContent = '';
+  }
+  async function sendSubmission() {
+    if (!submission || sending || stopping) return;
+    const { id: requestId, question, url } = submission;
+    sending = true;
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, requestId }), signal: AbortSignal.timeout(12000), keepalive: true });
+      const output = await response.json();
+      if (submission?.id !== requestId) return;
+      if (response.status === 202 && output.id === requestId) {
+        receivedSubmission(requestId);
+        savePreference(changedKey, requestId);
+        scrollToLatest();
+      } else if ([400, 403, 409, 503].includes(response.status) && typeof output.error === 'string') {
+        receivedSubmission(requestId);
+        notice.textContent = output.error;
+        if (!input.value && !readPreference(draftKey)) {
+          input.value = question;
+          savePreference(draftKey, question);
+          fitComposer();
+        }
+      } else throw new Error(submitError);
+    } catch {
+      if (submission?.id === requestId) {
+        notice.textContent = submitError;
+        retryAt = Date.now() + 5000;
+      }
+    } finally {
+      sending = false;
+      void syncThread();
+    }
+  }
+  agentSearch.addEventListener('submit', event => {
+    event.preventDefault();
+    if (submission || sending || activeTurn() || stopping) return;
+    const question = input.value.trim();
+    if (!question) { input.value = ''; input.reportValidity(); return; }
+    rememberSubmission({ id: crypto.randomUUID(), question, url: agentSearch.action });
+    retryAt = 0;
+    updateComposer();
+    notice.textContent = '';
+    input.value = '';
+    savePreference(draftKey, '');
+    fitComposer();
+    input.focus({ preventScroll: true });
+    void sendSubmission();
+  });
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(snapshotKey) || 'null');
+    if (cached && typeof cached.version === 'string' && Array.isArray(cached.turns)) renderSnapshot(cached);
+  } catch { /* The server restores the conversation when the tab has no cached copy. */ }
+  restorePanel();
+}
 `;

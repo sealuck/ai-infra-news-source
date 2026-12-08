@@ -244,6 +244,12 @@
     },
     {
       "targetId": "niansong-zhang",
+      "namespace": "openalex-author",
+      "value": "A5059293268",
+      "sourceUrl": "https://orcid.org/0000-0002-2850-0176"
+    },
+    {
+      "targetId": "niansong-zhang",
       "namespace": "github-user",
       "value": "zzzdavid",
       "sourceUrl": "https://github.com/zzzDavid"
@@ -427,6 +433,18 @@
       "namespace": "x",
       "value": "tqchenml",
       "sourceUrl": "https://tqchen.com/"
+    },
+    {
+      "targetId": "tianqi-chen",
+      "namespace": "openalex-author",
+      "value": "A5101471083",
+      "sourceUrl": "https://arxiv.org/abs/1802.04799"
+    },
+    {
+      "targetId": "tianqi-chen",
+      "namespace": "arxiv-author",
+      "value": "Tianqi Chen",
+      "sourceUrl": "https://arxiv.org/abs/1802.04799"
     },
     {
       "targetId": "woosuk-kwon",

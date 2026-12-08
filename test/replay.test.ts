@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -68,7 +68,8 @@ test('historical replay deduplicates identical capture and groups GitHub, npm an
   assert(report.coverage.some(row => row.status === 'failed' && row.error));
   assert.deepEqual(replay(db, fixture, first), report);
   assert.equal(count(db, 'SELECT COUNT(*) AS n FROM review_item'), 4);
-  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM schema_migration'), 10);
+  assert.equal(count(db, 'SELECT COUNT(*) AS n FROM schema_migration'),
+    readdirSync(join(root, 'src/db/migrations')).filter(name => /^\d+_.*\.sql$/.test(name)).length);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 }));
 
@@ -118,9 +119,10 @@ test('digest import preserves edition membership and does not duplicate entries'
   assert.equal(first.linked, 77);
   assert.equal(getReport(db, '2026-11-23').items.length, 13);
   assert.equal(listItems(db, 'pending').length, 70);
-  // Scoped views hide unrelated papers while the imported editions and all source entries remain intact.
-  assert.equal(listItems(db, 'current').length, 12);
-  assert.equal(listItems(db, 'history', historyFilters({}, 3, '2026-11-23')).length, 51);
+  const current = listItems(db, 'current');
+  assert.equal(current.length, 13);
+  assert(current.some(item => item.event_id === 'arxiv:2611.26268' && item.topic_id === 'runtime'));
+  assert.equal(listItems(db, 'history', historyFilters({}, 3, '2026-11-23')).length, 56);
   const vllm = getEvent(db, 'github-release:vllm-project/vllm@v0.34.0');
   assert.equal(vllm.revisions.length, 1);
   assert.equal(vllm.reports.length, 3);

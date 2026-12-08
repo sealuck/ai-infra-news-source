@@ -148,7 +148,7 @@ function labelValues(values: unknown) {
   }));
 }
 
-export function changeLabel(db: DatabaseSync, input: unknown) {
+export function changeLabel(db: DatabaseSync, input: unknown, expected?: string[]) {
   const form = object(input);
   const eventId = text(form.eventId, 300, true);
   const action = form.action;
@@ -158,6 +158,8 @@ export function changeLabel(db: DatabaseSync, input: unknown) {
     assert(db.prepare(
       "SELECT 1 FROM event_revision r JOIN review_item i ON i.revision_id = r.id WHERE r.event_id = ? AND i.state <> 'deleted'",
     ).get(eventId), '条目不存在');
+    if (expected) assert(JSON.stringify(listLabels(db, eventId)) === JSON.stringify(expected),
+      '该条目的标签已变化，请重新生成变更预览。');
     if (action === 'add') {
       const insert = db.prepare('INSERT INTO entry_label VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
       for (const [key, label] of labels) insert.run(eventId, key, label);
@@ -191,6 +193,35 @@ export function listLabels(db: DatabaseSync, eventId?: string) {
     ? db.prepare('SELECT label FROM entry_label WHERE event_id = ? ORDER BY label_key').all(eventId)
     : db.prepare('SELECT MIN(label) AS label FROM entry_label GROUP BY label_key ORDER BY label_key').all();
   return rows.map(row => String(row.label));
+}
+
+export function labelEventIds(db: DatabaseSync, label: string) {
+  const [key] = labelValues([label]).keys();
+  return db.prepare(`SELECT l.event_id FROM entry_label l WHERE l.label_key = ? AND EXISTS (
+      SELECT 1 FROM event_revision r JOIN review_item i ON i.revision_id = r.id
+      WHERE r.event_id = l.event_id AND i.state <> 'deleted')
+    ORDER BY l.event_id`).all(key).map(row => String(row.event_id));
+}
+
+export function renameEntryLabel(db: DatabaseSync, from: string, to: string, expected: string[]) {
+  const [fromKey] = labelValues([from]).keys();
+  const [[toKey, display]] = labelValues([to]);
+  transaction(db, () => {
+    const ids = labelEventIds(db, from);
+    assert(ids.length && ids.length === expected.length && ids.every((id, index) => id === expected[index]),
+      '使用该标签的条目已变化，请重新生成变更预览。');
+    if (fromKey === toKey) {
+      const update = db.prepare('UPDATE entry_label SET label = ? WHERE event_id = ? AND label_key = ?');
+      for (const id of ids) update.run(display, id, fromKey);
+    } else {
+      const insert = db.prepare('INSERT INTO entry_label VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+      const remove = db.prepare('DELETE FROM entry_label WHERE event_id = ? AND label_key = ?');
+      for (const id of ids) {
+        insert.run(id, toKey, display);
+        remove.run(id, fromKey);
+      }
+    }
+  });
 }
 
 export function targetOptions(db: DatabaseSync, kinds: string[], archivedOnly = false) {

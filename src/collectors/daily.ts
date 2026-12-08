@@ -8,7 +8,7 @@ import type { PaperTracking } from '../app/paper-interests.js';
 
 type Window = ReturnType<typeof issueWindow>;
 type Json = Record<string, unknown>;
-type Read = (url: string) => Promise<string>;
+type Read = (url: string, signal?: AbortSignal) => Promise<string>;
 type Coverage = Collection['coverage'][number];
 type AddRecord = (record: SourceRecord) => void;
 
@@ -22,7 +22,6 @@ export interface Sources {
   categories: string[];
   paperAuthors: string[];
   feeds: { name: string; url: string }[];
-  modelPublishers: string[];
   paperTracking?: PaperTracking;
 }
 
@@ -67,13 +66,18 @@ function inWindow(time: TimeEvidence | null, window: Window): time is Extract<Ti
   return time?.precision === 'instant' && sectionFor(time, window) === 'new';
 }
 
+function postInstant(id: string) {
+  assert(/^\d{1,20}$/.test(id), 'Invalid X post ID');
+  const time = Number((BigInt(id) >> 22n) + 1288834974657n);
+  return new Date(time).toISOString();
+}
+
 export function parseMirror(html: string) {
   const posts = [...html.matchAll(/<div class="timeline-item[\s\S]*?(?=<div class="timeline-item|<div class="show-more|$)/g)].flatMap(([block]) => {
     const post = block.match(/class="tweet-link"[^>]*href="\/([A-Za-z0-9_]+)\/status\/(\d+)["#?]/);
     if (!post) return [];
-    const value = Number((BigInt(post[2]) >> 22n) + 1288834974657n);
-    if (!Number.isSafeInteger(value)) return [];
-    return [{ author: post[1], id: post[2], instant: new Date(value).toISOString(),
+    if (post[2].length > 20) return [];
+    return [{ author: post[1], id: post[2], instant: postInstant(post[2]),
       pinned: /pinned(?:-icon)?|Pinned Tweet/.test(block.split(/class="tweet-content/)[0]), repost: /retweet-header/.test(block),
       reply: /replying-to/.test(block), mirrorTime: block.match(/class="tweet-date"[\s\S]*?title="([^"]+)"/)?.[1] ?? null }];
   });
@@ -83,54 +87,134 @@ export function parseMirror(html: string) {
 
 async function timeline(account: string, mirrors: string[], window: Window, read: Read, add: AddRecord) {
   assert(/^[a-zA-Z0-9_]{1,15}$/.test(account), 'Invalid handle');
+  const owns = (handle: string) => handle.toLowerCase() === account.toLowerCase();
+  const verified = new Set<string>();
+  const unresolved = new Map<string, string>();
   const failures: string[] = [];
+  const statuses = 'https://api.fxtwitter.com/2/profile/' + account + '/statuses';
+  const maxPages = 5;
+  let primaryComplete = false;
+  let mirrorComplete = mirrors.length === 0;
+  let receivedPage = false;
+  let lastPage = statuses;
+
+  function savePost(tweet: Json, id: string, provenance: Json) {
+    const author = object(tweet.author);
+    const handle = asText(author.screen_name);
+    assert(asText(tweet.id) === id && owns(handle), 'FxTwitter identity mismatch');
+    assert(typeof tweet.text === 'string', 'Missing verified post text');
+    assert(typeof tweet.created_timestamp === 'number' && Number.isFinite(tweet.created_timestamp), 'Missing FxTwitter timestamp');
+    const published = timestamp(new Date(tweet.created_timestamp * 1000).toISOString());
+    assert(inWindow(published, window) && published.utc.slice(0, 19) === postInstant(id).slice(0, 19), 'FxTwitter timestamp mismatch');
+    const rawText = tweet.raw_text as Json | undefined;
+    const facets = Array.isArray(rawText?.facets) ? rawText.facets : [];
+    const links = [...(Array.isArray(tweet.urls) ? tweet.urls : []), ...facets.map(facet => (facet as Json | null)?.replacement),
+      (tweet.replying_to as Json | null)?.url, (tweet.quote as Json | null)?.url]
+      .filter(link => typeof link === 'string' && link.startsWith('https://'));
+    add(sourceRecord('x', account, id, 'https://x.com/' + handle + '/status/' + id, published,
+      { author: handle, name: author.name, text: tweet.text, raw_text: rawText, urls: tweet.urls, links,
+        reply: Boolean(tweet.replying_to) || provenance.reply === true, quote: tweet.quote, media: tweet.media,
+        verifiedAt: new Date().toISOString(), ...provenance }));
+    unresolved.delete(id);
+    verified.add(id);
+  }
+
+  try {
+    const cursors = new Set<string>();
+    let cursor = '';
+    let pageSize = '50';
+    async function readPage() {
+      const url = new URL(statuses);
+      url.search = new URLSearchParams({ count: pageSize, with_replies: 'true', ...(cursor ? { cursor } : {}) }).toString();
+      lastPage = url.href;
+      return object(await readJson(read, lastPage));
+    }
+    for (let page = 0; page < maxPages && !cursors.has(cursor); page++) {
+      cursors.add(cursor);
+      let data: Json;
+      try { data = await readPage(); }
+      catch (error) {
+        if (page !== 0 || !(error instanceof SourceHttpError) || error.status !== 404) throw error;
+        // An existing account can return an intermittent 404 on the larger replies timeline.
+        pageSize = '20';
+        try { data = await readPage(); }
+        catch (retryError) { throw new Error(String(error) + ' · ' + String(retryError)); }
+      }
+      assert(data.code === 200 && Array.isArray(data.results), 'Invalid FxTwitter timeline response');
+      receivedPage = true;
+      const next = asText((data.cursor as Json | null)?.bottom);
+      const times: string[] = [];
+      for (const tweet of data.results.map(object)) {
+        const id = asText(tweet.id);
+        if (!/^\d{1,20}$/.test(id)) continue;
+        const instant = postInstant(id);
+        if (instant >= window.from && instant < window.until && !verified.has(id) && tweet.type === 'tombstone') {
+          unresolved.set(id, 'FxTwitter timeline post unavailable');
+        }
+        if (tweet.reposted_by || !owns(asText((tweet.author as Json | null)?.screen_name))) continue;
+        if (!tweet.pinned && !tweet.is_pinned) times.push(instant);
+        if (instant < window.from || instant >= window.until || verified.has(id)) continue;
+        try { savePost(tweet, id, { verifyUrl: lastPage }); }
+        catch (error) { unresolved.set(id, String(error)); }
+      }
+      // Require more than one old owned post so a pinned post cannot terminate the scan by itself.
+      if (!next || (times.length >= 2 && times.slice(-2).every(time => time < window.from))) {
+        primaryComplete = true;
+        break;
+      }
+      cursor = next;
+    }
+    if (!primaryComplete) failures.push('FxTwitter timeline did not reach the cutoff');
+  } catch (error) { failures.push('FxTwitter timeline: ' + String(error)); }
+
+  const attempted = new Set<string>();
+  const mirrorFailures: string[] = [];
+  async function readMirrorView(origin: URL, pathname: string) {
+    let cursor: string | null = new URL(pathname, origin).href;
+    const visited = new Set<string>();
+    while (cursor && visited.size < maxPages && !visited.has(cursor)) {
+      const page: string = cursor;
+      visited.add(page);
+      const { posts, next } = parseMirror(await read(page));
+      assert(posts.length > 0, 'No parseable timeline');
+      receivedPage = true;
+      const ownPosts = posts.filter(post => !post.repost && owns(post.author));
+      await bounded(ownPosts.filter(post => post.instant >= window.from && post.instant < window.until), async post => {
+        if (verified.has(post.id) || attempted.has(post.id)) return;
+        attempted.add(post.id);
+        try {
+          const verifyUrl = 'https://api.fxtwitter.com/' + post.author + '/status/' + post.id;
+          const reply = object(await readJson(read, verifyUrl));
+          savePost(object(reply.tweet), post.id, { mirrorPage: page, mirrorTime: post.mirrorTime, verifyUrl, ...(post.reply && { reply: true }) });
+        } catch (error) { unresolved.set(post.id, String(error)); }
+      });
+      if (ownPosts.some(post => !post.pinned && post.instant < window.from)) {
+        lastPage = page;
+        return true;
+      }
+      const href: URL | null = next ? new URL(next, page) : null;
+      cursor = href?.origin === origin.origin && href.pathname === pathname ? href.href : null;
+    }
+    return false;
+  }
   for (const mirror of mirrors) {
     const origin = new URL(mirror);
     assert(origin.protocol === 'https:', 'Expected HTTPS mirror');
-    let cursor: string | null = new URL('/' + account, origin).href;
-    const visited = new Set<string>();
-    const ids = new Set<string>();
-    let verified = 0;
-    let verificationFailures = 0;
-    try {
-      while (cursor && visited.size < 5 && !visited.has(cursor)) {
-        const page: string = cursor;
-        visited.add(page);
-        const { posts, next } = parseMirror(await read(page));
-        assert(posts.length > 0, 'No parseable timeline');
-        const owns = posts.filter(post => !post.repost && post.author.toLowerCase() === account.toLowerCase());
-        await bounded(owns.filter(post => post.instant >= window.from && post.instant < window.until), async post => {
-          if (ids.has(post.id)) return;
-          ids.add(post.id);
-          try {
-            const verifyUrl = 'https://api.fxtwitter.com/' + post.author + '/status/' + post.id;
-            const reply = object(await readJson(read, verifyUrl));
-            const tweet = object(reply.tweet);
-            const author = object(tweet.author);
-            const handle = asText(author.screen_name);
-            assert(typeof tweet.text === 'string', 'Missing verified post text');
-            assert(asText(tweet.id) === post.id && handle.toLowerCase() === post.author.toLowerCase(), 'FxTwitter identity mismatch');
-            assert(typeof tweet.created_timestamp === 'number' && Number.isFinite(tweet.created_timestamp), 'Missing FxTwitter timestamp');
-            const published = timestamp(new Date(tweet.created_timestamp * 1000).toISOString());
-            assert(inWindow(published, window) && published.utc.slice(0, 16) === post.instant.slice(0, 16), 'FxTwitter timestamp mismatch');
-            add(sourceRecord('x', account, post.id, 'https://x.com/' + handle + '/status/' + post.id, published,
-              { author: handle, name: author.name, text: tweet.text, raw_text: tweet.raw_text, urls: tweet.urls,
-                reply: post.reply, quote: tweet.quote, media: tweet.media,
-                mirrorPage: page, mirrorTime: post.mirrorTime, verifiedAt: new Date().toISOString(), verifyUrl }));
-            verified++;
-          } catch { verificationFailures++; }
-        });
-        if (owns.some(post => !post.pinned && post.instant < window.from)) {
-          return verificationFailures ? { cursor: page, error: 'FxTwitter verification failed for ' + verificationFailures + ' posts' } : {};
+    for (const pathname of ['/' + account + '/with_replies', '/' + account]) {
+      try {
+        if (await readMirrorView(origin, pathname)) {
+          mirrorComplete = true;
+          break;
         }
-        const href: URL | null = next ? new URL(next, page) : null;
-        cursor = href?.origin === origin.origin && href.pathname === '/' + account ? href.href : null;
-      }
-      failures.push(origin.hostname + ': timeline did not reach the cutoff');
-    } catch (error) { failures.push(origin.hostname + ': ' + String(error)); }
-    if (verified) return { cursor, error: failures.join(' · ') };
+        mirrorFailures.push(origin.hostname + pathname + ': timeline did not reach the cutoff');
+      } catch (error) { mirrorFailures.push(origin.hostname + pathname + ': ' + String(error)); }
+    }
+    if (mirrorComplete) break;
   }
-  throw new Error(failures.join(' · '));
+  if (!mirrorComplete) failures.push(...mirrorFailures);
+  if (unresolved.size) failures.push('Unverified X posts: ' + [...unresolved].sort().map(([id, error]) => id + ' (' + error + ')').join(', '));
+  if (!receivedPage) throw new Error(failures.join(' · '));
+  return failures.length ? { cursor: lastPage, error: failures.join(' · ') } : {};
 }
 
 function xmlField(item: string, tag: string) {
@@ -143,38 +227,52 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   const records: SourceRecord[] = [];
   const coverage: Coverage[] = [];
   const started = performance.now();
-  const deadline = AbortSignal.timeout(100_000);
+  const timeBudget = 100_000;
+  const deadline = AbortSignal.timeout(timeBudget);
   const requests: Record<string, number> = {};
   const retries: Record<string, number> = {};
   const cooldowns = new Map<string, { until: number; error: SourceHttpError }>();
-  const read: Read = async url => {
-    const host = new URL(url).hostname;
+  const read: Read = async (url, budget) => {
+    const address = new URL(url);
+    const host = address.hostname;
+    const signal = budget ? AbortSignal.any([deadline, budget]) : deadline;
+    // Search and repository APIs have independent GitHub quotas.
+    const githubSearch = host === 'api.github.com' && address.pathname === '/search/issues';
+    const quota = githubSearch ? host + '/search' : host;
     let attempted = false;
     async function attempt() {
       if (deadline.aborted) throw new Error('Daily request time budget reached at ' + url);
-      const cooldown = cooldowns.get(host);
+      budget?.throwIfAborted();
+      const cooldown = cooldowns.get(quota);
       if (cooldown && cooldown.until > Date.now()) throw cooldown.error;
       attempted = true;
       requests[host] = (requests[host] ?? 0) + 1;
-      try { return await (transport === readHtml ? readHtml(url, deadline) : transport(url)); }
+      try { return await transport(url, signal); }
       catch (error) {
         if (error instanceof SourceHttpError && (error.status === 429 || (error.status === 403 && error.retryAfterMs !== undefined))) {
-          const wait = error.retryAfterMs ?? 3000;
-          cooldowns.set(host, { until: Date.now() + wait, error });
+          const wait = (error.retryAfterMs ?? 3000) + (error.githubQuotaExhausted ? 250 : 0);
+          cooldowns.set(quota, { until: Date.now() + wait, error });
         }
         throw error;
       }
     }
     try { return await attempt(); }
     catch (error) {
-      if (!attempted || deadline.aborted) throw error;
+      if (host === 'api.github.com' && error instanceof SourceHttpError && error.githubQuotaExhausted && !signal.aborted) {
+        const wait = Math.max(0, (cooldowns.get(quota)?.until ?? Date.now()) - Date.now()) + 25;
+        if (performance.now() - started + wait + 1000 >= timeBudget) throw error;
+        if (attempted) retries[host] = (retries[host] ?? 0) + 1;
+        await delay(wait, undefined, { signal });
+        return attempt();
+      }
+      if (!attempted || signal.aborted) throw error;
       const pause = error instanceof SourceHttpError ? error.retryAfterMs ?? (error.status === 429 ? 3000 : 500) : 500;
       const wait = host.endsWith('arxiv.org') ? Math.max(pause, 3000) : pause;
       const transient = error instanceof SourceHttpError ? error.status === 429 || error.status >= 500
         : error instanceof Error && ['AbortError', 'TimeoutError', 'TypeError'].includes(error.name);
       if (!transient || wait > 4000 || (retries[host] ?? 0) >= 2) throw error;
       retries[host] = (retries[host] ?? 0) + 1;
-      await delay(wait);
+      await delay(wait, undefined, { signal });
       return attempt();
     }
   };
@@ -190,25 +288,34 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   }
 
   const api = 'https://api.github.com';
-  function release(item: Json, repo: string, url: string) {
+  function release(item: Json, repo: string, url: string, explicit = false) {
     const time = timestamp(item.published_at);
-    if (!inWindow(time, window) || item.draft) return;
+    if (!inWindow(time, window) || item.draft || (!explicit && item.prerelease)) return;
     const tag = asText(item.tag_name);
     assert(tag, 'Missing GitHub release tag');
     add(sourceRecord('github-release', repo, repo.toLowerCase() + '@' + tag, asText(item.html_url), time,
-      { title: asText(item.name) || tag, author: object(item.author).login, body: item.body, prerelease: item.prerelease, api: url }));
+      { title: asText(item.name) || tag, author: asText((item.author as Json | null)?.login), body: item.body, prerelease: item.prerelease, api: url }));
   }
   const publications = bounded(sources.releaseRepositories ?? [], repo => scan('github-release', repo, async () => {
-    const url = api + '/repos/' + repo + '/releases?per_page=30';
-    const list = await readJson(read, url);
-    assert(Array.isArray(list), 'Invalid GitHub release response');
-    let lowerBound = list.length < 30;
-    for (const item of list.map(object)) {
-      const time = timestamp(item.published_at);
-      if (time?.precision === 'instant' && time.utc < window.from) lowerBound = true;
-      release(item, repo, url);
+    const base = api + '/repos/' + repo + '/releases?per_page=30';
+    let url = base;
+    for (let page = 1; page <= 5; page++) {
+      url = page === 1 ? base : base + '&page=' + page;
+      let items: Json[];
+      try {
+        const list = await readJson(read, url);
+        assert(Array.isArray(list), 'Invalid GitHub release response');
+        items = list.map(object);
+      } catch (error) {
+        if (page === 1) throw error;
+        return { cursor: url, error: String(error) };
+      }
+      for (const item of items) release(item, repo, url);
+      const tail = [...items].reverse().find(item => !item.draft && item.published_at);
+      const published = timestamp(tail?.published_at);
+      if (items.length < 30 || (published?.precision === 'instant' && published.utc < window.from)) return;
     }
-    return lowerBound ? undefined : { cursor: url, error: 'Release list limit reached' };
+    return { cursor: url, error: 'Release pagination did not reach the cutoff' };
   }));
 
   const highVolume: string[] = sources.repositories.filter(repo => repo === 'llvm/llvm-project');
@@ -216,36 +323,75 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   const merges = bounded(searchGroups, repos => scan('github-pr', repos.join(','), async () => {
     const allowed = new Set(repos.map(repo => repo.toLowerCase()));
     const qualifiers = repos.map(repo => 'repo:' + repo).join(' ');
-    const githubTime = (utc: string) => utc.slice(0, 19) + '+00:00';
-    const date = githubTime(window.from) + '..' + githubTime(window.until);
-    const query = qualifiers + ' is:pr is:merged merged:' + date;
-    for (let page = 1; page <= 2; page++) {
-      const url = api + '/search/issues?q=' + encodeURIComponent(query) + '&sort=updated&order=desc&per_page=100&page=' + page;
-      let data: Json;
-      try { data = object(await readJson(read, url)); }
-      catch (error) {
-        if (page === 1) throw error;
-        return { cursor: url, error: String(error) };
+    const githubTime = (ms: number) => new Date(ms).toISOString().slice(0, 19) + '+00:00';
+    const seen = new Set<string>();
+    const seenRepositories = new Set<string>();
+    let pagesRead = 0;
+    let lastUrl = '';
+    const gaps: string[] = [];
+    const ranges = [{ from: Date.parse(window.from), until: Date.parse(window.until) }];
+    while (ranges.length) {
+      const range = ranges.shift()!;
+      const date = githubTime(range.from) + '..' + githubTime(range.until - 1000);
+      const from = new Date(range.from).toISOString();
+      const until = new Date(range.until).toISOString();
+      const query = qualifiers + ' is:pr is:merged merged:' + date;
+      const rangeIds = new Set<string>();
+      let incomplete = false;
+      for (let page = 1; page <= 10; page++) {
+        lastUrl = api + '/search/issues?q=' + encodeURIComponent(query) + '&sort=created&order=asc&per_page=100&page=' + page;
+        let data: Json;
+        try {
+          data = object(await readJson(read, lastUrl));
+          assert(Array.isArray(data.items) && typeof data.total_count === 'number', 'Invalid GitHub search response');
+        } catch (error) {
+          if (!pagesRead) throw error;
+          return { cursor: lastUrl, error: [...gaps, 'GitHub search stopped after ' + seen.size + ' PRs: ' + String(error)].join(' · ') };
+        }
+        pagesRead++;
+        incomplete ||= data.incomplete_results === true;
+        for (const item of (data.items as unknown[]).map(object)) {
+          const link = asText(item.html_url);
+          const identity = link.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i);
+          if (!identity || !allowed.has(identity[1].toLowerCase())) continue;
+          const time = timestamp((item.pull_request as Json | null)?.merged_at);
+          if (!inWindow(time, window) || time.utc < from || time.utc >= until) continue;
+          const id = identity[1].toLowerCase() + '#' + identity[2];
+          rangeIds.add(id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          seenRepositories.add(identity[1].toLowerCase());
+          add(sourceRecord('github-pr', identity[1], id, link, time,
+            { title: item.title, author: asText((item.user as Json | null)?.login), body: item.body, api: lastUrl }));
+        }
+        if (page === 1 && data.total_count > 1000 && range.until - range.from > 1000) {
+          const middle = range.from + Math.floor((range.until - range.from) / 2000) * 1000;
+          ranges.unshift({ from: range.from, until: middle }, { from: middle, until: range.until });
+          break;
+        }
+        if (data.total_count <= page * 100 || page === 10) {
+          if (incomplete || rangeIds.size !== data.total_count) {
+            gaps.push(date + ': verified ' + rangeIds.size + '/' + data.total_count + ' PRs'
+              + (incomplete ? ' (GitHub marked results incomplete)' : ''));
+          }
+          break;
+        }
       }
-      assert(Array.isArray(data.items) && typeof data.total_count === 'number', 'Invalid GitHub search response');
-      let missingTimestamp = 0;
-      for (const item of data.items.map(object)) {
-        const link = asText(item.html_url);
-        const identity = link.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i);
-        if (!identity) continue;
-        const author = asText((item.user as Json | null)?.login);
-        if (!allowed.has(identity[1].toLowerCase())) continue;
-        const time = timestamp(object(item.pull_request).merged_at);
-        if (!time) missingTimestamp++;
-        if (!inWindow(time, window)) continue;
-        add(sourceRecord('github-pr', identity[1], identity[1].toLowerCase() + '#' + identity[2], link, time,
-          { title: item.title, author, body: item.body, api: url }));
-      }
-      if (data.incomplete_results || missingTimestamp) return { cursor: url, error: 'GitHub supplied incomplete search results or missing merge timestamps' };
-      if (data.total_count <= page * 100) return;
-      if (page === 2) return { cursor: url, error: 'GitHub search page limit reached' };
     }
-    return;
+    if (repos.length > 1) {
+      // A successful grouped search can silently omit repositories that GitHub cannot search.
+      await bounded(repos.filter(repo => !seenRepositories.has(repo.toLowerCase())), async repo => {
+        const url = api + '/repos/' + repo;
+        try {
+          const metadata = object(await readJson(read, url));
+          const name = asText(metadata.full_name);
+          assert(name.toLowerCase() === repo.toLowerCase(), 'Unexpected repository identity: ' + (name || 'missing name'));
+        } catch (error) {
+          gaps.push(repo + ' repository availability unverified: ' + String(error));
+        }
+      }, 2);
+    }
+    return gaps.length ? { cursor: lastUrl, error: 'GitHub search coverage: ' + gaps.join(' · ') } : undefined;
   }), 2);
 
   const social = bounded(sources.accounts, account => scan('x', account, () => timeline(account, sources.mirrors, window, read, add)));
@@ -270,47 +416,36 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   }));
 
   const releaseVerification = Promise.all([publications, social, feeds]).then(async () => {
-    const exact = new Map<string, { repo: string; tag: string }>();
-    for (const value of [...(sources.releaseUrls ?? []), ...records.flatMap(record =>
+    const exact = new Map<string, { repo: string; tag: string; explicit: boolean }>();
+    const explicitLinks = new Set(sources.releaseUrls ?? []);
+    for (const value of [...explicitLinks, ...records.flatMap(record =>
       ['x', 'official-feed'].includes(record.source)
         ? [record.payload.text, record.payload.links, JSON.stringify(record.payload.raw_text ?? '')].flat().map(String)
         : [])]) {
       for (const [, repo, tag] of value.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/tag\/([\w.%+~-]+)/gi)) {
-        exact.set(repo.toLowerCase() + '@' + tag, { repo, tag });
+        const id = repo.toLowerCase() + '@' + tag;
+        exact.set(id, { repo, tag, explicit: exact.get(id)?.explicit === true || explicitLinks.has(value) });
       }
     }
     if (exact.size > 8) coverage.push({ source: 'github-release-tag', scope: 'discovery', status: 'partial', cursor: null,
       error: 'Release tag verification budget reached: ' + exact.size + ' discovered' });
-    await bounded([...exact.entries()].slice(0, 8), async ([id, { repo, tag }]) => {
+    await bounded([...exact.entries()].slice(0, 8), async ([id, { repo, tag, explicit }]) => {
       if (records.some(record => record.source === 'github-release' && record.externalId === id)) return;
       const url = api + '/repos/' + repo + '/releases/tags/' + tag;
       await scan('github-release-tag', id, async () => {
         const item = object(await readJson(read, url));
         assert(encodeURIComponent(asText(item.tag_name)) === tag || asText(item.tag_name) === tag, 'Mismatched release tag');
-        release(item, repo, url);
+        release(item, repo, url, explicit);
       });
     }, 2);
   });
 
-  const models = bounded(sources.modelPublishers, author => scan('hf-model', author, async () => {
-    const url = 'https://huggingface.co/api/models?author=' + encodeURIComponent(author) + '&sort=createdAt&direction=-1&limit=12';
-    const rows = await readJson(read, url);
-    assert(Array.isArray(rows), 'Invalid Hugging Face response');
-    let lowerBound = rows.length < 12;
-    for (const row of rows.map(object)) {
-      const created = timestamp(row.createdAt);
-      if (created?.precision === 'instant' && created.utc < window.from) lowerBound = true;
-      const id = asText(row.id);
-      if (!inWindow(created, window) || !id.toLowerCase().startsWith(author.toLowerCase() + '/')) continue;
-      add(sourceRecord('hf-model', author, id.toLowerCase(), 'https://huggingface.co/' + id, { precision: 'unknown' },
-        { title: id, repositoryCreatedAt: created.utc, pipeline: row.pipeline_tag, tags: row.tags, api: url }));
-    }
-    return lowerBound ? undefined : { cursor: url, error: 'Model repository page limit reached' };
-  }));
-
   const papers = (async () => {
     if (sources.paperTracking) {
-      const seeds = Promise.all([releaseVerification, merges]).then(() => records.filter(record => record.source !== 'arxiv'));
+      const seeds = {
+        ready: Promise.all([releaseVerification, merges]),
+        available: () => records.filter(record => record.source !== 'arxiv'),
+      };
       const found = await collectInterestPapers(sources.paperTracking, window, seeds, read, limit, sources.paperCategories, transport === readHtml);
       records.push(...found.records);
       coverage.push(...found.coverage);
@@ -336,7 +471,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
     }), 6);
   })();
 
-  await Promise.all([releaseVerification, merges, models, papers]);
+  await Promise.all([releaseVerification, merges, papers]);
   return { records, coverage, metrics: { seconds: Math.round(performance.now() - started) / 1000, requests, retries } };
 }
 

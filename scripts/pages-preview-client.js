@@ -71,7 +71,6 @@ function historyRange(through, defaultMonths) {
 async function selectRecords() {
   const { records, through, defaultMonths, pageSize } = await readData(scope);
   const [start, end] = scope === 'history' ? historyRange(through, defaultMonths) : [params.get('from'), params.get('through')];
-  if (scope === 'history') document.querySelector('.edition-date').textContent = '收录范围 ' + start + ' 至 ' + end;
   const labels = params.getAll('label').map(folded);
   const topic = params.get('topicId');
   const kind = params.get('kind');

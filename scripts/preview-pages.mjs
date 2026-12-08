@@ -7,10 +7,13 @@ import { parseArgs } from 'node:util';
 import { publicSnapshot } from '../dist/src/app/public-snapshot.js';
 import { DEFAULT_HISTORY_MONTHS, historyPageSize, listHistoryPage, listItems, listTopics } from '../dist/src/app/queries.js';
 import { targetOptions } from '../dist/src/app/entries.js';
+import { writeJsonFile } from '../dist/src/core/json.js';
 import { root } from '../dist/src/db/connection.js';
 import { createReviewServer } from '../dist/src/web/server.js';
 import { cards } from '../dist/src/web/views.js';
 import { readingCards } from '../dist/src/web/workspace.js';
+import { analyticsPage, validateAnalyticsSnapshot } from '../dist/src/web/analytics.js';
+import { fetchPublicAnalytics } from './public-analytics.mjs';
 
 const { positionals: [from, through, portArg], values } = parseArgs({
   allowPositionals: true,
@@ -19,6 +22,7 @@ const { positionals: [from, through, portArg], values } = parseArgs({
     'include-archives': { type: 'boolean' },
     'include-labels': { type: 'boolean' },
     'build-only': { type: 'boolean' },
+    'analytics-snapshot': { type: 'string' },
   },
 });
 assert(from && through, 'Expected YYYY-MM-DD YYYY-MM-DD [port]');
@@ -32,10 +36,51 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
-const credentialNames = ['OPENALEX_API_KEY', 'AI_NEWS_LLM_API_KEY', 'OPENAI_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
-  'AI_NEWS_PAGES_TOKEN', 'KOYEB_TOKEN', 'NORTHFLANK_API_TOKEN'];
-const credentials = credentialNames.map(name => process.env[name]?.trim()).filter(value => value?.length >= 8);
+const credentialNames = ['OPENALEX_API_KEY', 'AI_NEWS_LLM_API_KEY', 'DEEPSEEK_API_KEY', process.env.AI_NEWS_LLM_API_KEY_ENV?.trim(), 'OPENAI_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN',
+  'AI_NEWS_PAGES_TOKEN', 'KOYEB_TOKEN', 'NORTHFLANK_API_TOKEN', 'CLOUDFLARE_ANALYTICS_API_TOKEN'];
+const credentials = credentialNames.filter(Boolean).map(name => process.env[name]?.trim()).filter(value => value?.length >= 8);
+const analyticsToken = values['build-only'] ? process.env.CLOUDFLARE_WEB_ANALYTICS_SITE_TOKEN?.trim() : undefined;
+assert(!analyticsToken || /^[a-f\d]{32}$/i.test(analyticsToken), 'Expected the Cloudflare Web Analytics site token from the HTML snippet');
+const analytics = analyticsToken ? '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\''
+  + JSON.stringify({ token: analyticsToken, spa: false }) + '\'></script>' : '';
 const privateContent = /(?:github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,}|sk-(?:proj-|svcacct-)?[a-z0-9_-]{20,}|https?:\/\/(?:localhost|127\.0\.0\.1|(?:www\.)?chatgpt\.com\/)|[a-z]:[\\/]+users[\\/])/i;
+const analyticsEndpoint = process.env.AI_NEWS_ANALYTICS_ENDPOINT?.trim();
+let localAnalytics = false;
+if (analyticsEndpoint) {
+  const endpoint = new URL(analyticsEndpoint);
+  localAnalytics = !values['build-only'] && endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1';
+  assert((endpoint.protocol === 'https:' || localAnalytics) && endpoint.pathname === '/stats.json'
+    && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash, 'Expected a public HTTPS stats.json URL');
+}
+async function initialAnalyticsSnapshot() {
+  if (values['analytics-snapshot']) {
+    return validateAnalyticsSnapshot(JSON.parse(await readFile(resolve(values['analytics-snapshot']), 'utf8')));
+  }
+  if (!analyticsEndpoint) return fetchPublicAnalytics(base);
+  if (!values['build-only']) return null;
+  const cacheFile = join(root, 'var', 'public-analytics-snapshot.json');
+  let previous;
+  try {
+    const cached = JSON.parse(await readFile(cacheFile, 'utf8'));
+    if (cached.endpoint === analyticsEndpoint) previous = validateAnalyticsSnapshot(cached.snapshot);
+  } catch { /* No usable snapshot from a previous export. */ }
+  let latest;
+  try {
+    const response = await fetch(analyticsEndpoint, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+    if (response.ok) latest = validateAnalyticsSnapshot(await response.json());
+  } catch { /* Try the original analytics provider when the Worker is unreachable. */ }
+  if (!latest) {
+    try {
+      const direct = await fetchPublicAnalytics(base);
+      if (direct) latest = validateAnalyticsSnapshot(direct);
+    } catch { /* Keep the last successful export. */ }
+  }
+  if (!latest || previous && Date.parse(previous.updatedAt) >= Date.parse(latest.updatedAt)) return previous ?? null;
+  try { writeJsonFile(cacheFile, { endpoint: analyticsEndpoint, snapshot: latest }); }
+  catch { /* The current export still has a valid snapshot. */ }
+  return latest;
+}
+const analyticsSnapshot = await initialAnalyticsSnapshot();
 const database = values.db ? resolve(values.db) : join(root, 'var', 'review-preview', 'nov23.sqlite');
 const db = publicSnapshot(database, from, through, { includeArchives, includeLabels });
 await mkdir(join(root, 'var'), { recursive: true });
@@ -52,6 +97,7 @@ const eventPath = id => /^arxiv:(\d{4}\.\d{4,5})$/.test(id)
 
 function relocate(html) {
   return html.replace(/\b(href|src)="(\/(?!\/)[^"?#]*)([^"]*)"/g, (attribute, kind, path, suffix) => {
+    if (path.startsWith(base)) return attribute;
     const target = path.startsWith('/events/') ? eventPath(decodeURIComponent(path.slice(8)))
       : listRoutes.has(path) ? path.slice(1) + '/' : path.slice(1);
     return kind + '="' + base + target + suffix + '"';
@@ -60,7 +106,9 @@ function relocate(html) {
 
 async function write(path, content) {
   if (/\.(html|json)$/.test(path)) {
-    assert(!privateContent.test(content) && !credentials.some(value => content.includes(value)), 'Private value in generated ' + path);
+    const scanned = localAnalytics && path === 'stats/index.html'
+      ? content.replace(' data-analytics-url="' + analyticsEndpoint + '"', '') : content;
+    assert(!privateContent.test(scanned) && !credentials.some(value => content.includes(value)), 'Private value in generated ' + path);
   }
   const target = join(output, path);
   await mkdir(dirname(target), { recursive: true });
@@ -71,6 +119,17 @@ async function render(path) {
   const response = await fetch(rendererUrl + path, { redirect: 'manual' });
   assert.equal(response.status, 200, 'Could not render ' + path);
   return response.text();
+}
+
+async function writePage(path, html) {
+  if (path !== 'stats/index.html') {
+    html = html.replace('</main>', '<footer class="reader-footer"><a href="' + base + 'stats/">访问统计</a></footer></main>');
+  }
+  if (analytics) {
+    assert(html.includes('</body>'), 'Missing body in ' + path);
+    html = html.replace('</body>', analytics + '</body>');
+  }
+  await write(path, html);
 }
 
 const scopeOptions = { publicEditions: true, includeLabels };
@@ -98,6 +157,7 @@ try {
     targets.set(row.revision_id, target);
   }
   const detailIds = new Set();
+  const paperTitles = new Map();
   for (const [scope, rows] of Object.entries(scopes)) {
     const records = [];
     for (let start = 0; start < rows.length; start += historyPageSize) {
@@ -106,6 +166,10 @@ try {
       const entries = readingCards(db, batch, true);
       const fragments = entries.map(entry => {
         if (entry.hasDetail) detailIds.add(entry.event_id);
+        if (entry.hasDetail && /^arxiv:\d{4}\.\d{4,5}$/.test(entry.event_id)) {
+          const path = base + eventPath(entry.event_id);
+          if (!paperTitles.has(path)) paperTitles.set(path, entry.title);
+        }
         return relocate(cards([entry], id => String(topics.get(id)?.label ?? id), scope === 'history', '', true));
       });
       await write('data/' + scope + '-' + chunk + '.json', JSON.stringify(fragments));
@@ -126,10 +190,15 @@ try {
     const html = relocate(await render(path)).replace('<body class="listing-page">', '<body class="listing-page" data-pages-list="' + scope + '">')
       .replace('data-history-next', 'data-pages-next')
       .replace('<script src="' + base + 'app.js" defer></script>', '<script type="module" src="' + base + 'pages-client.js"></script>');
-    await write(path.slice(1) + '/index.html', html);
-    if (scope === 'current') await write('index.html', html);
+    await writePage(path.slice(1) + '/index.html', html);
+    if (scope === 'current') await writePage('index.html', html);
   }
-  for (const id of detailIds) await write(eventPath(id) + 'index.html', relocate(await render('/events/' + encodeURIComponent(id))));
+  for (const id of detailIds) await writePage(eventPath(id) + 'index.html', relocate(await render('/events/' + encodeURIComponent(id))));
+  await writePage('stats/index.html', relocate(analyticsPage(analyticsSnapshot, paperTitles, analyticsEndpoint)));
+  if (analyticsEndpoint) {
+    await write('data/analytics-titles.json', JSON.stringify(Object.fromEntries(paperTitles)));
+    await write('analytics-client.js', await readFile(join(root, 'scripts', 'analytics-client.js'), 'utf8'));
+  }
   await write('app.js', await render('/app.js'));
   await cp(join(root, 'dist', 'public', 'search.js'), join(output, 'search.js'));
   await cp(join(root, 'scripts', 'pages-preview-client.js'), join(output, 'pages-client.js'));

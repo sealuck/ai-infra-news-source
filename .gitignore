@@ -12,6 +12,8 @@ auth.json
 .env
 .env.*
 !.env.example
+.dev.vars*
+.wrangler/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
@@ -26,3 +28,5 @@ auth.json
 *.p12
 *.pfx
 *.log
+*.model-settings.json
+*.model-settings.json.*.tmp

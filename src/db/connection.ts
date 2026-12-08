@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,6 +7,18 @@ import { fileURLToPath } from 'node:url';
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 
 export function transaction<T>(db: DatabaseSync, callback: () => T): T {
+  if (db.isTransaction) {
+    const savepoint = 'nested_' + randomUUID().replaceAll('-', '');
+    db.exec('SAVEPOINT ' + savepoint);
+    try {
+      const result = callback();
+      db.exec('RELEASE ' + savepoint);
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
+      throw error;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = callback();

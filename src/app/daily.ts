@@ -14,6 +14,7 @@ import { newsTitle } from '../core/news-title.js';
 import { loadPaperInterests, matchPaperInterest, paperInterestHash, resolvePaperTracking } from './paper-interests.js';
 import { watchCatalog } from './watch-settings.js';
 import { trackedRepositories } from './repository-tracking.js';
+import { arxivCategories } from './arxiv-categories.js';
 
 interface DailyManifest {
   schemaVersion: 1;
@@ -35,42 +36,56 @@ interface Selection {
 export function configuredSources(db?: DatabaseSync): Sources {
   const seed = watchCatalog(db);
   const queries = readJson(join(root, 'config', 'queries.json')) as {
-    arxivCategories: string[];
-    daily: Pick<Sources, 'mirrors' | 'feeds' | 'modelPublishers' | 'releaseRepositories'>;
+    daily: Pick<Sources, 'mirrors' | 'feeds'>;
   };
   const enabled = new Set(seed.targets.filter(target => target.trackingEnabled).map(target => target.id));
   const base = seed.identifiers.filter(item => enabled.has(item.targetId));
   const identities = (namespace: string) => [...new Map(base.filter(item => item.namespace === namespace)
     .map(item => [item.value.toLowerCase(), item.value])).values()];
   const interests = loadPaperInterests(db);
-  const tracking = trackedRepositories(db);
+  const tracking = trackedRepositories(db, true);
   const pausedPages = new Set(watchCatalog().identifiers
     .filter(item => item.namespace !== 'github-repo' && !enabled.has(item.targetId)).map(item => item.sourceUrl.replace(/\/$/, '')));
   for (const item of tracking) if (!item.enabled) pausedPages.add('https://github.com/' + item.repository);
   // Keep the configured policy snapshot intact for publication hash checks.
   const paperTracking = resolvePaperTracking(interests, seed);
   paperTracking.pages = interests.channels.links.pages.filter(page => !pausedPages.has(page.replace(/\/$/, '')));
-  paperTracking.authors = [...new Set([...paperTracking.authors, ...identities('arxiv-author')])];
   const added = new Set(seed.targets.filter(target => target.added).map(target => target.id));
   for (const item of base.filter(item => added.has(item.targetId))) {
     if (item.namespace === 'x') paperTracking.linkScopes.push({ source: 'x', scope: item.value.toLowerCase() });
   }
-  const repositories = tracking.filter(item => item.enabled).map(item => item.repository);
+  const activeRepositories = tracking.filter(item => item.enabled);
   const relatedTargets = new Set([...added, ...interests.channels.links.targetIds, ...interests.channels.authors.targetIds]);
   const previousTargets = new Map(seed.identifiers.filter(item => item.namespace === 'github-repo')
     .map(item => [item.value.toLowerCase(), item.targetId]));
   paperTracking.linkScopes = paperTracking.linkScopes.filter(scope => scope.source !== 'github-pr' && scope.source !== 'github-release');
-  for (const repo of repositories) {
-    const scope = repo.toLowerCase();
+  for (const item of activeRepositories) {
+    const scope = item.repository.toLowerCase();
     const target = previousTargets.get(scope);
     if (!target || relatedTargets.has(target)) {
-      for (const source of ['github-release', 'github-pr']) paperTracking.linkScopes.push({ source, scope });
+      paperTracking.linkScopes.push({ source: 'github-release', scope });
+      if (item.trackPullRequests) paperTracking.linkScopes.push({ source: 'github-pr', scope });
     }
   }
-  const releaseNames = new Set((queries.daily.releaseRepositories ?? []).map(repo => repo.toLowerCase()));
-  return { ...queries.daily, repositories, releaseRepositories: repositories.filter(repo => releaseNames.has(repo.toLowerCase())),
-    paperCategories: queries.arxivCategories, accounts: identities('x'),
+  return { mirrors: queries.daily.mirrors, feeds: queries.daily.feeds,
+    repositories: activeRepositories.filter(item => item.trackPullRequests).map(item => item.repository),
+    releaseRepositories: activeRepositories.map(item => item.repository),
+    paperCategories: arxivCategories(db), accounts: identities('x'),
     paperAuthors: [], categories: [], paperTracking };
+}
+
+export function dailyCollectionConfig(issue: string, db: DatabaseSync) {
+  const config = { schemaVersion: 1, window: issueWindow(issue), policyHash: newsPolicy.hash, sources: configuredSources(db) };
+  return { ...config, configHash: hash(config) };
+}
+
+export function readDailyCollectionConfig(issue: string, value: unknown) {
+  const { configHash, ...config } = value as ReturnType<typeof dailyCollectionConfig>;
+  assert(config.schemaVersion === 1 && hash(config) === configHash, 'Invalid collection config hash');
+  assert.deepEqual(config.window, issueWindow(issue), 'Collection config is for a different issue window');
+  assert.equal(config.policyHash, newsPolicy.hash, 'Collection config requires a matching news policy version');
+  assert(config.sources?.paperTracking?.interests, 'Collection config is missing paper interests');
+  return { configHash, sources: config.sources };
 }
 
 export function createDailyManifest(window: DailyManifest['window'], batch: Pick<Collection, 'coverage' | 'metrics'> & { records: SourceRecord[] }) {
@@ -96,7 +111,7 @@ export async function collectDaily(issue: string, output: string, limit: number,
   await writeFile(reviewTemp, JSON.stringify(reviewDaily(data, 1000, undefined, sources.paperTracking?.interests), null, 2) + '\n', { flag: 'wx' });
   await rename(reviewTemp, reviewOutput);
   return { output, reviewOutput, policy: newsPolicy, manifestHash: data.manifestHash, issue, records: data.collection.records.length,
-    metrics: data.collection.metrics,
+    metrics: data.collection.metrics, notices: reviewDailyNotices(data.collection),
     coverage: data.collection.coverage.reduce<Record<string, number>>((counts, scope) => {
       counts[scope.status] = (counts[scope.status] ?? 0) + 1;
       return counts;
@@ -119,7 +134,7 @@ export async function verifyDailyReleases(value: unknown, releaseUrls: string[])
   const pending = releaseUrls.filter(url => !existing.has(url));
   if (!pending.length) return { manifest: value, verified: 0, checked: 0 };
   const batch = await scanDaily({ repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [],
-    feeds: [], modelPublishers: [], releaseUrls: pending }, window, 1);
+    feeds: [], releaseUrls: pending }, window, 1);
   const prior = collection.metrics;
   const totals = (left: Record<string, number>, right: Record<string, number>) => {
     const result = { ...left };
@@ -169,6 +184,40 @@ export function candidateManifest(db: DatabaseSync, issue: string) {
 const technicalSignal = /compiler|lowering|runtime|inference|serving|\b(?:GEMM|MoE|MLIR|NPU|TPU)\b|KV[ -]?cache|performance|speedup|throughput|latency|kernel|pipelining/i;
 const releaseSignal = /benchmark|\[perf\]|\[feat\]|\b(?:launch|open.?source|release|fused|faster)\b/i;
 
+function reviewDailyNotices(collection: Collection) {
+  return collection.coverage.flatMap(({ source, scope, note }) => note ? [{ source, scope, note }] : []);
+}
+
+function editorialIndex<T extends { scope: string; signals: number; reply: boolean; title: string }>(
+  rows: T[], limit: number, byScope: boolean,
+) {
+  rows.sort((a, b) => b.signals - a.signals || Number(a.reply) - Number(b.reply) || a.title.localeCompare(b.title));
+  if (!byScope) return { candidates: rows.slice(0, limit), total: rows.length };
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.scope) ?? [];
+    group.push(row);
+    groups.set(row.scope, group);
+  }
+  const candidates: T[] = [];
+  for (let index = 0; candidates.length < limit && index < 3; index++) {
+    for (const group of groups.values()) {
+      const row = group[index];
+      if (!row || candidates.length >= limit) continue;
+      candidates.push(row);
+    }
+  }
+  if (candidates.length < limit) {
+    const shown = new Set(candidates);
+    candidates.push(...rows.filter(row => !shown.has(row)).slice(0, limit - candidates.length));
+  }
+  const counts = new Map<string, number>();
+  for (const row of candidates) counts.set(row.scope, (counts.get(row.scope) ?? 0) + 1);
+  return { candidates, total: rows.length, scopes: [...groups].map(([scope, group]) => ({
+    scope, total: group.length, shown: counts.get(scope) ?? 0,
+  })) };
+}
+
 export function reviewDaily(value: unknown, limit: number, scope?: string, paperInterests = loadPaperInterests()) {
   assert(Number.isInteger(limit) && limit > 0 && limit <= 1000, 'Expected 1–1000 candidates per source');
   const { manifestHash, window, collection } = readManifest(value);
@@ -186,20 +235,19 @@ export function reviewDaily(value: unknown, limit: number, scope?: string, paper
       continue;
     }
     eligible.push({ alias, record });
-    const signals = Number(technicalSignal.test(title)) + Number(releaseSignal.test(title));
+    const signals = paperMatch?.score ?? Number(technicalSignal.test(title)) + Number(releaseSignal.test(title));
     const rows = sources.get(record.source) ?? [];
     rows.push({ alias, scope: record.scope, key: record.externalId, url: record.url, published: record.published,
       title, signals, reply: record.payload.reply === true,
-      rules: paperMatch ? [screened.rule, ...paperMatch.topics, ...paperMatch.terms] : [screened.rule] });
+      rules: paperMatch ? [screened.rule, ...paperMatch.topics, ...paperMatch.terms, paperMatch.reason] : [screened.rule] });
     sources.set(record.source, rows);
   }
   return { manifestHash, policy: newsPolicy, paperPolicy: { hash: paperInterestHash(paperInterests), topicRoots: paperInterests.topicRoots, snapshot: paperInterests },
     window, metrics: collection.metrics, filtered, eventGroups: groupNews(eligible),
     gaps: collection.coverage.filter(scope => scope.status !== 'complete'),
-    sources: Object.fromEntries([...sources.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([source, rows]) => [source, {
-      candidates: rows.sort((a, b) => b.signals - a.signals || Number(a.reply) - Number(b.reply) || a.title.localeCompare(b.title)).slice(0, limit),
-      total: rows.length,
-    }])) };
+    notices: reviewDailyNotices(collection),
+    sources: Object.fromEntries([...sources.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([source, rows]) => [source, editorialIndex(rows, limit, source === 'github-pr' || source === 'x')])) };
 }
 
 export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisions: unknown) {

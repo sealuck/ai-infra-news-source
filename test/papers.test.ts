@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { SourceHttpError } from '../src/collectors/arxiv.js';
 import { collectInterestPapers, linkedArxivIds, paperRss, paperSearchPage } from '../src/collectors/paper-search.js';
+import { expectedArxivRssDates } from '../src/collectors/arxiv-schedule.js';
 import { loadPaperInterests, matchPaperInterest, resolvePaperTracking, type PaperTracking } from '../src/app/paper-interests.js';
-import { createDailyManifest, prepareDailyPublication, publishDaily, reviewDaily } from '../src/app/daily.js';
+import { configuredSources, createDailyManifest, prepareDailyPublication, publishDaily, reviewDaily } from '../src/app/daily.js';
+import { analyzeSetup, applySetup, readSetupDraft, saveSetupDraft, setupSelection, setupSnapshot } from '../src/app/collection-setup.js';
+import { seedDatabase } from '../src/app/config.js';
+import { createWatchEnrichment, enqueueWatchEnrichment } from '../src/app/watch-enrichment.js';
 import { hash } from '../src/core/json.js';
 import { paperCareer } from '../src/collectors/paper-career.js';
 import { applyPaperRepairs, pendingPaperRepairs } from '../src/app/paper-repair.js';
@@ -10,11 +15,769 @@ import { screenNews } from '../src/app/news-policy.js';
 import { importDigests } from '../src/app/import-digests.js';
 import { listItems } from '../src/app/queries.js';
 import { decide } from '../src/app/review.js';
+import { decideRepository, pendingRepositories, trackedRepositories } from '../src/app/repository-tracking.js';
 import { issueWindow } from '../src/core/time.js';
 import { openDatabase } from '../src/db/connection.js';
 import type { SourceRecord } from '../src/app/publication.js';
+import { collectionSetupForm } from '../src/web/collection-setup.js';
+import { findSetupSocial, searchSetupOpenAlex } from '../src/app/setup-discovery.js';
+import { setupPaperIndex } from '../src/app/setup-paper-index.js';
 
 const window = issueWindow('2026-11-24');
+
+test('setup extracts several scoped rules before recall and saves the best verified reference rule', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const selection = setupSelection(snapshot, new URLSearchParams({ examples: '2610.14740v2' }));
+    const candidate = (id: string, title: string, abstract: string) => ({ id, title, abstract, authors: [], categories: ['cs.SE'], submitted: null });
+    const example = candidate('2610.14740v2', 'Cross-Layer Kernel Development',
+      'We present a tool that enables coding agents to develop kernels across abstraction levels.');
+    const papers = [
+      candidate('W101', 'Coding Agents for Fast GPU Kernel Optimization', 'We evaluate a code agent.'),
+      candidate('W102', 'Automating GPU optimization', 'We present coding agents that generate and tune kernels.'),
+      candidate('W103', 'Using multiple programming levels', 'We introduce coding agents that optimize CUDA kernels.'),
+      candidate('W104', 'Coding agents for database kernels', 'We present an index optimizer.'),
+      candidate('W105', 'Temperature monitoring', 'Coding agents write tests. We present a benchmark for accelerator kernels.'),
+    ];
+    const alternatives = [
+      candidate('W106', 'GPU kernels across abstraction levels', 'We introduce a selection policy.'),
+      candidate('W107', 'Distributed programming abstractions', 'We tune kernels across abstraction levels. We introduce a kernel transform across abstraction levels.'),
+      candidate('W108', 'Search for tiled GPU code', 'We build kernels using multiple abstraction levels.'),
+      candidate('W109', 'Database kernels at many abstraction levels', 'We study storage indexing.'),
+      candidate('W110', 'Operating-system kernels and abstraction levels', 'We evaluate device drivers.'),
+    ];
+    const recall: { terms: string[]; context?: string[] }[] = [];
+    const reviewed = new Set<string>();
+    const modelRequests: string[] = [];
+    const analysis = await analyzeSetup(snapshot, selection, async (instructions, evidence) => {
+      modelRequests.push(instructions);
+      if (instructions.startsWith('Normalize')) return { categories: ['cs.SE'], referenceTopics: {
+        [example.id]: [
+          { term: 'develop kernels', role: 'problem', evidence: ['coding agents to develop kernels'] },
+          { term: 'agent-driven GPU kernel development', role: 'problem', evidence: ['coding agents to develop kernels across abstraction levels'],
+            rules: [
+              { keyword: 'abstraction level', requiresAny: ['kernel'] },
+              { keyword: 'kernel', requiresAny: ['abstraction level'] },
+              { keyword: 'coding agent', requiresAny: ['kernel', 'accelerator memory'] },
+            ] },
+        ],
+      } };
+      if (instructions.startsWith('Verify archive')) {
+        const batch = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+        return { decisionsByKeyword: Object.fromEntries(batch.searches.map(({ term, candidateIds }) => [term,
+          Object.fromEntries(candidateIds.map(id => {
+            reviewed.add(id);
+            return [id, { related: !['W104', 'W109', 'W110'].includes(id), reason: 'GPU code generation evidence',
+              evidence: batch.papers.find(paper => paper.id === id)?.title }];
+          }))])) };
+      }
+      return { repositories: [], works: [], authors: [] };
+    }, async input => {
+      const url = new URL(input);
+      if (url.searchParams.has('id_list')) return '<feed><opensearch:totalResults>1</opensearch:totalResults><entry>'
+        + '<id>https://arxiv.org/abs/' + example.id + '</id><published>2026-10-10T09:00:51Z</published><title>' + example.title
+        + '</title><summary>' + example.abstract + '</summary><category term="cs.SE"/></entry></feed>';
+      if (url.hostname === 'export.arxiv.org') return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+      if (url.hostname === 'api.github.com') return '{"items":[]}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      return '<html></html>';
+    }, new Date('2026-12-07T05:00:00Z'), {
+      savedRss: () => ({ batches: [], unavailable: 0 }),
+      onlineIndex: async (terms, context) => {
+        recall.push({ terms, context });
+        return [...(terms.includes('coding agent') ? papers : alternatives), example];
+      },
+    });
+    assert.deepEqual(recall, [
+      { terms: ['abstraction level'], context: ['kernel'] },
+      { terms: ['coding agent'], context: ['kernel'] },
+    ]);
+    assert(modelRequests.every(instructions => /^(Normalize|Verify archive|Rank candidates)/.test(instructions)));
+    assert(reviewed.has('W104') && reviewed.has('W109') && reviewed.has('W110'));
+    assert(!reviewed.has('W105') && !reviewed.has(example.id));
+    const [keyword] = analysis.keywords;
+    assert.equal(analysis.keywords.length, 1);
+    assert.equal(keyword.term, 'agent-driven GPU kernel development');
+    assert.equal(keyword.independent, 3);
+    assert.equal(keyword.reviewed, 4);
+    assert.equal(keyword.compared, 2);
+    assert.deepEqual(keyword.rule, { terms: ['coding agent'], requiresAny: ['kernel'] });
+    assert.deepEqual(keyword.aliases, []);
+    assert.match(collectionSetupForm(snapshot, selection, analysis), /检索词 coding agent · 语境 kernel/);
+    saveSetupDraft(db, 'scoped-generation-test', selection, analysis);
+    applySetup(db, new URLSearchParams({ version: snapshot.version, setupDraft: 'scoped-generation-test', keyword: keyword.term }));
+    const policy = loadPaperInterests(db);
+    const newTopics = policy.topics.filter(topic => topic.id.startsWith('research-interests/'));
+    assert.equal(newTopics.length, 1);
+    const [saved] = newTopics;
+    assert.deepEqual(saved.requiresAny, ['kernel']);
+    assert.deepEqual(saved.terms, ['coding agent']);
+    assert(matchPaperInterest(example, policy).topics.includes(saved.id));
+    assert(!matchPaperInterest(papers[4], policy).topics.includes(saved.id));
+  } finally { db.close(); }
+});
+
+test('setup searches a shared local index and sends the same paper body once for overlapping topics', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const index = setupPaperIndex(db);
+    index.save(Array.from({ length: 9 }, (_, offset) => ({
+      id: '2501.0000' + offset + 'v1', title: 'Tensor sharding for distributed training ' + offset,
+      abstract: 'We partition model weights across devices for distributed training.', submitted: '2025-01-06T00:00:00Z',
+      authors: [], categories: ['cs.DC'],
+    })));
+    const requests: URL[] = [];
+    const result = await analyzeSetup(snapshot, setupSelection(snapshot, new URLSearchParams({ interests: 'tensor sharding, distributed training' })),
+      async (instructions, evidence) => {
+        if (instructions.startsWith('Normalize')) return { categories: ['cs.DC'], interestKeywords: ['tensor sharding', 'distributed training'] };
+        if (instructions.startsWith('Verify archive')) {
+          const { papers, searches } = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+          assert.equal(papers.length, 8);
+          assert.equal(searches.length, 2);
+          assert.deepEqual(searches[0].candidateIds, searches[1].candidateIds);
+          return { decisionsByKeyword: Object.fromEntries(searches.map(search => [search.term,
+            Object.fromEntries(search.candidateIds.map(id => [id, { related: true, reason: 'Model tensors distributed across devices',
+              evidence: papers.find(paper => paper.id === id)?.title }]))])) };
+        }
+        return { repositories: [], works: [], authors: [] };
+      }, async input => {
+        const url = new URL(input);
+        requests.push(url);
+        if (url.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Sat, 05 Dec 2026 00:00:00 GMT</pubDate></channel></rss>';
+        if (url.hostname === 'api.github.com') return '{"items":[]}';
+        if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+        if (url.pathname.startsWith('/html/')) return '<html></html>';
+        assert(url.searchParams.get('search_query')?.includes('submittedDate:'));
+        return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+      }, new Date('2026-12-06T00:00:00Z'), { index, savedRss: () => ({ batches: [], unavailable: 0 }) });
+    assert.equal(result.archiveRequests, 0);
+    const dated = requests.filter(request => request.hostname === 'export.arxiv.org');
+    assert.equal(dated.length, 2);
+    assert(dated.every(request => ['tensor sharding', 'distributed training'].filter(term =>
+      request.searchParams.get('search_query')?.includes(term)).length === 1));
+    assert.deepEqual(result.archiveCoverage.map(({ recalled, shortlisted, verified }) => [recalled, shortlisted, verified]), [[9, 8, 8], [9, 8, 8]]);
+  } finally { db.close(); }
+});
+
+test('setup requires three distinct papers across RSS, OpenAlex and arXiv before recommending a keyword', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const index = setupPaperIndex(db);
+    const interestKeywords = ['tensor sharding', 'dataflow compilation'];
+    const selection = setupSelection(snapshot, new URLSearchParams({ interests: interestKeywords.join(', ') }));
+    const events: string[] = [];
+    const rssPaper = { id: '2503.00001v1', title: 'Dataflow compilation for accelerators', abstract: 'We compile programs to dataflow graphs.' };
+    let reviewedAbstract: string | undefined;
+    const analysis = await analyzeSetup(snapshot, selection, async (instructions, evidence) => {
+      if (instructions.startsWith('Normalize')) return { categories: ['cs.PL'], interestKeywords };
+      if (instructions.startsWith('Verify archive') || instructions.startsWith('Verify recent')) {
+        const { papers, searches } = evidence as { papers: { id: string; title: string; abstract: string }[];
+          searches: { term: string; candidateIds: string[] }[] };
+        events.push('review ' + papers.map(paper => paper.id).join(','));
+        if (papers.some(paper => paper.id === 'W101')) reviewedAbstract = papers.find(paper => paper.id === 'W101')?.abstract;
+        return { decisionsByKeyword: Object.fromEntries(searches.map(({ term, candidateIds }) => [
+          term, Object.fromEntries(candidateIds.map(id => [id, { related: id !== 'W102',
+            reason: id === 'W102' ? 'A passing mention' : 'Describes the technique', evidence: papers.find(paper => paper.id === id)?.title }])),
+        ])) };
+      }
+      return { repositories: [], works: [], authors: [] };
+    }, async input => {
+      const url = new URL(input);
+      if (url.hostname === 'api.github.com') return '{"items":[]}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      if (input === 'https://arxiv.org/html/2503.00001v1') return '<html></html>';
+      events.push('arXiv');
+      assert.equal(url.hostname, 'export.arxiv.org');
+      const query = url.searchParams.get('search_query') ?? '';
+      assert(query.includes('dataflow compilation') && !query.includes('tensor sharding') && !query.includes('submittedDate:'));
+      const candidates = [{ ...rssPaper, id: '2503.00001v2' },
+        { ...rssPaper, id: '2503.00002v1', title: 'Dataflow compilation for streaming programs' }];
+      return '<feed><opensearch:totalResults>2</opensearch:totalResults>' + candidates.map(paper =>
+        '<entry><id>https://arxiv.org/abs/' + paper.id + '</id><title>' + paper.title + '</title><summary>' + paper.abstract
+        + '</summary><published>2025-03-01T12:00:00Z</published><category term="cs.PL"/></entry>').join('') + '</feed>';
+    }, new Date('2026-12-06T00:00:00Z'), {
+      index, savedRss: () => ({ batches: [{ date: '2026-11-18', rows: [rssPaper] }], unavailable: 0 }),
+      onlineIndex: terms => searchSetupOpenAlex(terms, async input => {
+        const query = new URL(input).searchParams;
+        const term = query.get('search.title_and_abstract');
+        events.push('OpenAlex ' + term);
+        assert(term === '"tensor sharding"' || term === '"dataflow compilation"');
+        assert(!query.get('filter')?.includes('type:preprint'));
+        return JSON.stringify({ results: term === '"tensor sharding"' ? [
+          { id: 'https://openalex.org/W101', title: 'Tensor sharding in training', doi: 'https://doi.org/10.5555/example',
+            abstract_inverted_index: { 'tensors.': [2], Shards: [0], model: [1] } },
+          { id: 'https://openalex.org/W104', title: 'Tensor sharding for parallel models', abstract_inverted_index: { Shards: [0] } },
+          { id: 'https://openalex.org/W105', title: 'Fast tensor sharding', abstract_inverted_index: { Shards: [0] } },
+          { id: 'https://openalex.org/W103', title: 'A different tensor sharding paper', abstract_inverted_index: null },
+        ] : [
+          { id: 'https://openalex.org/W102', title: 'Notes on dataflow compilation', abstract_inverted_index: { Overview: [0] } },
+          { id: 'https://openalex.org/W106', title: 'Graph rewriting in dataflow compilation', abstract_inverted_index: { Compiles: [0] } },
+          { id: 'https://openalex.org/W107', title: rssPaper.title.toUpperCase(), abstract_inverted_index: { Compiles: [0] } },
+        ] });
+      }),
+    });
+    assert.deepEqual(events, ['review 2503.00001v1', 'OpenAlex "tensor sharding"', 'OpenAlex "dataflow compilation"',
+      'review W101,W104,W105,W102,W106', 'arXiv', 'review 2503.00002v1']);
+    assert.equal(reviewedAbstract, 'Shards model tensors.');
+    assert.deepEqual(analysis.keywords.map(({ term, independent, rss, archive }) => [term, independent, rss, archive]), [
+      ['tensor sharding', 3, 0, 3], ['dataflow compilation', 3, 1, 2],
+    ]);
+    assert.equal(analysis.indexedCount, 6);
+    assert(index.search(['tensor sharding']).some(paper => paper.id === 'W101'));
+    assert.match(collectionSetupForm(snapshot, selection, analysis), /href="https:\/\/openalex\.org\/W101"[^>]*>Tensor sharding in training<\/a><small>不限日期检索 · OpenAlex/);
+  } finally { db.close(); }
+});
+
+test('setup supplements the original interest rules and links verified interests to merged changes and their authors', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const terms = ['register allocation', 'instruction selection', 'unsupported phrase'];
+    const original = ['寄存器分配', 'LLVM指令选择', terms[2]];
+    const selection = setupSelection(snapshot, new URLSearchParams({ interests: original.join('，') }));
+    const source = (id: number, title: string) => ({ id: 'W' + id, title, abstract: title, authors: [], categories: ['cs.PL'], submitted: null });
+    const allocationPapers = Array.from({ length: 3 }, (_, i) => source(i + 1, 'Register allocation in compilers ' + i));
+    const selectionPapers = Array.from({ length: 3 }, (_, i) => source(i + 4, 'GlobalISel patterns for LLVM instruction selection ' + i));
+    const modelRequests: string[] = [];
+    const openAlexQueries: string[][] = [];
+    const arxivQueries: string[] = [];
+    const analysis = await analyzeSetup(snapshot, selection, async (instructions, evidence) => {
+      modelRequests.push(instructions);
+      if (instructions.startsWith('Normalize each independent topic')) {
+        assert.deepEqual((evidence as { inputs: string[] }).inputs, original.slice(0, 2));
+        return { interestTopics: {
+          [original[0]]: { term: terms[0], repositories: ['llvm/llvm-project'] },
+          [original[1]]: { term: terms[1], aliases: ['GlobalISel'], repositories: ['llvm/llvm-project'] },
+        } };
+      }
+      if (instructions.startsWith('Normalize')) return { categories: ['cs.PL'], interestKeywords: [terms[2]] };
+      if (instructions.startsWith('Verify archive')) {
+        const { papers, searches } = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+        return { decisionsByKeyword: Object.fromEntries(searches.map(({ term, candidateIds }) =>
+          [term, Object.fromEntries(candidateIds.map(id => [id, { related: true, reason: 'Describes implementation',
+            evidence: papers.find(paper => paper.id === id)?.title }]))])) };
+      }
+      const { repositories } = evidence as { repositories: { repository: string }[] };
+      return { repositories: repositories.map(repo => repo.repository), works: [], authors: [] };
+    }, async input => {
+      const url = new URL(input);
+      if (url.pathname === '/search/issues') {
+        const query = url.searchParams.get('q') ?? '';
+        if (query.includes('unsupported phrase')) return '{"items":[]}';
+        assert(query.includes('is:merged') && query.includes('repo:llvm/llvm-project'));
+        const register = query.includes('"register allocation"');
+        if (!register) assert(query.includes('"instruction selection"'));
+        return JSON.stringify({ items: [{ html_url: 'https://github.com/llvm/llvm-project/pull/' + (register ? 10 : 20),
+          title: register ? 'Faster register allocation' : 'Improve instruction selection',
+          pull_request: { merged_at: '2026-11-17T10:00:00Z' }, user: { login: register ? 'allocator' : 'selector' } }] });
+      }
+      if (url.hostname === 'github.com' && url.pathname === '/selector') {
+        return '<span class="vcard-fullname">Selector</span><span class="vcard-username">selector</span>'
+          + '<ul class="vcard-details"><li><a href="https://x.com/selector">X</a></li></ul>';
+      }
+      if (url.pathname === '/users/selector') throw new Error('GitHub API rate limit');
+      if (url.pathname === '/users/allocator') {
+        const login = url.pathname.split('/').at(-1);
+        return JSON.stringify({ login, name: login, type: 'User', twitter_username: login });
+      }
+      if (url.pathname === '/repos/llvm/llvm-project') {
+        return '{"full_name":"llvm/llvm-project","private":false,"stargazers_count":40000}';
+      }
+      if (url.hostname === 'api.github.com') return '{"items":[]}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      if (url.hostname === 'export.arxiv.org') arxivQueries.push(url.searchParams.get('search_query') ?? '');
+      return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+    }, new Date('2026-12-06T00:00:00Z'), { savedRss: () => ({ batches: [], unavailable: 0 }),
+      onlineIndex: async queries => {
+        openAlexQueries.push(queries);
+        if (queries.includes(terms[1])) return selectionPapers;
+        if (queries.includes(terms[0])) return allocationPapers;
+        return [source(7, 'An unsupported phrase experiment'), source(8, 'Another unsupported phrase experiment')];
+      } });
+    assert.deepEqual(openAlexQueries, [[terms[0]], [terms[1], 'GlobalISel'], [terms[2]]]);
+    assert.deepEqual(arxivQueries, ['((ti:"unsupported phrase" OR abs:"unsupported phrase"))']);
+    assert(modelRequests.every(instructions => /^(Normalize|Verify archive|Rank candidates)/.test(instructions)));
+    assert.deepEqual(analysis.keywords.map(({ term }) => term), ['register allocation', 'instruction selection']);
+    assert.deepEqual(analysis.suggestedRepositories.map(({ repository, clueIds }) => [repository, clueIds]),
+      [['llvm/llvm-project', ['interest', 'interest:1']]]);
+    assert.deepEqual(analysis.socialAccounts.map(({ handle, keywords, evidence }) => [handle, keywords, evidence[0].url]), [
+      ['allocator', ['register allocation'], 'https://github.com/llvm/llvm-project/pull/10'],
+      ['selector', ['instruction selection'], 'https://github.com/llvm/llvm-project/pull/20'],
+    ]);
+    const review = collectionSetupForm(snapshot, selection, analysis);
+    assert.match(review, /data-setup-keywords="\[&quot;register allocation&quot;,&quot;instruction selection&quot;\]" data-setup-choice="repository:llvm\/llvm-project" checked/);
+    assert.match(review, /data-setup-keywords="\[&quot;instruction selection&quot;\]" data-setup-choice="account:selector" checked/);
+  } finally { db.close(); }
+});
+
+test('setup searches subsequent interest batches and retains documented projects alongside PR-derived projects', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const interests = ['megakernel', 'instruction selection', 'register allocation', 'tensor sharding', 'paged attention', 'FlashAttention'];
+    const selection = setupSelection(snapshot, new URLSearchParams({ interests: interests.join('\n') }));
+    const batches: string[][] = [];
+    const searched: string[] = [];
+    const rankedProjects: string[] = [];
+    const model = async (instructions: string, evidence: object) => {
+      if (instructions.startsWith('Normalize')) {
+        const { interestInputs } = evidence as { interestInputs: string[] };
+        batches.push(interestInputs);
+        return { categories: ['cs.PL'], interestKeywords: interestInputs };
+      }
+      if (instructions.startsWith('Verify archive')) {
+        const { papers, searches } = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+        return { decisionsByKeyword: Object.fromEntries(searches.map(({ term, candidateIds }) =>
+          [term, Object.fromEntries(candidateIds.map(id => [id, { related: true, reason: 'Describes implementation',
+            evidence: papers.find(paper => paper.id === id)?.title }]))])) };
+      }
+      const { repositories } = evidence as { repositories: { repository: string }[] };
+      rankedProjects.push(...repositories.map(repo => repo.repository));
+      return { repositories: ['example/general-stack', 'example/personal-demo', 'example/inactive', 'example/small-pr'], works: [], authors: [] };
+    };
+    const read = async (input: string) => {
+      const url = new URL(input);
+      const query = url.searchParams.get('q') ?? '';
+      if (url.pathname === '/search/repositories') {
+        searched.push(query);
+        const active = { private: false, pushed_at: '2026-11-20T00:00:00Z' };
+        return JSON.stringify({ items: query.startsWith('"megakernel"')
+          ? [
+            { ...active, full_name: 'example/personal-demo', description: 'Megakernel implementation', stargazers_count: 0, forks_count: 0 },
+            { ...active, full_name: 'example/inactive', description: 'Megakernel implementation', stargazers_count: 5000, pushed_at: '2025-10-01T00:00:00Z' },
+            { ...active, full_name: 'example/focused-kernel', name: 'Focused kernel', description: 'Compiler and runtime for megakernel', stargazers_count: 2750 },
+          ]
+          : query.startsWith('"FlashAttention"')
+            ? [{ ...active, full_name: 'example/flash-attention', name: 'flash-attention', description: 'Fast exact attention',
+              stargazers_count: 4, forks_count: 8 }]
+            : [] });
+      }
+      if (url.pathname === '/search/issues') return JSON.stringify({ items: query.startsWith('"megakernel"') ? [
+        { html_url: 'https://github.com/example/general-stack/pull/12', title: 'Add experimental megakernel',
+          pull_request: { merged_at: '2026-11-18T00:00:00Z' }, user: { login: 'contributor' } },
+        { html_url: 'https://github.com/example/small-pr/pull/1', title: 'Add experimental megakernel',
+          pull_request: { merged_at: '2026-11-18T00:00:00Z' }, user: { login: 'other-contributor' } },
+      ] : [] });
+      if (url.hostname === 'raw.githubusercontent.com') return url.pathname.includes('flash-attention')
+        ? '# FlashAttention\nThis repository provides the official implementation of FlashAttention.' : '# Compiler and runtime for megakernel\n## Installation';
+      if (url.pathname === '/repos/example/general-stack') throw new Error('GitHub API quota');
+      if (url.pathname === '/repos/example/small-pr') {
+        return '{"full_name":"example/small-pr","private":false,"stargazers_count":1,"forks_count":0}';
+      }
+      if (input === 'https://github.com/example/general-stack') {
+        return '<script>{"stargazerCount":420,"watcherCount":10,"forksCount":12,"stargazersPath":"/example/general-stack/stargazers"}</script>';
+      }
+      if (url.hostname === 'api.github.com') return '{}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+    };
+    const result = await analyzeSetup(snapshot, selection, model, read, new Date('2026-12-06T00:00:00Z'), {
+      savedRss: () => ({ batches: [], unavailable: 0 }),
+      onlineIndex: async terms => terms.flatMap(term => Array.from({ length: 3 }, (_, i) => ({
+        id: 'W' + (interests.indexOf(term) * 3 + i + 1), title: 'Techniques for ' + term + ' ' + i, abstract: 'Detailed evaluation of ' + term,
+        authors: [], categories: ['cs.PL'], submitted: null,
+      }))),
+    });
+    assert.deepEqual(batches, [interests.slice(0, 5), ['FlashAttention']]);
+    assert(searched.some(query => query.startsWith('"FlashAttention"')));
+    assert(result.discoveryCoverage.some(clue => clue.id === 'interest:5' && clue.queried.includes('FlashAttention')));
+    assert(result.keywords.some(item => item.term === 'FlashAttention' && item.validated));
+    assert.deepEqual([...new Set(rankedProjects)].sort(), ['example/flash-attention', 'example/focused-kernel', 'example/general-stack']);
+    assert.deepEqual(result.suggestedRepositories.map(({ repository, stars }) => [repository, stars]),
+      [['example/focused-kernel', 2750], ['example/general-stack', 420], ['example/flash-attention', 4]]);
+    saveSetupDraft(db, 'old-draft', selection, { ...result, suggestedRepositories: [...result.suggestedRepositories,
+      { ...result.suggestedRepositories[0], repository: 'example/personal-demo', stars: 0, forks: undefined }] });
+    const draft = readSetupDraft(db);
+    assert.equal(draft?.id, 'old-draft');
+    assert.deepEqual(draft?.analysis.suggestedRepositories, JSON.parse(JSON.stringify(result.suggestedRepositories)));
+    const review = collectionSetupForm(snapshot, selection, draft?.analysis);
+    assert.match(review, /data-setup-choice="repository:example\/focused-kernel" checked/);
+    assert.doesNotMatch(review, /repository:example\/personal-demo/);
+  } finally { db.close(); }
+});
+
+test('overlapping topics keep separate paper evidence and independent project and account slots', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const terms = ['kernel fusion', 'register allocation', 'instruction selection', 'tensor sharding', 'loop tiling'];
+    const joint = { id: '2511.00000v1', title: 'Kernel fusion and register allocation', abstract: 'We implement kernel fusion.' };
+    const rows = [joint, ...terms.flatMap((term, topic) => Array.from({ length: topic === 0 ? 36 : 10 }, (_, index) => ({
+      id: '2511.' + String(1000 * (topic + 1) + index).padStart(5, '0') + 'v1',
+      title: 'Implementation of ' + term + ' number ' + index, abstract: 'We evaluate ' + term + ' on benchmark workloads.',
+    })))];
+    const reviewed = new Map<string, string[]>();
+    const searchedChanges: string[] = [];
+    const model = async (instructions: string, evidence: object) => {
+      if (instructions.startsWith('Normalize')) return { categories: ['cs.PL'], interestKeywords: terms };
+      if (instructions.startsWith('Verify recent')) {
+        const data = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+        return { decisionsByKeyword: Object.fromEntries(data.searches.map(({ term, candidateIds }) => {
+          reviewed.set(term, candidateIds);
+          return [term, Object.fromEntries(candidateIds.map(id => [id,
+            { related: id !== joint.id || term === terms[0], reason: 'Scope checked',
+              evidence: data.papers.find(paper => paper.id === id)?.title }]))];
+        })) };
+      }
+      const { focus, repositories } = evidence as { focus: { terms: string[] }; repositories: { repository: string }[] };
+      assert.equal(focus.terms.length, 1);
+      return { repositories: repositories.map(repo => repo.repository), works: [], authors: [] };
+    };
+    const result = await analyzeSetup(snapshot, setupSelection(snapshot, new URLSearchParams({ interests: terms.join('\n') })), model,
+      async input => {
+        const url = new URL(input);
+        const query = url.searchParams.get('q') ?? '';
+        if (url.pathname === '/search/issues') {
+          const term = terms.find(term => query.startsWith('"' + term + '"'));
+          assert(term);
+          searchedChanges.push(term);
+          return '{"items":[]}';
+        }
+        if (url.pathname === '/search/repositories') {
+          const term = terms.find(term => query.startsWith('"' + term + '"'));
+          assert(term);
+          const slug = term.replaceAll(' ', '-');
+          return JSON.stringify({ items: ['one', 'two'].map(suffix => ({
+            full_name: slug + '/example-' + suffix, name: suffix, description: 'Implementation of ' + term, private: false,
+            stargazers_count: 80, pushed_at: '2026-11-20T00:00:00Z',
+          })) });
+        }
+        if (url.pathname.startsWith('/users/')) {
+          const login = url.pathname.split('/').at(-1)!;
+          return JSON.stringify({ login, name: login, type: 'User', twitter_username: 'x_' + terms.findIndex(term => term.replaceAll(' ', '-') === login) });
+        }
+        if (url.pathname.endsWith('/contributors')) return '[]';
+        if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+        throw new Error('Unexpected request: ' + input);
+      }, new Date('2026-12-06T00:00:00Z'), { savedRss: () => ({ unavailable: 0, batches: [{ date: '2026-11-26', rows }] }) });
+    assert.deepEqual([...reviewed].map(([term, ids]) => [term, ids.length]), terms.map(term => [term, 8]));
+    assert(reviewed.get(terms[1])?.includes(joint.id));
+    assert.deepEqual(result.keywords.map(item => item.rss), [8, 7, 8, 8, 8]);
+    assert.deepEqual(searchedChanges.sort(), [...terms].sort());
+    assert.equal(result.suggestedRepositories.length, 10);
+    assert.deepEqual(result.discoveryCoverage.map(clue => [clue.projects, clue.accounts]), terms.map(() => [2, 1]));
+  } finally { db.close(); }
+});
+
+test('setup looks up an author’s public GitHub profile when direct X lookup has no match', async () => {
+  const account = await findSetupSocial({ name: 'Example Researcher', affiliations: ['Sample University'] }, async url =>
+    url === 'https://github.com/example' ? '<span class="p-name vcard-fullname">Example Researcher</span>'
+      + '<ul class="vcard-details"><li>Sample University</li><li><a href="https://twitter.com/realresearcher">X</a></li></ul>' : '',
+    async () => ({ items: [], scope: 'fixture' }), []);
+  assert.deepEqual(account, { handle: 'realresearcher', source: 'https://github.com/example', verified: true });
+});
+
+test('collection setup verifies titles in batches and extends existing sources atomically', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const initial = setupSnapshot(db);
+    const now = new Date('2026-11-30T17:00:00Z');
+    const entry = '<entry><id>http://arxiv.org/abs/2611.10203v2</id><title>MLIR Compiler Lowering</title>'
+      + '<published>2026-11-17T10:00:00Z</published><summary>We introduce compiler lowering using MLIR and discuss verification.</summary>'
+      + '<arxiv:comment>Code: https://github.com/example/paper-only.</arxiv:comment>'
+      + '<author><name>Research Example</name></author><author><name>No Account Researcher</name></author>'
+      + '<category term="cs.PL"/><category term="cs.LO"/></entry>';
+    const unrelated = '<entry><id>http://arxiv.org/abs/2611.10204v1</id><title>Image Denoising</title>'
+      + '<published>2026-11-18T10:00:00Z</published><summary>We present a method for image denoising. Existing work covers GPU kernel optimization.</summary>'
+      + '<arxiv:comment>Code: https://github.com/example/denoise.</arxiv:comment>'
+      + '<author><name>Niansong Zhang</name></author><category term="cs.CV"/></entry>';
+    const matching = '<entry><id>http://arxiv.org/abs/2611.10205v1</id><title>Megakernel Compiler Lowering for LLMs</title>'
+      + '<published>2026-11-19T10:00:00Z</published><summary>We introduce megakernel compiler lowering for model serving.</summary>'
+      + '<author><name>Example Maintainer</name></author><category term="cs.PL"/></entry>';
+    const requests: URL[] = [];
+    const examples = ['2611.10203v2', 'MLIR Compiler Lowering', ...Array.from({ length: 11 }, (_, index) => 'Another Example ' + index)];
+    const existing = configuredSources(db);
+    const form = new URLSearchParams({ version: initial.version, interests: '巨核', examples: examples.join('\n'),
+      arxivCategory: 'cs.LO', newRepository: 'example/compiler-kit', newAuthor: 'Research Example | @researchexample',
+      newOrganization: 'Example Systems | @example_systems' });
+    const dryRun = await analyzeSetup(initial, setupSelection(initial, form), async (instructions, evidence) => {
+      if (instructions.startsWith('Normalize')) {
+        assert(Object.hasOwn((evidence as { catalog: object }).catalog, 'physics.optics'));
+        assert(Object.hasOwn((evidence as { catalog: object }).catalog, 'quant-ph'));
+        assert.deepEqual((evidence as { papers: { keywords: string[] }[] }).papers[0].keywords, ['compiler lowering']);
+        return { categories: ['cs.PL', 'cs.LO', 'cs.CV', 'not-a-category'],
+          interestKeywords: ['megakernel'],
+          referenceTopics: { '2611.10203v2': [
+            { term: 'compiler lowering', role: 'problem', rule: { keyword: 'compiler lowering', requiresAny: [] },
+              aliases: ['MLIR compiler'], implementations: ['MLIR compiler'], evidence: ['MLIR Compiler Lowering'] },
+            { term: 'GPU kernel optimization', role: 'problem', rule: { keyword: 'GPU kernel optimization', requiresAny: [] },
+              evidence: ['MLIR Compiler Lowering'] },
+          ] }, contextKeywords: { '2611.10203v2': ['verification', 'lowering'] } };
+      }
+      if (instructions.startsWith('Verify recent')) {
+        const { papers, searches } = evidence as { papers: { id: string; title: string }[]; searches: { term: string; candidateIds: string[] }[] };
+        assert.deepEqual(papers.map(paper => paper.id), ['2611.10205v1']);
+        return { decisionsByKeyword: Object.fromEntries(searches.map(({ term, candidateIds }) =>
+          [term, Object.fromEntries(candidateIds.map(id => [id,
+            { related: true, reason: 'Direct implementation', evidence: papers.find(paper => paper.id === id)?.title }]))])) };
+      }
+      const candidates = evidence as { keywords: string[]; focus: { id: string }; repositories: { repository: string; clueIds: string[] }[] };
+      if (candidates.focus.id === 'interest') {
+        assert.deepEqual(candidates.keywords, ['megakernel']);
+        assert.deepEqual(candidates.repositories.map(({ repository, clueIds }) => [repository, clueIds]), [['example/megakernel', ['interest']]]);
+        return { works: [{ url: 'https://openalex.org/W123' }], repositories: [{ repository: 'example/megakernel' }, 'example/denoise'],
+          authors: [{ name: 'Example Maintainer' }] };
+      }
+      assert.deepEqual(candidates.keywords, ['compiler lowering', 'MLIR compiler']);
+      assert.deepEqual(candidates.repositories.map(({ repository, clueIds }) => [repository, clueIds]), [
+        ['example/compiler-kit', ['2611.10203v2']], ['example/mlir-notes', ['2611.10203v2']],
+      ]);
+      return { works: [], repositories: ['example/compiler-kit', 'example/denoise', 'example/paper-only'], authors: ['Research Example'] };
+    }, async input => {
+      const url = new URL(input);
+      requests.push(url);
+      if (url.hostname === 'api.github.com') {
+        if (url.pathname === '/search/repositories') {
+          const query = url.searchParams.get('q') ?? '';
+          if (query.startsWith('"megakernel"') && requests.filter(request => request.href === url.href).length === 1) {
+            throw new SourceHttpError(403, url.href, '0', undefined, true);
+          }
+          const maintained = { private: false, stargazers_count: 100, pushed_at: '2026-11-20T00:00:00Z' };
+          return JSON.stringify({ items: query.startsWith('"megakernel"')
+            ? [{ ...maintained, full_name: 'example/megakernel', description: 'Megakernel implementation' }]
+            : query.startsWith('"MLIR compiler"') ? [
+              { ...maintained, full_name: 'example/compiler-kit', description: 'MLIR compiler lowering backend' },
+              { ...maintained, full_name: 'example/mlir-notes', description: 'MLIR compiler verification tutorial', stargazers_count: 10000 },
+            ] : [] });
+        }
+        if (url.pathname.endsWith('/contributors')) return '[{"login":"maintainer","type":"User"},{"login":"ghost","type":"User"}]';
+        if (url.pathname === '/users/example') return '{"login":"example","type":"Organization","name":"Example Systems"}';
+        if (url.pathname === '/orgs/example') return '{"login":"example","twitter_username":"example_systems"}';
+        if (url.pathname === '/users/maintainer') return '{"login":"maintainer","type":"User","name":"Example Maintainer"}';
+        if (url.pathname === '/users/maintainer/social_accounts') return '[{"url":"https://x.com/example_ml"}]';
+        if (url.pathname === '/users/ghost') return '{"login":"ghost","type":"User","name":"No Public Account"}';
+        return '{"full_name":"example/compiler-kit","private":false}';
+      }
+      if (url.hostname === 'raw.githubusercontent.com') return '';
+      if (url.hostname === 'api.openalex.org') return JSON.stringify({ results: [{ id: 'https://openalex.org/W123', title: 'Megakernel research',
+        cited_by_count: 84, authorships: [{ author: { display_name: 'Example Maintainer', orcid: 'https://orcid.org/0000-0002-1825-0097' } }] }] });
+      if (url.hostname === 'pub.orcid.org') return '{"researcher-urls":{"researcher-url":[{"url":{"value":"https://x.com/example_ml"}}]}}';
+      if (url.hostname === 'nitter.tiekoetter.com' && url.pathname === '/researchexample') {
+        return '<title>Research Example (@researchexample) | Nitter</title><a class="profile-card-fullname">Research Example</a>';
+      }
+      if (url.pathname.startsWith('/html/')) return '<p class="ltx_keywords">Keywords: compiler lowering</p>';
+      if (url.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Mon, 30 Nov 2026 00:00:00 GMT</pubDate></channel></rss>';
+      const history = url.searchParams.get('search_query')?.includes('submittedDate:');
+      return history ? '<feed><opensearch:totalResults>3</opensearch:totalResults>' + entry + unrelated + matching + '</feed>'
+        : '<feed><opensearch:totalResults>1</opensearch:totalResults>' + entry + '</feed>';
+    }, now, { web: async () => ({ items: [], scope: 'fixture' }), savedRss: () => ({ unavailable: 0,
+      batches: [{ date: '2026-11-19', rows: [{ id: '2611.10205v1', title: 'Megakernel Compiler Lowering for LLMs', abstract: '' }] }] }) });
+    assert.equal(dryRun.month.from, '2026-11-01');
+    assert.equal(dryRun.month.through, '2026-11-30');
+    assert.equal(dryRun.checked[0].paper?.id, '2611.10203v2');
+    assert.equal(dryRun.checked[1].paper?.id, '2611.10203v2');
+    assert.equal(dryRun.checked.length, 13);
+    assert.equal(requests.filter(url => url.searchParams.get('search_query')?.startsWith('ti:')).length, 2);
+    assert.equal(requests.filter(url => url.pathname === '/search/repositories' && url.searchParams.get('q')?.startsWith('"megakernel"')).length, 2);
+    assert(requests.some(url => url.searchParams.get('q')?.startsWith('"MLIR compiler" in:name,description archived:false')));
+    assert.deepEqual(dryRun.sampleCategories, ['cs.PL', 'cs.LO', 'cs.CV']);
+    assert.deepEqual(dryRun.suggestedCategories, ['cs.PL', 'cs.LO']);
+    assert.deepEqual(dryRun.suggestedRepositories.map(item => [item.repository, item.clueIds]), [
+      ['example/megakernel', ['interest']], ['example/compiler-kit', ['2611.10203v2']],
+    ]);
+    assert.equal(dryRun.suggestedRepositories[1].source, 'https://github.com/example/compiler-kit');
+    assert(!requests.some(url => url.pathname.includes('paper-only')));
+    assert.deepEqual(dryRun.discoveryCoverage.map(({ id, projects, accounts }) => [id, projects, accounts]), [
+      ['interest', 1, 2], ['2611.10203v2', 1, 3],
+    ]);
+    assert(!requests.some(url => url.pathname.endsWith('/denoise')));
+    assert.deepEqual(dryRun.socialAccounts.map(item => [item.name, item.handle, item.verified]), [
+      ['Example Systems', 'example_systems', true], ['Example Maintainer', 'example_ml', true], ['Research Example', 'researchexample', false],
+    ]);
+    assert.deepEqual(dryRun.socialAccounts[1].evidence.map(item => item.role), ['主要贡献者', '主要贡献者', '论文作者']);
+    const review = collectionSetupForm(initial, setupSelection(initial, form), dryRun);
+    assert.match(review, /type="checkbox" name="newAuthor" value="Research Example \| @researchexample" data-setup-choice="account:researchexample" checked><span>Research Example<small>@researchexample · 归属待核对/);
+    assert.match(review, /type="checkbox" name="newAuthor" value="Example Maintainer \| @example_ml" data-setup-choice="account:example_ml" checked><span>/);
+    assert.match(review, /type="checkbox" name="newOrganization" value="Example Systems \| @example_systems" data-setup-choice="account:example_systems" checked><span>/);
+    assert.match(review, /关联词 · megakernel.*项目文档.*Megakernel implementation/);
+    assert.match(review, /关联词 · compiler lowering.*项目文档.*按论文关键词推荐 · <a href="https:\/\/arxiv\.org\/abs\/2611\.10203v2"[^>]*>MLIR Compiler Lowering/);
+    assert.match(review, /关联词 · compiler lowering.*论文作者.*MLIR Compiler Lowering/);
+    assert.match(review, /主要贡献者 · <a href="https:\/\/github\.com\/example\/megakernel"/);
+    assert.match(review, /论文作者 · <a href="https:\/\/openalex\.org\/W123"[^>]+>Megakernel research/);
+    assert.doesNotMatch(review, /name="arxivCategory" value="cs\.CV"/);
+    assert.doesNotMatch(review, /type="text"|setup-categories|No Public Account|No Account Researcher/);
+    assert.deepEqual(dryRun.keywords, []);
+    assert.doesNotMatch(review, /name="keyword" value="(?:megakernel|compiler lowering)"/);
+    assert(requests.some(url => url.searchParams.get('search_query')?.includes('submittedDate:[202610311600 TO 202611301559]')));
+    assert.equal(setupSnapshot(db).version, initial.version);
+
+    const invalid = new URLSearchParams(form);
+    invalid.set('newAuthor', 'Missing X profile');
+    assert.throws(() => applySetup(db, invalid), /名称和 X 用户名/);
+    assert.equal(setupSnapshot(db).version, initial.version);
+    const unverified = new URLSearchParams(form);
+    unverified.set('keyword', 'compiler lowering');
+    assert.throws(() => applySetup(db, unverified), /请先分析并验证/);
+    assert.equal(setupSnapshot(db).version, initial.version);
+    applySetup(db, form);
+    const sources = configuredSources(db);
+    assert.deepEqual(sources.paperCategories, [...new Set([...existing.paperCategories!, 'cs.LO'])]);
+    assert(sources.releaseRepositories?.includes('example/compiler-kit'));
+    assert(!sources.repositories.includes('example/compiler-kit'));
+    assert.deepEqual(sources.repositories, existing.repositories);
+    assert(existing.accounts.every(account => sources.accounts.includes(account)));
+    assert(sources.accounts.includes('researchexample'));
+    assert(sources.accounts.includes('example_systems'));
+    assert.equal(setupSnapshot(db).authors.find(target => target.name === 'Example Systems')?.kind, 'organization');
+    assert(sources.paperTracking?.interests.topics.some(topic => topic.enabled && topic.terms.includes('compiler lowering')));
+    assert.throws(() => applySetup(db, form), /采集设置已变化/);
+    const next = new URLSearchParams({ version: setupSnapshot(db).version, interests: '推理运行时' });
+    applySetup(db, next);
+    const expanded = configuredSources(db);
+    assert.deepEqual(expanded.paperCategories, sources.paperCategories);
+    assert.deepEqual(expanded.repositories, sources.repositories);
+    assert.deepEqual(expanded.paperTracking?.interests.topics, sources.paperTracking?.interests.topics);
+  } finally { db.close(); }
+});
+
+test('setup ranks archive candidates and retries incomplete decisions using shared paper metadata', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const snapshot = setupSnapshot(db);
+    const selection = setupSelection(snapshot, new URLSearchParams({ examples: '2503.00001' }));
+    const entry = (id: string, title: string, summary: string) => '<entry><id>https://arxiv.org/abs/' + id + '</id>'
+      + '<title>' + title + '</title><summary>' + summary + '</summary><published>2025-03-01T12:00:00Z</published>'
+      + '<category term="cs.DC"/></entry>';
+    const reference = entry('2503.00001v1', 'Per-tensor sharding search',
+      'We introduce tensor sharding for distributed training with symbolic dynamic programming.');
+    const topic = 'sharding for distributed training';
+    const citedTitle = 'Automatic sharding for model training';
+    const relevant = entry('2503.00002v1', citedTitle, 'We introduce automatic sharding of tensors.');
+    const unrelated = entry('2503.00003v1', 'Automatic sharding for databases',
+      'We evaluate tensor sharding as a baseline. We introduce automatic sharding of database partitions.');
+    const layout = entry('2503.00004v1', 'A multilingual training pipeline',
+      'We introduce a multilingual training pipeline that uses automatic sharding of attention tensors to fit long contexts in accelerator memory.');
+    const stray = entry('2503.00005v1', 'Sharding in a database engine',
+      'We introduce database sharding for transaction throughput. We provide tensor statistics for diagnostics.');
+    const tail = entry('2503.00013v1', 'Automatic cross-device sharding for model training',
+      'We introduce automatic sharding to partition training tensors and minimize memory pressure.');
+    const fillers = Array.from({ length: 7 }, (_, index) => entry('2503.000' + String(index + 6).padStart(2, '0') + 'v1',
+      'Unrelated system ' + index, 'We introduce a scheduling policy for web requests.'));
+    const feed = (entries: string[], total = entries.length) =>
+      '<feed><opensearch:totalResults>' + total + '</opensearch:totalResults>' + entries.join('') + '</feed>';
+    const recentQueries: string[] = [];
+    const archiveQueries: string[] = [];
+    let archiveReviews = 0;
+    const analysis = await analyzeSetup(snapshot, selection, async (instructions, evidence) => {
+      if (instructions.startsWith('Normalize')) return {
+        categories: ['cs.DC'], interestKeywords: [], referenceTopics: { '2503.00001v1': [
+          { term: topic, role: 'problem', rule: { keyword: 'sharding', requiresAny: ['tensor'] },
+            aliases: ['automatic sharding', 'parallel partitioning'], evidence: ['Per-tensor sharding search', 'distributed training'] },
+          { term: 'symbolic dynamic programming', role: 'method', rule: { keyword: 'symbolic dynamic programming', requiresAny: [] },
+            evidence: ['symbolic dynamic programming'] },
+        ] }, contextKeywords: {},
+      };
+      if (instructions.startsWith('Verify direct')) return { paperIds: [], keywords: [], authors: [] };
+      if (instructions.startsWith('Verify archive')) {
+        archiveReviews++;
+        const { searches, papers } = evidence as { papers: { id: string; title: string }[];
+          searches: { term: string; references: { title: string; id?: string }[]; candidateIds: string[] }[] };
+        assert.deepEqual(searches.map(({ term, candidateIds }) => [term, [...candidateIds].sort()]), [
+          [topic, ['2503.00002v1', '2503.00003v1', '2503.00004v1', '2503.00013v1']],
+        ]);
+        assert.deepEqual(papers.map(paper => paper.id), searches[0].candidateIds);
+        assert.equal(searches[0].references[0].id, undefined);
+        const accepted = new Set(['2503.00002v1', '2503.00004v1', '2503.00013v1']);
+        const decisions = archiveReviews === 1 ? { '2503.00001v1': { related: true, reason: 'Input reference' } }
+          : Object.fromEntries(searches[0].candidateIds.map(id => [id, {
+            related: accepted.has(id),
+            reason: accepted.has(id) ? 'Partitions model tensors' : 'Different operation',
+            evidence: papers.find(paper => paper.id === id)?.title,
+          }]));
+        return { decisionsByKeyword: { [topic]: decisions } };
+      }
+      return { repositories: [], works: [], authors: [] };
+    }, async input => {
+      const url = new URL(input);
+      if (url.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Mon, 30 Nov 2026 00:00:00 GMT</pubDate></channel></rss>';
+      if (url.hostname === 'api.github.com') return '{"items":[]}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      if (url.pathname === '/html/2503.00001v1') return '<li class="ltx_bibitem"><span class="ltx_bibblock">Example Author.</span>'
+        + '<span class="ltx_bibblock">' + citedTitle + '.</span><span class="ltx_bibblock">2025.</span></li>';
+      if (url.pathname.startsWith('/html/')) return '<html></html>';
+      assert.equal(url.hostname, 'export.arxiv.org');
+      if (url.searchParams.has('id_list')) return feed([reference]);
+      const query = url.searchParams.get('search_query') ?? '';
+      if (query.includes('submittedDate:')) {
+        recentQueries.push(query);
+        return feed([]);
+      }
+      archiveQueries.push(query);
+      const hits = query.includes('"sharding"') && query.includes('"tensor"') ? [reference, relevant, unrelated, layout, stray, ...fillers, tail]
+        : [reference, unrelated];
+      return feed(hits.slice(0, Number(url.searchParams.get('max_results'))), hits.length);
+    }, new Date('2026-12-05T02:00:00Z'), { savedRss: () => ({ batches: [], unavailable: 0 }) });
+    assert.equal(recentQueries.length, 1);
+    assert.equal(archiveQueries.length, 1);
+    assert.equal(archiveReviews, 2);
+    assert(archiveQueries.every(query => !query.includes('submittedDate:') && !query.includes('cat:')));
+    for (const query of [...recentQueries, ...archiveQueries]) {
+      assert(query.includes('"sharding"') && query.includes('"tensor"'));
+      assert(!query.includes(topic) && !query.includes('"automatic sharding"') && !query.includes('"parallel partitioning"'));
+    }
+    assert.deepEqual(analysis.keywords.map(({ term, rss, historical, archive, validated }) => [term, rss, historical, archive, validated]), [
+      [topic, 0, 0, 3, true],
+    ]);
+    assert.deepEqual(analysis.archivePaperIds, ['2503.00002v1', '2503.00013v1', '2503.00004v1']);
+    const review = collectionSetupForm(snapshot, selection, analysis);
+    assert.match(review, /value="sharding for distributed training" checked><span>sharding for distributed training<small>检索词 sharding · 语境 tensor · 从参考论文提取 · 不限日期检索 3 篇/);
+    assert.match(review, /粗筛 4 篇 · 精筛 4 篇 · 通过 3 篇/);
+    assert(analysis.paperScores['2503.00002v1'] > analysis.paperScores['2503.00013v1']);
+    assert.doesNotMatch(review, /将勾选项加入/);
+    assert.doesNotMatch(review, /name="keyword" value="symbolic dynamic programming"/);
+    assert.equal(setupSnapshot(db).version, snapshot.version);
+    const [supported] = analysis.keywords;
+    assert.deepEqual(supported.aliases, ['automatic sharding', 'parallel partitioning']);
+    assert.deepEqual(supported.verifiedAliases, []);
+    assert.deepEqual(supported.rule, { terms: ['sharding'], requiresAny: ['tensor'] });
+    const legacyKeyword = { ...supported, term: 'legacy keyword count' };
+    const rejectedKeyword = { ...supported, term: 'unvalidated keyword' };
+    Reflect.deleteProperty(legacyKeyword, 'independent');
+    Reflect.set(rejectedKeyword, 'validated', false);
+    saveSetupDraft(db, 'validated-keywords', selection, { ...analysis, keywords: [supported,
+      { ...supported, term: 'too little evidence', independent: 2 },
+      rejectedKeyword, legacyKeyword,
+    ] });
+    assert.deepEqual(readSetupDraft(db)?.analysis.keywords.map(item => item.term), [topic]);
+    const form = new URLSearchParams({ version: snapshot.version, setupDraft: 'validated-keywords', keyword: topic,
+      keywordAliases: JSON.stringify([topic, 'ignore this alias']) });
+    form.append('keywordAliases', 'this legacy field is ignored');
+    const wrongDraft = new URLSearchParams(form);
+    wrongDraft.set('setupDraft', 'different-draft');
+    assert.throws(() => applySetup(db, wrongDraft), /这份建议已更新或已应用/);
+    for (const term of ['too little evidence', 'legacy keyword count', 'unvalidated keyword', 'unselected']) {
+      const rejected = new URLSearchParams(form);
+      rejected.append('keyword', term);
+      assert.throws(() => applySetup(db, rejected), /缺少本次分析验证的至少 3 篇独立论文/);
+      assert.equal(setupSnapshot(db).version, snapshot.version);
+      assert.equal(readSetupDraft(db)?.id, 'validated-keywords');
+    }
+    applySetup(db, form);
+    const added = setupSnapshot(db).extraTopics;
+    assert.deepEqual(added.map(({ terms, requiresAny }) => ({ terms, requiresAny })), [{ terms: ['sharding'], requiresAny: ['tensor'] }]);
+    assert.equal(readSetupDraft(db), undefined);
+
+    const legacyAlias = { ...supported, term: 'legacy verified topic', aliases: ['unchecked equivalent'] };
+    Reflect.deleteProperty(legacyAlias, 'verifiedAliases');
+    Reflect.deleteProperty(legacyAlias, 'rule');
+    const next = setupSnapshot(db);
+    saveSetupDraft(db, 'legacy-alias-draft', setupSelection(next), { ...analysis, keywords: [legacyAlias] });
+    applySetup(db, new URLSearchParams({ version: next.version, setupDraft: 'legacy-alias-draft', keyword: legacyAlias.term }));
+    assert.deepEqual(setupSnapshot(db).extraTopics.map(rule => rule.terms), [['sharding'], [legacyAlias.term]]);
+  } finally { db.close(); }
+});
+
 const abs = (id: string, title: string) => '<meta name="citation_arxiv_id" content="' + id + 'v1"><meta name="citation_title" content="' + title
   + '"><meta property="og:description" content="We introduce an MLIR compiler."><meta name="citation_author" content="Niansong Zhang">'
   + '<div class="submission-history"><strong>[v1]</strong> Mon, 23 Nov 2026 12:00:00 UTC (1 MB)</div>';
@@ -32,7 +795,7 @@ test('paper interests stay separate from broad news and do not bypass scope for 
   assert(matchPaperInterest({ title: 'A New MLIR Dialect', abstract: 'Hardware lowering' }).eligible);
   assert(matchPaperInterest({ title: 'GPU Kernel Optimization', abstract: 'We introduce a search procedure.' }).eligible);
   const unrelated = { title: 'Runtime KV Cache Eviction', abstract: 'Existing compilers provide code generation for inference. We introduce a runtime cache eviction strategy for serving large language models.' };
-  assert.equal(matchPaperInterest(unrelated).eligible, false);
+  assert.deepEqual(matchPaperInterest(unrelated).topics, ['runtime/serving']);
   assert.equal(matchPaperInterest({ title: 'Geographical Dialects', abstract: 'We introduce a dialect survey.' }).eligible, false);
   assert.equal(matchPaperInterest({ title: 'Lowering Carbon Emissions', abstract: 'We propose a strategy for lowering emissions.' }).eligible, false);
   assert.equal(matchPaperInterest({ title: 'Code Generation with Language Models', abstract: 'We present a code generation benchmark for web applications.' }).eligible, false);
@@ -49,6 +812,53 @@ test('paper interests stay separate from broad news and do not bypass scope for 
   assert.equal(matchPaperInterest({ title: 'A general compiler', abstract: 'Compiler study' }, custom).eligible, false);
 });
 
+test('paper relevance recalls abstract phrasing across configured directions and rejects background-only matches', () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.topics = [{ id: 'compiler/custom', enabled: true, terms: ['symbolic tiling'], requiresAny: ['tensor'] }];
+  const paper = { title: 'Better scheduling for irregular workloads',
+    abstract: 'Symbolic tiling of tensor operations is a challenge when dimensions vary. We propose a schedule that adapts to shape changes.' };
+  const recalled = matchPaperInterest(paper, interests);
+  assert.equal(recalled.eligible, true);
+  assert.equal(recalled.evidence, 'abstract');
+  assert.equal(matchPaperInterest({ ...paper, title: 'Symbolic tiling for tensors' }, interests).evidence, 'title');
+  assert.equal(matchPaperInterest({ ...paper, abstract: 'We evaluate symbolic tiling on tensors across several devices.' }, interests).evidence, 'contribution');
+  assert.equal(matchPaperInterest({ ...paper, abstract: 'Prior work explored symbolic tiling of tensor programs. We present a storage system for spreadsheets.' }, interests).eligible, false);
+  assert.equal(matchPaperInterest({ ...paper, abstract: 'Symbolic tiling has a long history. We present a tensor runtime with no scheduling changes.' }, interests).eligible, false);
+});
+
+test('generic compiler terms need technical evidence while specific paper directions retain their matches', () => {
+  assert.equal(matchPaperInterest({ title: 'Radar Data Generation via Conditional Diffusion',
+    abstract: 'We generate intermediate representations of raw radar data for human motion analysis.' }).eligible, false);
+  assert.equal(matchPaperInterest({ title: 'An Agent for Refinement of ECG Classifiers',
+    abstract: 'Criteria-to-Measurement Compilation converts curated ECG criteria into reproducible measurements.' }).eligible, false);
+
+  const crossCompiler = matchPaperInterest({ title: 'Retrofitting Pure-Capability Security to Legacy Binaries',
+    abstract: 'We present a system that retrofits security to legacy binaries by cross-compiling them to an instruction set architecture.' });
+  assert.deepEqual(crossCompiler.topics, ['compiler']);
+  assert.equal(crossCompiler.evidence, 'contribution');
+
+  assert.deepEqual(matchPaperInterest({ title: 'A Retargetable Compiler',
+    abstract: 'We present an approach that translates a portable input into native code.' }).topics, ['compiler']);
+  assert(matchPaperInterest({ title: 'Denotational Results in Compiler Correctness',
+    abstract: 'We present a proof of semantic reflection for closure conversion.' }).topics.includes('compiler'));
+  assert(matchPaperInterest({ title: 'Symbolic Register Allocation', abstract: '' }).topics.includes('compiler/lowering'));
+});
+
+test('a verification toolchain component does not make RTL equivalence a compiler contribution', () => {
+  const hardwareProof = { title: 'Agentic Theorem Proving for RTL Formal Verification',
+    abstract: 'We present a framework that proves functional equivalence between RTL designs and reference models. '
+      + 'A Yosys-based compiler translates RTL into Lean to support the proof.' };
+  assert.equal(matchPaperInterest(hardwareProof).eligible, false);
+  assert.equal(matchPaperInterest({ ...hardwareProof,
+    title: 'RTL Formal Verification with Intermediate Representations' }).eligible, false);
+
+  const interests = structuredClone(loadPaperInterests());
+  interests.topics.push({ id: 'hardware/verification', enabled: true, terms: ['RTL formal verification'] });
+  assert.deepEqual(matchPaperInterest(hardwareProof, interests).topics, ['hardware/verification']);
+  assert(matchPaperInterest({ title: 'A Compiler for RTL Designs',
+    abstract: 'The Yosys-based compiler preserves module hierarchy and optimizes RTL transformations.' }).topics.includes('compiler'));
+});
+
 
 test('RSS discovery reads metadata only for papers that pass the local interest filter', async () => {
   const interests = structuredClone(loadPaperInterests());
@@ -62,7 +872,7 @@ test('RSS discovery reads metadata only for papers that pass the local interest 
     + '</description><dc:creator>Other Author</dc:creator></item></channel></rss>';
   assert.equal(paperRss(rss).rows.length, 2);
   const calls: string[] = [];
-  const result = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, Promise.resolve([]), async url => {
+  const result = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async url => {
     calls.push(url);
     if (url.includes('rss.arxiv.org')) return rss;
     return abs('2611.10001', 'MLIR Compiler');
@@ -72,6 +882,35 @@ test('RSS discovery reads metadata only for papers that pass the local interest 
   assert.equal(result.records[0].externalId, '2611.10001');
   assert.equal(result.records[0].published.precision === 'instant' && result.records[0].published.utc, '2026-11-23T12:00:00.000Z');
   assert.equal(result.coverage[0].status, 'partial');
+});
+
+test('dated discovery keeps a single-word paper keyword attached to its context', async () => {
+  const interests = loadPaperInterests();
+  interests.channels.authors.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  const topic = { id: 'compiler/concurrent-kernels', enabled: true, terms: ['kernel'],
+    requiresAny: ['co-executed', 'concurrent kernel execution', 'horizontal fusion'] };
+  interests.topics = [topic];
+  const title = 'Parallel Schedules for Model Training';
+  const abstract = 'We present a compiler that arranges independent kernels into co-executed pairs.';
+  const entry = (id: string, summary: string) => '<entry><id>https://arxiv.org/abs/' + id + 'v1</id>'
+    + '<title>' + title + '</title><published>2026-11-23T12:00:00Z</published>'
+    + '<author><name>Example Author</name></author><summary>' + summary + '</summary></entry>';
+  const requests: URL[] = [];
+  const result = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async url => {
+    const address = new URL(url);
+    requests.push(address);
+    if (address.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Tue, 24 Nov 2026 00:00:00 +0000</pubDate></channel></rss>';
+    if (address.hostname === 'export.arxiv.org') return '<feed><opensearch:totalResults>2</opensearch:totalResults>'
+      + entry('2611.10001', abstract) + entry('2611.10002', 'We present a new GPU kernel.') + '</feed>';
+    return abs('2611.10001', title).replace('We introduce an MLIR compiler.', abstract);
+  });
+  assert.deepEqual(requests.map(url => url.hostname), ['rss.arxiv.org', 'export.arxiv.org', 'arxiv.org']);
+  assert.match(requests[1].searchParams.get('search_query')!, /abs:"kernel"\) AND \(ti:"co-executed".*submittedDate:/);
+  assert.deepEqual(result.records.map(row => row.externalId), ['2611.10001']);
+  assert.deepEqual(result.coverage.at(-1), { source: 'paper-topics', scope: topic.id, status: 'partial',
+    cursor: requests[1].href, error: 'Dated search cannot guarantee discovery of all revisions or unannounced submissions' });
 });
 
 test('dated search keeps precise revision evidence and records gaps rather than guessing dates', async () => {
@@ -88,9 +927,15 @@ test('dated search keeps precise revision evidence and records gaps rather than 
   assert.equal(paperSearchPage(html).total, 52);
   assert.equal(paperSearchPage(html).rows[0].abstract, 'We present an MLIR compiler .');
   const calls: string[] = [];
-  const result = await collectInterestPapers({ interests, authors: ['Niansong Zhang'], linkScopes: [] }, window, Promise.resolve([]), async url => {
+  const result = await collectInterestPapers({ interests, authors: ['Niansong Zhang'], linkScopes: [] }, window, undefined, async url => {
     calls.push(url);
     if (url.includes('rss.arxiv.org')) return '<rss><channel><pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate></channel></rss>';
+    if (new URL(url).hostname === 'export.arxiv.org') {
+      assert.match(new URL(url).searchParams.get('search_query')!, /au:"Niansong Zhang".*submittedDate:/);
+      return '<feed><opensearch:totalResults>1</opensearch:totalResults><entry><id>http://arxiv.org/abs/2611.10001v1</id>'
+        + '<title>MLIR Compiler</title><published>2026-11-23T12:00:00Z</published><author><name>Niansong Zhang</name></author>'
+        + '<summary>We present an MLIR compiler.</summary></entry></feed>';
+    }
     if (url.includes('/search/')) return html;
     if (url.endsWith('10003v2')) return abs('2611.10003', 'MLIR Compiler').replace('10003v1', '10003v2')
       .replace('(1 MB)</div>', '(1 MB) <strong>[v2]</strong> Tue, 24 Nov 2026 01:00:00 UTC</div>');
@@ -101,6 +946,257 @@ test('dated search keeps precise revision evidence and records gaps rather than 
   assert.deepEqual((result.records[0].payload.discoveredBy as { channel: string }[]).map(origin => origin.channel).sort(), ['authors', 'topics']);
   assert(result.coverage.every(row => row.status === 'partial'));
   assert.deepEqual(linkedArxivIds('https://papers.cool/arxiv/2611.10003 https://arxiv.org/pdf/2611.10003v2.pdf'), ['2611.10003', '2611.10003v2']);
+});
+
+test('one RSS batch matches aliases and TeX-accented bylines, and OpenAlex supplements by verified author ID', async () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.topics.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  const authorProfiles = [
+    { name: 'Niansong Zhang', aliases: ['N. Zhang'], openAlexId: 'https://openalex.org/A123' },
+    { name: 'Shared Author', aliases: [] },
+    { name: 'Shared Author', aliases: [] },
+    { name: 'Jérémy Thibault', aliases: [] },
+  ];
+  const rssPaper = (id: string, author: string) => '<item><guid>oai:arXiv.org:' + id + 'v1</guid><title>MLIR Compiler</title>'
+    + '<description>Abstract: We present an MLIR compiler.</description><dc:creator>' + author + '</dc:creator></item>';
+  const rss = '<rss><channel><pubDate>Tue, 24 Nov 2026 00:00:00 +0000</pubDate>'
+    + rssPaper('2611.10001', 'Contributor, N.   ZHANG') + rssPaper('2611.10002', 'Shared Author')
+    + rssPaper('2611.10003', "J\\'er\\'emy Thibault") + '</channel></rss>';
+  const candidates = [
+    { id: 'https://openalex.org/W10001', doi: 'https://doi.org/10.48550/arXiv.2611.10001' },
+    { id: 'https://openalex.org/W10004', locations: [{ landing_page_url: 'http://arxiv.org/abs/2611.10004' }] },
+    { id: 'https://openalex.org/W10005', doi: 'https://doi.org/10.48550/arXiv.2611.10005' },
+    { id: 'https://openalex.org/W10006', doi: 'https://doi.org/10.48550/arXiv.2611.10006',
+      authorships: [{ author: { id: 'https://openalex.org/A456', display_name: 'Niansong Zhang' } }] },
+    { id: 'https://openalex.org/W10007', doi: 'https://doi.org/10.1000/not-an-arxiv-preprint' },
+  ].map(work => ({ title: 'MLIR Compiler', publication_date: '2026-11-23',
+    authorships: [{ author: { id: 'https://openalex.org/A123', display_name: 'Niansong Zhang' } }], ...work }));
+  const calls: URL[] = [];
+  const result = await collectInterestPapers({ interests, authors: ['Niansong Zhang', 'Shared Author', 'Jérémy Thibault'], authorProfiles, linkScopes: [] },
+    window, undefined, async value => {
+      const url = new URL(value);
+      calls.push(url);
+      if (url.hostname === 'rss.arxiv.org') return rss;
+      if (url.hostname === 'api.openalex.org') {
+        assert.match(url.searchParams.get('filter')!, /^author\.id:A123,has_arxiv:true,from_publication_date:/);
+        return JSON.stringify({ meta: { count: candidates.length }, results: candidates });
+      }
+      assert.equal(url.hostname, 'arxiv.org');
+      const id = url.pathname.split('/').at(-1)!.replace(/v\d+$/, '');
+      assert(['2611.10001', '2611.10003', '2611.10004', '2611.10005'].includes(id));
+      return abs(id, 'MLIR Compiler').replace('Niansong Zhang', id.endsWith('10003') ? 'Thibault, Jérémy' : id.endsWith('10005') ? 'Other Author' : 'Niansong Zhang');
+    });
+  assert.equal(calls.filter(url => url.hostname === 'rss.arxiv.org').length, 1);
+  assert.equal(calls.filter(url => url.hostname === 'api.openalex.org').length, 1);
+  assert.equal(calls.filter(url => url.pathname.startsWith('/abs/2611.10001')).length, 1);
+  assert.deepEqual(result.records.map(record => record.externalId).sort(), ['2611.10001', '2611.10003', '2611.10004']);
+  const matched = result.records.find(record => record.externalId === '2611.10001')!;
+  assert.deepEqual((matched.payload.discoveredBy as { evidence: string }[]).map(origin => origin.evidence).sort(), ['byline', 'openalex-author']);
+  const accented = result.records.find(record => record.externalId === '2611.10003')!;
+  assert.equal((accented.payload.discoveredBy as { scope: string }[])[0].scope, 'Jérémy Thibault');
+  assert(result.coverage.some(row => row.source === 'paper-authors-rss' && row.status === 'partial'));
+  assert(result.coverage.some(row => row.source === 'paper-authors-openalex' && row.status === 'partial'));
+  assert(result.coverage.some(row => row.source === 'paper-authors-evidence' && row.scope === '2611.10005'));
+});
+
+test('OpenAlex rate limits leave the RSS and official arXiv author paths available', async () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.topics.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  const requests: URL[] = [];
+  const result = await collectInterestPapers({ interests, authors: ['Niansong Zhang'], linkScopes: [],
+    authorProfiles: [{ name: 'Niansong Zhang', aliases: [], openAlexId: 'A123' }] }, window, undefined, async raw => {
+    const url = new URL(raw);
+    requests.push(url);
+    if (url.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Tue, 24 Nov 2026 00:00:00 +0000</pubDate>'
+      + '<item><guid>oai:arXiv.org:2611.10001v1</guid><title>MLIR Compiler</title><description>Abstract: We present an MLIR compiler.</description>'
+      + '<dc:creator>Niansong Zhang</dc:creator></item></channel></rss>';
+    if (url.hostname === 'api.openalex.org') throw new SourceHttpError(429, url.href, '600');
+    if (url.hostname === 'export.arxiv.org') return '<feed><opensearch:totalResults>1</opensearch:totalResults><entry>'
+      + '<id>http://arxiv.org/abs/2611.10002v1</id><title>MLIR Compiler</title><published>2026-11-23T12:00:00Z</published>'
+      + '<author><name>Niansong Zhang</name></author><summary>We present an MLIR compiler.</summary></entry></feed>';
+    return abs(url.pathname.split('/').at(-1)!.replace(/v\d+$/, ''), 'MLIR Compiler');
+  });
+  assert.equal(requests.filter(url => url.hostname === 'api.openalex.org').length, 1);
+  assert.equal(requests.filter(url => url.hostname === 'export.arxiv.org').length, 1);
+  assert.deepEqual(result.records.map(record => record.externalId).sort(), ['2611.10001', '2611.10002']);
+  assert(result.coverage.some(row => row.source === 'paper-authors-openalex' && row.status === 'failed' && row.error?.includes('429')));
+  assert(result.coverage.some(row => row.source === 'paper-authors' && row.status === 'partial'));
+});
+
+test('watch enrichment binds public author and profile details and preserves user edits and verified affiliations', async () => {
+  const db = openDatabase(':memory:');
+  const target = (id: string, name: string, paper: string) => {
+    db.prepare("INSERT INTO watch_target VALUES (?, 'person', ?, 0)").run(id, name);
+    db.prepare('INSERT INTO watch_target_setting (target_id, arxiv_enabled, arxiv_name, arxiv_paper_id) VALUES (?, 1, ?, ?)')
+      .run(id, name, paper);
+    enqueueWatchEnrichment(db, id, { mayEnableX: true });
+  };
+  const rows = [
+    { id: 'fresh-author', name: 'Fresh Author', paper: '2611.10201', alex: 'A201', orcid: '0000-0002-1825-0097', handle: 'fresh_author' },
+    { id: 'edited-author', name: 'Edited Author', paper: '2611.10202', alex: 'A202', orcid: '0000-0001-5109-3700', handle: 'edited_author' },
+    { id: 'different-byline', name: 'Different Byline', paper: '2611.10203', alex: 'A203', orcid: '0000-0002-1694-233X', handle: 'wrong_person' },
+    { id: 'linked-affiliation', name: 'Linked Affiliation', paper: '2611.10204', alex: 'A204', orcid: '0000-0002-2336-1875', handle: 'linked_author' },
+  ];
+  for (const row of rows) target(row.id, row.name, row.paper);
+  db.prepare("INSERT INTO watch_target VALUES ('verified-organization', 'organization', 'Verified Organization', 1)").run();
+  db.prepare(`INSERT INTO watch_relation VALUES ('verified-affiliation', 'linked-affiliation', 'verified-organization',
+    'affiliation', 'researcher', 'https://evidence.example.org', NULL, NULL)`).run();
+  const socialProfiles = [
+    { handle: 'known_social', name: 'Known Person', screen_name: 'KNOWN_SOCIAL', publicName: 'Known Person' },
+    { handle: 'wrong_name', name: 'Expected Name', screen_name: 'wrong_name', publicName: 'Wrong Name' },
+    { handle: 'wrong_handle', name: 'Expected Person', screen_name: 'alternate', publicName: 'Expected Person' },
+  ];
+  for (const { handle, name } of socialProfiles) {
+    db.prepare("INSERT INTO watch_target VALUES (?, 'person', ?, 1)").run(handle, name);
+    db.prepare("INSERT INTO watch_identifier VALUES ('x', ?, ?, ?)").run(handle, handle, 'https://x.com/' + handle);
+    enqueueWatchEnrichment(db, handle);
+  }
+  const last = createWatchEnrichment(db);
+  last.close();
+
+  const worker = createWatchEnrichment(db, { mirrors: [], web: async () => { throw new Error('unexpected public search'); }, read: async value => {
+    const url = new URL(value);
+    if (url.hostname === 'arxiv.org') {
+      const row = rows.find(item => url.pathname.endsWith(item.paper))!;
+      return abs(row.paper, 'MLIR Compiler').replace('Niansong Zhang', row.name);
+    }
+    if (url.hostname === 'api.openalex.org') {
+      const row = rows.find(item => url.searchParams.get('filter')?.endsWith(item.paper))!;
+      if (row.id === 'edited-author') db.prepare("UPDATE watch_target_setting SET note = 'User edit', organization = 'User Organization' WHERE target_id = ?").run(row.id);
+      const author = { id: 'https://openalex.org/' + row.alex, display_name: row.id === 'different-byline' ? 'Wrong Researcher' : row.name,
+        orcid: 'https://orcid.org/' + row.orcid };
+      return JSON.stringify({ results: [{ id: 'https://openalex.org/W' + row.alex.slice(1), doi: 'https://doi.org/10.48550/arxiv.' + row.paper,
+        authorships: [{ author, institutions: [{ display_name: 'Paper Institute' }] }] }] });
+    }
+    if (url.hostname === 'pub.orcid.org') {
+      const row = rows.find(item => url.pathname.includes(item.orcid))!;
+      return JSON.stringify({ 'researcher-urls': { 'researcher-url': [{ url: { value: 'https://x.com/' + row.handle } },
+        { 'url-name': 'Personal website', url: { value: 'https://' + row.id + '.example.org/' } }] } });
+    }
+    if (url.hostname === 'api.fxtwitter.com') {
+      const row = socialProfiles.find(item => url.pathname.endsWith(item.handle))!;
+      return JSON.stringify({ code: 200, user: { screen_name: row.screen_name, name: row.publicName,
+        website: { url: 'https://known-person.example.org/' } } });
+    }
+    throw new Error('Unexpected source ' + url.href);
+  } });
+  try {
+    const count = rows.length + socialProfiles.length;
+    assert.equal(db.prepare('SELECT count(*) AS count FROM watch_author_enrichment WHERE attempts = 0').get()!.count, count);
+    worker.wake();
+    const ready = () => db.prepare('SELECT count(*) AS count FROM watch_author_enrichment WHERE attempts > 0').get()!.count === count;
+    for (let check = 0; !ready() && check < 50; check++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert(ready());
+    const enabled = db.prepare('SELECT tracking_enabled FROM watch_target WHERE id = ?');
+    assert.equal(enabled.get('fresh-author')!.tracking_enabled, 1);
+    assert.equal(enabled.get('edited-author')!.tracking_enabled, 0);
+    assert.equal(enabled.get('different-byline')!.tracking_enabled, 0);
+    const identifiers = db.prepare('SELECT value FROM watch_identifier WHERE target_id = ? ORDER BY namespace');
+    assert.deepEqual(identifiers.all('fresh-author').map(row => row.value), ['A201', '0000-0002-1825-0097', 'https://fresh-author.example.org/', 'fresh_author']);
+    assert.deepEqual(identifiers.all('edited-author').map(row => row.value), ['A202', '0000-0001-5109-3700', 'https://edited-author.example.org/', 'edited_author']);
+    assert.deepEqual(identifiers.all('different-byline'), []);
+    assert.deepEqual(identifiers.all('known_social').map(row => row.value), ['https://known-person.example.org/', 'known_social']);
+    assert.deepEqual(identifiers.all('wrong_name').map(row => row.value), ['wrong_name']);
+    assert.deepEqual(identifiers.all('wrong_handle').map(row => row.value), ['wrong_handle']);
+    const settings = db.prepare('SELECT organization, note FROM watch_target_setting WHERE target_id = ?');
+    assert.equal(settings.get('fresh-author')!.organization, 'Paper Institute');
+    assert.equal(settings.get('edited-author')!.organization, 'User Organization');
+    assert.equal(settings.get('edited-author')!.note, 'User edit');
+    assert.equal(settings.get('linked-affiliation')!.organization, null);
+    assert(db.prepare('SELECT due_at FROM watch_author_enrichment WHERE target_id = ?').get('different-byline')!.due_at);
+  } finally {
+    worker.close();
+    db.close();
+  }
+});
+
+test('scheduled weekend absence skips arXiv topic requests and records an informational notice', async () => {
+  assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-05')), []);
+  assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-06')), []);
+  assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-07')), ['2026-12-07']);
+  assert.deepEqual(expectedArxivRssDates(issueWindow('2027-07-12')), ['2027-07-12']);
+  const weekend = issueWindow('2026-12-06');
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.authors.enabled = false;
+  interests.channels.links.enabled = false;
+  const collected = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, weekend, undefined, async url => {
+    assert.fail('Unexpected weekend topic request: ' + url);
+  });
+  assert.equal(collected.coverage[0].status, 'complete');
+  assert.match(collected.coverage[0].note!, /周末/);
+  const review = reviewDaily(createDailyManifest(weekend, collected), 100);
+  assert.deepEqual(review.gaps, []);
+  assert.equal(review.notices[0].note, collected.coverage[0].note);
+});
+
+test('an unavailable RSS and a timed out search group still allow a later group and metadata request', async () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.authors.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval = { ...interests.retrieval, maxPages: 1, requestIntervalMs: 0 };
+  interests.topics = [
+    { id: 'compiler/mlir', enabled: true, terms: ['MLIR', ...Array.from({ length: 15 }, (_, i) => 'compiler phrase ' + i)] },
+    { id: 'compiler/profiling', enabled: true, terms: ['GPU profiling', 'kernel tracing'] },
+  ];
+  const html = '<h1>Showing 1 of 1 results</h1><li class="arxiv-result"><p class="title is-5 mathjax">GPU profiling</p>'
+    + '<span class="abstract-full mathjax" id="2611.10001v1-abstract-full">We present a profiler. <a class="is-size-7">Less</a></span>'
+    + '<p><span>Submitted</span> 23 November, 2026; </p></li>';
+  const requests: string[] = [];
+  const collected = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async (url, signal) => {
+    assert(signal);
+    const address = new URL(url);
+    requests.push(url);
+    if (address.hostname === 'rss.arxiv.org') throw new Error('feed unavailable');
+    if (address.pathname === '/search/') {
+      const query = address.searchParams.get('query')!;
+      if (query.includes('"MLIR"')) throw new DOMException('query timed out', 'TimeoutError');
+      assert.equal(query, '"GPU profiling" OR "kernel tracing"');
+      return html;
+    }
+    return abs('2611.10001', 'GPU profiling');
+  });
+  assert.equal(requests.length, 5);
+  assert.match(new URL(requests[2]).searchParams.get('query')!, /GPU profiling/);
+  assert.match(new URL(requests[3]).searchParams.get('query')!, /MLIR/);
+  assert.equal(collected.records[0].externalId, '2611.10001');
+  assert.deepEqual(collected.coverage.map(({ source, status }) => [source, status]), [
+    ['paper-rss', 'failed'], ['paper-topics', 'failed'], ['paper-topics', 'partial'],
+  ]);
+});
+
+test('pending seed collection and a slow linked page leave time to verify configured papers', async t => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.authors.enabled = false;
+  interests.channels.links.pages = ['https://example.org/slow', 'https://example.org/unreached'];
+  interests.channels.links.paperIds = ['2611.10001v1'];
+  interests.retrieval.requestIntervalMs = 0;
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
+  const sources = { ready: new Promise(() => {}), available: () => [] };
+  const requests: string[] = [];
+  const collected = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, sources, async url => {
+    requests.push(url);
+    if (url.includes('rss.arxiv.org')) {
+      clock += 60_000;
+      return '<rss><channel><pubDate>' + window.until + '</pubDate>'
+        + '<item><guid>oai:arXiv.org:2611.10002v1</guid><title>Unrelated paper</title>'
+        + '<description>Abstract: This study examines rainfall.</description></item></channel></rss>';
+    }
+    if (url.endsWith('/slow')) {
+      clock += 8000;
+      throw new DOMException('link page timed out', 'TimeoutError');
+    }
+    assert.match(url, /2611\.10001v1$/);
+    return abs('2611.10001', 'MLIR Compiler');
+  });
+  assert.equal(requests.length, 3);
+  assert.equal(collected.records[0].externalId, '2611.10001');
+  assert.equal(collected.coverage.find(row => row.source === 'paper-links')?.status, 'partial');
+  assert.equal(collected.coverage.find(row => row.scope.endsWith('/unreached'))?.status, 'partial');
 });
 
 test('paper publication cannot bypass interest restrictions but ordinary model news remains eligible', () => {
@@ -149,6 +1245,32 @@ test('standard paper publication binds the complete translation to its original 
   } finally { db.close(); }
 });
 
+test('archiving queues official paper code once and requires approval to track it', () => {
+  const paper = record('2611.10001', 'An MLIR compiler', 'Our code is available at https://github.com/example/paper-compiler.');
+  const manifest = createDailyManifest(window, { records: [paper], coverage: [] });
+  const db = openDatabase(':memory:');
+  try {
+    publishDaily(db, manifest, { schemaVersion: 1, manifestHash: manifest.manifestHash, entries: [{
+      primary: manifest.collection.records[0].alias, eventKind: 'paper', topicId: 'compiler/mlir',
+      title: '新的 MLIR 编译器', reasonToRead: '编译器实现', summary: { digest: '论文介绍一个 MLIR 编译器。',
+        researchLinks: [{ label: '基线仓库', url: 'https://github.com/example/baseline' },
+          { label: '配套代码仓库', url: 'https://github.com/EXAMPLE/paper-compiler.git' }] },
+    }] });
+    assert.deepEqual(pendingRepositories(db), []);
+    const request = { itemId: listItems(db, 'pending')[0].id, action: 'archive' as const, expectedVersion: 0, requestId: 'paper-repo' };
+    decide(db, request);
+    decide(db, request);
+    assert.deepEqual(pendingRepositories(db).map(item => item.repository.toLowerCase()), ['example/paper-compiler']);
+    assert(!trackedRepositories(db).some(item => item.repository === 'example/paper-compiler'));
+    decideRepository(db, new URLSearchParams({ action: 'approve', repository: 'example/paper-compiler', category: 'compiler', note: '论文的编译器实现' }));
+    assert.deepEqual(pendingRepositories(db), []);
+    const repository = trackedRepositories(db).find(item => item.repository === 'example/paper-compiler');
+    assert(repository?.enabled);
+    assert.equal(repository.note, '论文的编译器实现');
+    assert.equal(repository.paper?.title, '新的 MLIR 编译器');
+  } finally { db.close(); }
+});
+
 test('career evidence uses the current paper identity and excludes same-day or later works', async () => {
   const author = { id: 'https://openalex.org/A123', display_name: 'Wei Chen', orcid: 'https://orcid.org/0000-0000-0000-000X' };
   const works = [
@@ -171,6 +1293,58 @@ test('career evidence uses the current paper identity and excludes same-day or l
   assert.equal(result.gap, undefined);
   assert.equal(result.authors[0].homepage, 'https://example.org/wei');
   assert.deepEqual(result.authors[0].works.map(work => [work.title, work.position]), [['Existing Compiler', 2]]);
+});
+
+test('verified author names in bibliographic order survive a prior-work rate limit', async () => {
+  const paper = { id: '2612.05654', title: 'A New Parallel Compiler', authors: ['Wei Qiang', 'Gabriele Oliaro'], firstDate: '2026-12-08' };
+  const workId = 'https://openalex.org/W7242647184';
+  const authors = [
+    { id: 'https://openalex.org/A123', display_name: 'Wei Qiang' },
+    { id: 'https://openalex.org/A456', display_name: 'Gabriele Oliaro' },
+  ];
+  const result = await paperCareer(paper, AbortSignal.timeout(1000), async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/works/https:')) return Response.json({ id: workId, doi: 'https://doi.org/10.48550/arXiv.2612.05654',
+      authorships: [{ raw_author_name: 'Qiang, Wei', author: authors[0] }, { raw_author_name: 'Oliaro, Gabriele', author: authors[1] }] });
+    if (url.searchParams.get('filter')?.includes('A123')) return Response.json({ results: [{
+      title: 'An Earlier Compiler', publication_date: '2025-09-01', doi: 'https://doi.org/10.1234/example', authorships: [{ author: authors[0] }],
+    }] });
+    assert.match(url.searchParams.get('filter')!, /A456/);
+    return new Response(null, { status: 429 });
+  }, { representative: true });
+  assert.deepEqual(result.identities, paper.authors.map((name, index) => ({ name, authorId: authors[index].id, paper: workId })));
+  assert.equal(result.authors[0].works[0].title, 'An Earlier Compiler');
+  assert.equal(result.retry, true);
+});
+
+test('author identity fallback requires an exact paper anchor and the ordered full byline', async () => {
+  const paper = { id: '2612.12345', title: 'A New Parallel Compiler', authors: ['Wei Qiang', 'Gabriele Oliaro'], firstDate: '2026-12-08' };
+  const signatures = [
+    { raw_author_name: 'Qiang, Wei', author: { id: 'https://openalex.org/A123', display_name: 'Wei Qiang' } },
+    { raw_author_name: 'Oliaro, Gabriele', author: { id: 'https://openalex.org/A456', display_name: 'Gabriele Oliaro' } },
+  ];
+  const read = (results: object[]): typeof fetch => async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/works/https:')) return new Response(null, { status: 404 });
+    return Response.json({ results: url.searchParams.has('search') ? results : [] });
+  };
+  const work = { id: 'https://openalex.org/W987', title: paper.title,
+    primary_location: { landing_page_url: 'https://arxiv.org/abs/' + paper.id + 'v1' }, authorships: signatures };
+  const wrongPaper = { ...work, id: 'https://openalex.org/W986', primary_location: { landing_page_url: 'https://arxiv.org/abs/2612.14001' } };
+  const wrongByline = { ...work, id: 'https://openalex.org/W985', authorships: [...signatures].reverse() };
+  const unresolved = await paperCareer(paper, AbortSignal.timeout(1000), read([wrongPaper, wrongByline]), { representative: true });
+  assert.deepEqual(unresolved.identities, []);
+  assert.equal(unresolved.awaitingIndex, true);
+  const resolved = await paperCareer(paper, AbortSignal.timeout(1000), read([wrongPaper, wrongByline, work]), { representative: true });
+  assert.deepEqual(resolved.identities?.map(identity => identity.paper), [work.id, work.id]);
+
+  const doi = '10.1234/parallel-compiler';
+  const published = { id: 'https://openalex.org/W984', title: paper.title, doi: 'https://doi.org/' + doi, authorships: signatures };
+  const lookup = await paperCareer({ ...paper, doi }, AbortSignal.timeout(1000), read([published]), { representative: true });
+  assert.deepEqual(lookup.identities?.map(identity => identity.paper), [published.id, published.id]);
+  const unrelated = { ...wrongPaper, doi: published.doi };
+  const conflict = await paperCareer({ ...paper, doi }, AbortSignal.timeout(1000), read([unrelated]), { representative: true });
+  assert.deepEqual(conflict.identities, []);
 });
 
 test('rerun repairs only missing paper fields on the same archived revision', () => {
@@ -207,10 +1381,12 @@ test('current and historical paper views are narrow while other news and saved a
     primary: record(id, id, 'test'), references: [], reports: [{ issue: '2026-11-24', section: 'new' }],
   });
   try {
+    const compiler = make('compiler-paper', 'paper', 'compiler');
+    compiler.primary.payload = { title: 'A Compiler for Tensor Programs', abstract: 'We present a compiler that transforms tensor programs into native code.' };
     const mislabeled = make('misclassified-runtime', 'paper', 'compiler');
     mislabeled.primary.payload = { title: 'Fast Vector Retrieval', abstract: 'We introduce a runtime vector retrieval engine.' };
     importDigests(db, { schemaVersion: 1, id: 'paper-scope-test', source: 'test', entries: [
-      make('compiler-paper', 'paper', 'compiler'), make('runtime-paper', 'paper', 'runtime'), make('hardware-news', 'release', 'hardware'),
+      compiler, make('runtime-paper', 'paper', 'runtime'), make('hardware-news', 'release', 'hardware'),
       mislabeled,
     ] });
     assert.deepEqual(listItems(db, 'current').map(item => item.event_id).sort(), ['compiler-paper', 'hardware-news']);

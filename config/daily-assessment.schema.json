@@ -24,7 +24,7 @@
           "summary": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["digest", "background", "authorBackground", "problem", "approach", "contributions", "results", "versionDelta", "abstractTranslation", "researchLinks"],
+            "required": ["digest", "projects", "background", "authorBackground", "problem", "approach", "contributions", "results", "versionDelta", "abstractTranslation", "researchLinks"],
             "properties": {
               "digest": { "type": "string" },
               "projects": { "type": "array", "items": { "type": "string" } },

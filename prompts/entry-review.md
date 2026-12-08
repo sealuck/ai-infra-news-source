@@ -16,4 +16,5 @@
 3. 首段给出最能解释团队积累的一两项前期工作。遵照上面的作者核验标准，标明谁做过什么、何时做的，以及这项经历如何关联本论文。
 4. 写清研究问题、贡献、实测结果、方法与评读依据。实验给出硬件、样本、基线、口径和实机/模拟状态，重要断言的出处尽量定位到章节、图表或原始发布。最新版本有实质差异时另说明。
    研究问题说明旧方案卡在哪里，贡献说明新方案的取舍，方法沿一个具体输入解释各阶段传递的表示、约束和代价。结果分开交代整体应用与局部对照，解释数字能支持的结论和证据缺口。出处用论文名、章节用途或作者资料标题，每个链接都应能靠名称辨认。
-5. 用 `news edit-entry --db 数据库 --event 条目ID --version 编号 --file 评读JSON` 写入待审。JSON 包含 `title`、`topicId`、`reasonToRead`、`sections`（`background`、`problem`、`contributions`、`results`、`approach`、`reading`，必要时加 `versionDelta`）及 `sources`（`label` 和 `url`）。`entities` 可提供经过核实的 `author`、`organization`、`project` 名称列表，供详情页和列表筛选使用。更新时保留用户写的内容，提交前检查已知版本。归档与 Zotero 保存各由用户确认。
+5. 用 `news edit-entry --db 数据库 --event 条目ID --version 编号 --file 评读JSON` 写入待审。JSON 包含 `title`、`topicId`、`reasonToRead`、`sections`（`background`、`problem`、`contributions`、`results`、`approach`、`reading`，必要时加 `versionDelta`）及 `sources`（`label` 和 `url`）。`entities` 可提供经过核实的 `author`、`organization`、`project` 名称列表，供详情页和列表筛选使用。更新时保留用户写的内容，提交前检查已知版本。归档由用户确认。
+核对附在论文原文、项目主页或作者公告中的配套代码。确认链接指向本文实现时，在日报的 `summary.researchLinks` 写入仓库根链接，使用「配套代码仓库」标签。基线、依赖和作者前期工作的仓库各用自己的说明。

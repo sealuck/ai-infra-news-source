@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson } from '../core/json.js';
+import { newsTitle } from '../core/news-title.js';
 import { root, transaction } from '../db/connection.js';
+import { eventLink } from './news-policy.js';
+import { enqueueWatchEnrichment } from './watch-enrichment.js';
 
 export type Namespace = 'x' | 'github-user' | 'github-repo' | 'arxiv-author';
 export type Identity = [Namespace, string];
@@ -13,14 +16,64 @@ interface Proposal {
   url: string;
   identities: Identity[];
   itemId?: string;
+  evidenceTitle?: string;
 }
 
 function identityKey([namespace, value]: Identity) {
   return [namespace, value.normalize('NFKC').toLowerCase()];
 }
 
+export function normalizedByline(name: string) {
+  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function arxivWatchPaper(value: string) {
+  const direct = /^(?:arxiv:)?(\d{4}\.\d{4,5})(?:v[1-9]\d*)?$/i.exec(value)?.[1];
+  const url = URL.parse(value);
+  const localPath = !url ? value : ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? url.pathname : '';
+  const local = /^\/events\/arxiv(?::|%3A)(\d{4}\.\d{4,5})$/i.exec(localPath)?.[1];
+  const linked = eventLink(value);
+  return direct ?? local ?? (linked?.startsWith('arxiv:') ? linked.slice(6) : undefined);
+}
+
+export function verifiedByline(db: DatabaseSync, paperId: string, name: string) {
+  for (const row of db.prepare("SELECT payload_json FROM source_record WHERE source = 'arxiv' AND external_id = ? ORDER BY rowid DESC").all(paperId)) {
+    const payload = JSON.parse(String(row.payload_json)) as { authors?: unknown };
+    if (!Array.isArray(payload.authors)) continue;
+    const matching = payload.authors.filter((author): author is string => typeof author === 'string'
+      && normalizedByline(author) === normalizedByline(name));
+    if (matching.length === 1) return matching[0].trim();
+  }
+  return undefined;
+}
+
+function uniqueBylinePosition(payloadJson: unknown, bylines: string[]) {
+  if (typeof payloadJson !== 'string') return undefined;
+  const authors = (JSON.parse(payloadJson) as { authors?: unknown } | null)?.authors;
+  if (!Array.isArray(authors) || authors.some(author => typeof author !== 'string' || !author.trim())) return undefined;
+  const names = new Set(bylines.map(normalizedByline));
+  const positions = authors.flatMap((author, index) => names.has(normalizedByline(author)) ? [index + 1] : []);
+  return positions.length === 1 ? positions[0] : undefined;
+}
+
+export function paperWatchOwners(db: DatabaseSync, paperId: string, name: string) {
+  const rows = db.prepare(`SELECT i.target_id, i.value AS name, i.source_url AS paper, s.removed
+    FROM watch_identifier i LEFT JOIN watch_target_setting s ON s.target_id = i.target_id
+    WHERE i.namespace = 'arxiv-author'
+    UNION ALL SELECT target_id, arxiv_name AS name, arxiv_paper_id AS paper, removed
+    FROM watch_target_setting WHERE arxiv_paper_id = ?
+    UNION ALL SELECT p.approved_target_id AS target_id, json_extract(i.value, '$[1]') AS name,
+      json_extract(p.evidence_ref, '$.url') AS paper, s.removed
+    FROM watch_proposal p LEFT JOIN watch_target_setting s ON s.target_id = p.approved_target_id,
+      json_each(CASE WHEN json_valid(p.evidence_ref) THEN p.evidence_ref END, '$.identities') i
+    WHERE p.state = 'approved' AND i.type = 'array' AND json_extract(i.value, '$[0]') = 'arxiv-author'
+      AND json_extract(p.evidence_ref, '$.url') LIKE ?`).all(paperId, '%' + paperId + '%');
+  return rows.filter(row => arxivWatchPaper(String(row.paper)) === paperId && normalizedByline(String(row.name)) === normalizedByline(name))
+    .map(row => ({ id: String(row.target_id), removed: row.removed === 1 }));
+}
+
 export function validIdentity([namespace, value]: Identity) {
-  if (namespace === 'arxiv-author') return /^[\p{L}\p{M}][\p{L}\p{M} .’'\-]{1,119}$/u.test(value) && value.includes(' ');
+  if (namespace === 'arxiv-author') return /^[\p{L}\p{M}][\p{L}\p{M} .’'\-]{0,119}$/u.test(value);
   if (namespace === 'x') return /^[a-z0-9_]{1,15}$/i.test(value);
   if (namespace === 'github-user') return /^[a-z0-9](?:[a-z0-9-]{0,38})$/i.test(value);
   return namespace === 'github-repo' && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(value);
@@ -36,6 +89,22 @@ function knownIdentity(db: DatabaseSync, identity: Identity) {
 function propose(db: DatabaseSync, proposal: Proposal) {
   if (!proposal.identities.length || proposal.identities.some(identity => !validIdentity(identity))) return;
   if (URL.parse(proposal.url)?.protocol !== 'https:') return;
+  const paperId = proposal.itemId && arxivWatchPaper(proposal.url);
+  if (paperId && proposal.identities[0][0] === 'arxiv-author') {
+    const name = normalizedByline(proposal.identities[0][1]);
+    if (paperWatchOwners(db, paperId, name).length) return;
+    const oldProposal = db.prepare(`SELECT evidence_ref FROM watch_proposal
+      WHERE json_extract(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.url') LIKE ?`).all('%' + paperId + '%');
+    if (oldProposal.some(row => {
+      const saved = JSON.parse(String(row.evidence_ref)) as Proposal;
+      return arxivWatchPaper(saved.url) === paperId && saved.identities.some(([namespace, value]) =>
+        namespace === 'arxiv-author' && normalizedByline(value) === name);
+    })) return;
+    const id = hash(['follow-paper-author', paperId, name]);
+    db.prepare('INSERT INTO watch_proposal (id, reason, evidence_ref) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(id, proposal.reason, JSON.stringify(proposal));
+    return;
+  }
   if (proposal.identities.every(identity => knownIdentity(db, identity))) return;
   const keys = proposal.identities.map(identityKey);
   const id = hash(['follow', ...keys[0]]);
@@ -83,14 +152,60 @@ export function proposeArchivedAuthors(db: DatabaseSync, itemId: string, revisio
 }
 
 export function listWatchProposals(db: DatabaseSync) {
+  const archivedItem = db.prepare(`SELECT r.title, e.kind, e.id AS event_id, s.source, s.external_id, s.revision_key, s.payload_json
+    FROM review_item i JOIN event_revision r ON r.id = i.revision_id JOIN event e ON e.id = r.event_id
+    JOIN revision_evidence re ON re.revision_id = r.id JOIN source_record s ON s.id = re.source_record_id
+    WHERE i.id = ? AND s.canonical_url = ?`);
+  const paperRevision = db.prepare(`SELECT payload_json FROM source_record
+    WHERE source = 'arxiv' AND external_id = ? AND revision_key = ?`);
+  const paperDetail = db.prepare(`SELECT r.title FROM event e JOIN event_revision r ON r.event_id = e.id
+    JOIN review_item i ON i.revision_id = r.id WHERE e.id = ? AND e.kind = 'paper' AND i.state <> 'deleted'
+    ORDER BY r.rowid DESC LIMIT 1`);
+  const paperTitle = db.prepare(`SELECT json_extract(payload_json, '$.title') AS title FROM source_record
+    WHERE source = 'arxiv' AND external_id = ? ORDER BY rowid DESC LIMIT 1`);
   return db.prepare(`SELECT id, evidence_ref FROM watch_proposal
     WHERE state = 'pending' AND json_type(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.identities') = 'array'
     ORDER BY json_extract(evidence_ref, '$.itemId') IS NOT NULL, rowid`).all()
     .map(row => {
       const proposal = JSON.parse(String(row.evidence_ref)) as Proposal;
-      const identities = proposal.identities.filter(([namespace]) => namespace === 'x' || namespace === 'arxiv-author');
-      return { ...proposal, identities, id: String(row.id) };
-    }).filter(proposal => proposal.identities.length > 0);
+      const archivedSources = proposal.itemId ? archivedItem.all(proposal.itemId, proposal.url) : [];
+      const source = archivedSources[0];
+      const archivedX = source?.source === 'x' ? JSON.parse(String(source.payload_json)) as { author?: string; verifiedAt?: string } : undefined;
+      const url = URL.parse(proposal.url);
+      const verifiedHost = url?.protocol === 'https:' && !url.username && !url.password;
+      const identities = proposal.identities.filter(([namespace, value]) => {
+        if (namespace === 'arxiv-author') return validIdentity([namespace, value]);
+        if (namespace !== 'x' || !verifiedHost || !validIdentity([namespace, value])) return false;
+        // Curated proposals carry a verified account. For archived posts keep the captured author link as proof.
+        if (!proposal.itemId) return true;
+        const handle = url.hostname === 'x.com' && /^\/([^/]+)\/status\/\d+\/?$/i.exec(url.pathname)?.[1];
+        return Boolean(archivedX?.verifiedAt && typeof archivedX.author === 'string' && archivedX.author.toLowerCase() === value.toLowerCase()
+          && handle && handle.toLowerCase() === value.toLowerCase());
+      });
+      const paper = arxivWatchPaper(proposal.url);
+      const bylines = identities.filter(([namespace]) => namespace === 'arxiv-author').map(([, name]) => name);
+      const paperName = paper && bylines.map(name => verifiedByline(db, paper, name)).find(Boolean);
+      const eventId = paper ? 'arxiv:' + paper : undefined;
+      const version = /\d{4}\.\d{4,5}(v[1-9]\d*)(?:\.pdf)?\/?$/i.exec(url?.pathname ?? proposal.url)?.[1]?.toLowerCase();
+      const tiedPapers = paper ? archivedSources.filter(item => item.kind === 'paper' && item.event_id === eventId
+        && item.source === 'arxiv' && item.external_id === paper && (!version || item.revision_key === version)) : [];
+      const bylineSource = tiedPapers.length === 1 ? tiedPapers[0]
+        : paper && version ? paperRevision.get(paper, version) : undefined;
+      const paperAuthorPosition = paperName ? uniqueBylinePosition(bylineSource?.payload_json, bylines) : undefined;
+      const detail = eventId ? paperDetail.get(eventId) : undefined;
+      const originalTitle = paper ? paperTitle.get(paper)?.title : undefined;
+      const evidenceUrl = detail ? '/events/' + encodeURIComponent(eventId!)
+        : paper ? 'https://arxiv.org/abs/' + paper : verifiedHost ? url.href : undefined;
+      const referenceTitle = String(detail?.title ?? source?.title ?? originalTitle ?? proposal.evidenceTitle ?? '');
+      const evidenceTitle = newsTitle(referenceTitle, paper ? 'paper' : String(source?.kind ?? ''))
+        || (paper ? 'arXiv ' + paper : evidenceUrl && url ? url.hostname + (url.pathname === '/' ? '' : url.pathname) : undefined);
+      const conferencePaper = url && (url.hostname === 'www.usenix.org' || url.hostname === 'usenix.org')
+        && /^\/conference\/[^/]+\/presentation\//.test(url.pathname);
+      const evidenceLabel = paper || conferencePaper ? '来源论文' : source ? '来源资讯'
+        : url && ['github.com', 'raw.githubusercontent.com'].includes(url.hostname) ? '来源项目' : '来源';
+      return { ...proposal, identities, id: String(row.id), arxivAvailable: Boolean(paperName), paperName: paperName || undefined, paperAuthorPosition,
+        evidenceUrl, evidenceTitle, evidenceLabel };
+    }).filter(proposal => proposal.arxivAvailable || proposal.identities.some(([namespace]) => namespace === 'x'));
 }
 
 export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unknown) {
@@ -103,20 +218,45 @@ export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unkno
       db.prepare("UPDATE watch_proposal SET state = 'skipped' WHERE id = ?").run(id);
       return;
     }
-    const existing = new Set(candidate.identities.flatMap(identity => {
-      const row = knownIdentity(db, identity);
-      return row ? [String(row.id)] : [];
-    }));
+    const identities = candidate.identities.filter(([namespace]) => namespace === 'x');
+    const paperName = candidate.paperName;
+    const paperId = paperName ? arxivWatchPaper(candidate.url) : undefined;
+    const paperOwners = paperName && paperId ? paperWatchOwners(db, paperId, paperName) : [];
+    const xOwners = db.prepare("SELECT target_id FROM watch_identifier WHERE namespace = 'x' AND lower(value) = ?");
+    const existing = new Set([...paperOwners.map(owner => owner.id), ...identities.flatMap(([, handle]) =>
+      xOwners.all(handle.toLowerCase()).map(row => String(row.target_id)))]);
     assert(existing.size <= 1, '这些身份已归属不同对象');
     const target = [...existing][0] ?? 'watch:' + id;
-    const kind = candidate.identities[0][0] === 'github-repo' ? 'project' : 'person';
-    db.prepare(`INSERT INTO watch_target (id, kind, name, tracking_enabled) VALUES (?, ?, ?, 1)
-      ON CONFLICT (id) DO UPDATE SET tracking_enabled = 1`).run(target, kind, candidate.name);
+    const previous = db.prepare(`SELECT t.kind, t.tracking_enabled, s.removed, s.arxiv_enabled, s.arxiv_name, s.arxiv_aliases_json
+      FROM watch_target t LEFT JOIN watch_target_setting s ON s.target_id = t.id WHERE t.id = ?`).get(target);
+    assert(!paperName || !previous || previous.kind === 'person', '论文署名只能绑定到作者个人。');
+    const canonicalName = typeof previous?.arxiv_name === 'string' ? previous.arxiv_name : paperName;
+    assert(paperOwners.some(owner => owner.id === target) || !paperName || !canonicalName || normalizedByline(canonicalName) === normalizedByline(paperName),
+      '该 X 账号已绑定其他论文署名，请检查关注条目。');
+    const aliases = JSON.parse(String(previous?.arxiv_aliases_json ?? '[]')) as string[];
+    if (paperName && canonicalName && normalizedByline(paperName) !== normalizedByline(canonicalName)
+      && !aliases.some(name => normalizedByline(name) === normalizedByline(paperName))) aliases.push(paperName);
+    // A previously removed object can be followed again from the current proof, while a paused source stays paused on a merge.
+    const preserving = previous && previous.removed !== 1;
+    const enableX = preserving ? previous.tracking_enabled === 1 : identities.length > 0;
+    const enablePaper = preserving && previous.arxiv_enabled != null ? Number(previous.arxiv_enabled)
+      : paperName ? 1 : previous?.removed === 1 ? 0 : null;
+    db.prepare(`INSERT INTO watch_target (id, kind, name, tracking_enabled) VALUES (?, 'person', ?, ?)
+      ON CONFLICT (id) DO UPDATE SET tracking_enabled = excluded.tracking_enabled,
+        name = CASE WHEN ? THEN excluded.name ELSE name END`)
+      .run(target, canonicalName ?? candidate.name, Number(enableX), Number(Boolean(paperName)));
+    db.prepare(`INSERT INTO watch_target_setting (target_id, removed, arxiv_enabled, arxiv_name, arxiv_paper_id, arxiv_aliases_json)
+      VALUES (?, 0, ?, ?, ?, ?)
+      ON CONFLICT(target_id) DO UPDATE SET removed = 0, arxiv_enabled = excluded.arxiv_enabled,
+        arxiv_name = COALESCE(arxiv_name, excluded.arxiv_name), arxiv_paper_id = COALESCE(arxiv_paper_id, excluded.arxiv_paper_id),
+        arxiv_aliases_json = excluded.arxiv_aliases_json`).run(target, enablePaper, canonicalName ?? null, paperId ?? null, JSON.stringify(aliases));
     const addIdentity = db.prepare('INSERT INTO watch_identifier VALUES (?, ?, ?, ?)');
-    for (const identity of candidate.identities) {
-      if (!knownIdentity(db, identity)) addIdentity.run(...identity, target, candidate.url);
+    for (const identity of identities) {
+      if (knownIdentity(db, identity)) continue;
+      addIdentity.run(...identity, target, candidate.url);
     }
     db.prepare("UPDATE watch_proposal SET state = 'approved', approved_target_id = ? WHERE id = ?").run(target, id);
+    enqueueWatchEnrichment(db, target, { mayEnableX: !previous });
   });
 }
 

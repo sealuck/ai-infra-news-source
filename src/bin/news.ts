@@ -4,13 +4,16 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { seedDatabase } from '../app/config.js';
+import { setupPageTitle } from '../app/collection-setup.js';
+import { importSetupPaperIndex } from '../app/setup-paper-index.js';
 import { collectPapers, configuredCategories, getManifest, publishPapers } from '../app/live.js';
 import { exportArchive } from '../app/export.js';
 import { exportPublicFeed } from '../app/public-feed.js';
 import { publicSnapshot } from '../app/public-snapshot.js';
-import { assessDailyWithLlm, editorialEvidence } from '../app/llm-assessment.js';
+import { assessDailyWithLlm, editorialEvidence, llmBackend, llmSettings } from '../app/llm-assessment.js';
+import { modelEnvironment } from '../app/model-preference.js';
 import { importDigests } from '../app/import-digests.js';
-import { collectDaily, configuredSources, publishDaily, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
+import { collectDaily, configuredSources, dailyCollectionConfig, publishDaily, readDailyCollectionConfig, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
 import { previewKimi, readKimiPreview } from '../app/kimi-preview.js';
 import { enrichPaperReadings, paperLinks, readPaperMetadata, readPaperReading, saveAbstractTranslation, startPaperReadingWorker } from '../app/paper-reading.js';
 import { listComments, listLabels, readEntryEdit, saveEntry } from '../app/entries.js';
@@ -23,12 +26,14 @@ import { loadFixture } from '../collectors/replay.js';
 import { openDatabase, root } from '../db/connection.js';
 import { loadPaperInterests } from '../app/paper-interests.js';
 import { pendingPaperRepairs, applyPaperRepairs, repairPapersWithLlm } from '../app/paper-repair.js';
+import { prepareProjectAction } from '../app/project-actions.js';
+import { runProjectAgent } from '../app/project-agent.js';
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ['init', 'replay', 'import-digests', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public'];
-const liveCommands = new Set(['register-daily', 'collect', 'manifest', 'publish', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'export', 'export-public', 'search', 'edit-entry', 'import-digests']);
+const commands = ['init', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
+const liveCommands = new Set(['register-daily', 'collect', 'manifest', 'publish', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'export', 'export-public', 'search', 'edit-entry', 'import-digests', 'import-arxiv-metadata']);
 const optionNames = ['db', 'fixture', 'issue', 'event', 'topic', 'from', 'through', 'months', 'organization',
-  'author', 'project', 'keyword', 'item', 'action', 'version', 'request', 'note', 'assessment', 'limit', 'port', 'host', 'output', 'file', 'revision'] as const;
+  'author', 'project', 'keyword', 'item', 'action', 'version', 'request', 'note', 'assessment', 'limit', 'port', 'host', 'output', 'file', 'revision', 'collection-config'] as const;
 
 async function main() {
   if (!command || command === '--help') {
@@ -43,6 +48,9 @@ async function main() {
     args: command === 'export' && args[0] === 'archive' ? args.slice(1) : args,
     options: {
       ...singleOptions,
+      apply: { type: 'boolean' },
+      'project-dev': { type: 'boolean' },
+      setup: { type: 'boolean' },
       label: { type: 'string', multiple: true },
       paper: { type: 'string', multiple: true },
       category: { type: 'string', multiple: true },
@@ -63,7 +71,26 @@ async function main() {
     assert(value, 'Missing --' + name);
     return value;
   };
+  if (command === 'project-action') {
+    const action = required('action');
+    const input = readJson(resolve(required('file')));
+    const db = new DatabaseSync(resolve(required('db')), { readOnly: !values.apply });
+    db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
+    try {
+      const change = await prepareProjectAction(db, action, input);
+      process.stdout.write(JSON.stringify({ title: change.title, details: change.details,
+        ...(values.apply ? { appliedUrl: change.confirm() } : {}) }, null, 2) + '\n');
+    } finally { db.close(); }
+    return;
+  }
   const collectionDatabase = option('db') ? resolve(option('db')!) : join(root, 'var', 'review-preview', 'nov23.sqlite');
+  if (command === 'model-backend') {
+    const env = modelEnvironment(collectionDatabase);
+    const backend = llmBackend(env);
+    if (backend !== 'codex') llmSettings(env);
+    process.stdout.write(backend + '\n');
+    return;
+  }
   if (command === 'serve-public-preview') {
     const port = Number(option('port') ?? 4330);
     assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid port');
@@ -80,13 +107,28 @@ async function main() {
     }
     return;
   }
+  if (command === 'export-collection-config') {
+    const issue = required('issue');
+    const output = resolve(required('output'));
+    const db = new DatabaseSync(collectionDatabase, { readOnly: true });
+    try {
+      db.exec('BEGIN');
+      const config = dailyCollectionConfig(issue, db);
+      writeJsonFile(output, config);
+      process.stdout.write(JSON.stringify({ output, issue, configHash: config.configHash }) + '\n');
+    } finally { db.close(); }
+    return;
+  }
   if (command === 'collect-daily') {
     const issue = required('issue');
     const output = resolve(option('output') ?? join(root, 'outputs', 'daily-manifest-' + issue + '.json'));
     const database = option('db');
-    const db = existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
+    const configFile = option('collection-config');
+    assert(!configFile || (!database && !values.release?.length && !option('limit')), 'Collection snapshots cannot be combined with --db, --release or --limit');
+    const snapshot = configFile ? readDailyCollectionConfig(issue, readJson(resolve(configFile))) : undefined;
+    const db = !snapshot && existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
     let sources;
-    try { sources = configuredSources(db); }
+    try { sources = snapshot?.sources ?? configuredSources(db); }
     finally { db?.close(); }
     sources.releaseUrls = values.release;
     const result = await collectDaily(issue, output, Number(option('limit') ?? sources.paperTracking?.interests.retrieval.pageSize ?? 50), sources);
@@ -94,7 +136,7 @@ async function main() {
       const candidateDb = openDatabase(resolve(database));
       try { registerDailyCandidates(candidateDb, readJson(output)); } finally { candidateDb.close(); }
     }
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    process.stdout.write(JSON.stringify({ ...result, ...(snapshot && { configHash: snapshot.configHash }) }, null, 2) + '\n');
     return;
   }
   if (command === 'review-daily') {
@@ -110,11 +152,11 @@ async function main() {
       process.stdout.write(JSON.stringify({ output: destination, policy: review.policy, paperPolicy: { hash: review.paperPolicy.hash, topicRoots: review.paperPolicy.topicRoots },
         filtered: review.filtered.length, eligible: Object.values(review.sources).reduce((sum, source) => sum + source.total, 0) }, null, 2) + '\n');
     } else if (values['index-only']) {
-      const { window, sources, gaps, manifestHash, policy, paperPolicy } = review;
+      const { window, sources, gaps, notices, manifestHash, policy, paperPolicy } = review;
       const visible = new Set(Object.values(sources).flatMap(source => source.candidates.map(item => item.alias)));
       const eventGroups = review.eventGroups.filter(group => group.length > 1 && group.some(alias => visible.has(alias)));
       process.stdout.write(JSON.stringify({ window, manifestHash, policyHash: policy.hash, paperPolicyHash: paperPolicy.hash,
-        sources, eventGroups, gaps: gaps.map(({ source, scope, status }) => ({ source, scope, status })) }, null, 2) + '\n');
+        sources, eventGroups, notices, gaps: gaps.map(({ source, scope, status }) => ({ source, scope, status })) }, null, 2) + '\n');
     } else process.stdout.write(JSON.stringify(review, null, 2) + '\n');
     return;
   }
@@ -156,6 +198,8 @@ async function main() {
   try {
     let result: unknown;
     switch (command) {
+      case 'import-arxiv-metadata':
+        result = await importSetupPaperIndex(db, resolve(required('file'))); break;
       case 'export':
         assert(args[0] === 'archive', 'Expected export archive --output <directory>');
         result = exportArchive(db, required('output')); break;
@@ -191,7 +235,7 @@ async function main() {
       case 'collect': {
         const papers = values.paper ?? [];
         const authors = values['author-search'] ?? [];
-        const categories = values.category ?? (papers.length || authors.length ? [] : configuredCategories());
+        const categories = values.category ?? (papers.length || authors.length ? [] : configuredCategories(db));
         result = await collectPapers(db, required('issue'), { papers, authors, categories, limit: Number(option('limit') ?? 8) });
         break;
       }
@@ -217,7 +261,9 @@ async function main() {
         assert(host === '127.0.0.1', 'The review server listens on 127.0.0.1');
         assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid port');
         seedDatabase(db);
-        const server = createReviewServer(db, port);
+        const development = values['project-dev'] === true;
+        if (development) (await import('../app/project-sandbox.js')).checkProjectSandbox();
+        const server = createReviewServer(db, port, { projectAgent: (task, run) => runProjectAgent(task, db, { ...run, development }) });
         let stopReading: (() => Promise<void>) | undefined;
         try {
           await new Promise<void>((finish, fail) => {
@@ -226,6 +272,7 @@ async function main() {
             server.listen(port, host, () => {
               stopReading = startPaperReadingWorker(db);
               process.stdout.write('Review: http://' + host + ':' + port + '/inbox\n');
+              if (values.setup) process.stdout.write(setupPageTitle + ' http://' + host + ':' + port + '/configure?tab=setup\n');
             });
           });
         } finally {

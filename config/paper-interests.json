@@ -1,18 +1,19 @@
 {
   "schemaVersion": 1,
   "enabled": true,
-  "topicRoots": ["compiler"],
+  "topicRoots": ["compiler", "runtime"],
   "topics": [
     { "id": "compiler/mlir", "enabled": true, "terms": ["MLIR", "multi-level intermediate representation", "MLIR dialect"] },
-    { "id": "compiler", "enabled": true, "discover": false, "terms": ["compiler", "compilers", "compilation", "compiling", "intermediate representation", "LLVM peephole optimizations"] },
-    { "id": "compiler/codegen", "enabled": true, "terms": ["code generation", "codegen", "GPU kernel generation", "GPU kernel optimization", "tensor compiler"], "requiresAny": ["compiler", "compilation", "MLIR", "LLVM", "GPU", "CUDA", "Triton", "tensor", "machine code"] },
+    { "id": "compiler", "enabled": true, "terms": ["compiler", "compilers", "compilation", "compiling", "intermediate representation", "LLVM peephole optimizations"] },
+    { "id": "compiler/codegen", "enabled": true, "terms": ["code generation", "codegen", "GPU kernel generation", "GPU kernel optimization", "tensor compiler", "GPU profiling", "intra-kernel profiling"], "requiresAny": ["compiler", "compilation", "MLIR", "LLVM", "GPU", "CUDA", "Triton", "tensor", "machine code"] },
     { "id": "compiler/triton-tuning", "enabled": true, "terms": ["kernel parameter selection", "kernel tuning", "autotuning", "auto tuning", "autotuner", "kernel optimization", "kernel configuration"], "requiresAny": ["Triton", "tritonBLAS"] },
-    { "id": "compiler/agent-tuning", "enabled": true, "terms": ["LLM generated GPU kernels", "LLM generated Triton kernels", "kernel generation", "kernel optimization", "kernel tuning", "kernel synthesis", "kernel autotuning", "kernel auto tuning"], "requiresAny": ["agent", "agents", "agentic", "LLM", "LLMs", "large language model", "large language models"] },
+    { "id": "compiler/agent-tuning", "enabled": true, "terms": ["LLM generated GPU kernels", "LLM generated Triton kernels", "generated CUDA kernel", "kernel generation", "kernel optimization", "kernel tuning", "kernel synthesis", "kernel autotuning", "kernel auto tuning", "kernel search"], "requiresAny": ["agent", "agents", "agentic", "LLM", "LLMs", "large language model", "large language models"] },
     { "id": "compiler/layout", "enabled": true, "terms": ["linear layout", "linear layouts", "layout algebra", "layout algebras", "layout abstraction", "layout abstractions", "tensor layout", "tensor layouts", "layout conversion", "layout conversions", "data layout optimization", "CuTe layout", "CuTe layouts"], "requiresAny": ["code generation", "codegen", "MLIR", "LLVM", "Triton", "tensor program", "tensor computation", "tensor kernel", "tensor kernels", "GPU", "GPUs", "CuTe", "PIM"] },
     { "id": "compiler/graph", "enabled": true, "terms": ["graph compiler", "graph compilation", "graph compilers", "operator fusion", "cross-operator fusion", "cross-operator fusions", "tensor-graph superoptimizer"], "requiresAny": ["tensor", "tensors", "deep learning", "neural network", "neural networks", "MLIR", "XLA", "TVM", "PyTorch", "GPU", "GPUs"] },
     { "id": "compiler/scheduling", "enabled": true, "terms": ["loop transformation", "loop transformations", "loop tiling", "polyhedral compilation", "software pipelining", "warp specialization", "auto-vectorization"], "requiresAny": ["compiler", "compilers", "compilation", "MLIR", "LLVM", "Triton", "GPU", "GPUs", "tensor", "polyhedral", "program transformation", "program transformations", "autotuning"] },
     { "id": "compiler/lowering", "enabled": true, "terms": ["compiler lowering", "MLIR lowering", "IR lowering", "dialect lowering", "micro-kernel lowering", "instruction selection", "register allocation", "PIM compilation"] },
-    { "id": "compiler/verification", "enabled": true, "terms": ["compiler verification", "translation validation", "compilation correctness", "GPU kernel correctness", "formal verification of warp-specialized GPU kernels", "selective speculative load hardening"] }
+    { "id": "compiler/verification", "enabled": true, "terms": ["compiler verification", "verified compilation", "translation validation", "compilation correctness", "GPU kernel correctness", "CUDA kernel verification", "GPU kernel verification", "kernel memory safety", "kernel thread safety", "formal verification of warp-specialized GPU kernels", "selective speculative load hardening"] },
+    { "id": "runtime/serving", "enabled": true, "terms": ["inference scheduling", "sparse attention", "speculative decoding", "prefill-decode disaggregation", "disaggregated LLM serving", "KV cache management", "KV cache transfer", "KV cache offloading", "KV cache compression", "KV cache eviction", "prefix caching"], "requiresAny": ["inference", "serving", "runtime", "GPU", "throughput", "latency", "bandwidth", "memory", "LLM", "hardware", "batched", "target model", "reasoning model", "multimodal agent"] }
   ],
   "excludeTerms": [],
   "channels": {

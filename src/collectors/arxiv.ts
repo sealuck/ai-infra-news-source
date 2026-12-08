@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { hash } from '../core/json.js';
 import { dateOnly, utcInstant, type TimeEvidence } from '../core/time.js';
 import type { Collection, SourceRecord } from '../app/publication.js';
+import { validArxivCategory } from '../app/arxiv-categories.js';
 
 const idPattern = /^(\d{4}\.\d{4,5})(v[1-9]\d*)?$/;
 const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' };
@@ -23,7 +24,8 @@ export function plainText(html: string) {
 export class SourceHttpError extends Error {
   readonly retryAfterMs: number | undefined;
 
-  constructor(readonly status: number, url: string, retryAfter: string | null = null, detail?: string) {
+  constructor(readonly status: number, url: string, retryAfter: string | null = null, detail?: string,
+    readonly githubQuotaExhausted = false) {
     super('HTTP ' + status + ' from ' + url + (detail ? ' (' + detail + ')' : ''));
     if (retryAfter === null) return;
     const value = retryAfter.trim();
@@ -37,24 +39,29 @@ export async function readHtml(url: string, budget?: AbortSignal) {
   assert.equal(source.protocol, 'https:', 'Source URL must use HTTPS');
   const isPaperFeed = source.hostname === 'rss.arxiv.org' && source.pathname.startsWith('/rss/');
   const timeout = AbortSignal.timeout(isPaperFeed ? 25_000 : 12_000);
-  const githubSearch = source.origin === 'https://api.github.com' && source.pathname === '/search/issues';
-  const token = githubSearch ? process.env.GITHUB_TOKEN?.trim() : undefined;
+  const githubApi = source.origin === 'https://api.github.com'
+    && (source.pathname === '/search/issues' || source.pathname === '/search/repositories' || /^\/(?:repos|users|orgs)\//.test(source.pathname));
+  const token = githubApi ? process.env.GITHUB_TOKEN?.trim()
+    : source.origin === 'https://api.openalex.org' ? process.env.OPENALEX_API_KEY?.trim() : undefined;
   const response = await fetch(url, {
     headers: { 'User-Agent': 'ai-infra-news/0.2 (personal research digest)',
+      ...(source.origin === 'https://pub.orcid.org' ? { Accept: 'application/json' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     ...(token ? { redirect: 'error' as const } : {}),
     signal: budget ? AbortSignal.any([budget, timeout]) : timeout,
   });
   if (!response.ok) {
     const headers = response.headers;
-    const searchLimit = githubSearch && (response.status === 403 || response.status === 429);
-    const detail = searchLimit ? ['resource', 'limit', 'remaining', 'reset']
+    const githubLimit = githubApi && (response.status === 403 || response.status === 429);
+    const detail = githubLimit ? ['resource', 'limit', 'remaining', 'reset']
       .map(key => [key, headers?.get('x-ratelimit-' + key)])
       .filter(([, value]) => value != null).map(([key, value]) => key + '=' + value).join(', ') : undefined;
     const reset = headers?.get('x-ratelimit-reset');
-    const exhausted = searchLimit && headers?.get('x-ratelimit-remaining') === '0' && reset && /^\d+$/.test(reset);
-    const retryAfter = headers?.get('Retry-After') ?? (exhausted ? new Date(Number(reset) * 1000).toUTCString() : null);
-    const error = new SourceHttpError(response.status, url, retryAfter, detail);
+    const resetAt = githubLimit && headers?.get('x-ratelimit-remaining') === '0' && reset && /^\d+$/.test(reset)
+      ? new Date(Number(reset) * 1000) : null;
+    const exhausted = Boolean(resetAt && Number.isFinite(resetAt.valueOf()));
+    const retryAfter = headers?.get('Retry-After') ?? (exhausted ? resetAt!.toUTCString() : null);
+    const error = new SourceHttpError(response.status, url, retryAfter, detail, exhausted);
     await response.body?.cancel().catch(() => undefined);
     throw error;
   }
@@ -70,6 +77,13 @@ function meta(html: string) {
     if (key && attributes.content) values.set(key, [...(values.get(key) ?? []), attributes.content]);
   }
   return values;
+}
+
+export function arxivAuthorKeywords(html: string) {
+  const metadata = meta(html).get('citation_keywords') ?? [];
+  const printed = html.match(/<(?:div|p)\b[^>]*class=["'][^"']*\bltx_keywords\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|p)>/i)?.[1];
+  return [...new Set([...metadata, ...(printed ? [plainText(printed).replace(/^keywords?\s*[:.—]?\s*/i, '')] : [])]
+    .flatMap(text => text.split(/[,;·•]/)).map(term => term.trim().replace(/\.$/, '')).filter(Boolean))];
 }
 
 export function arxivId(id: string) {
@@ -112,11 +126,13 @@ export function parsePaper(html: string, requestedId: string, announced?: string
   const published: TimeEvidence = announced
     ? { precision: 'date', calendarDate: dateOnly(announced) } : { precision: 'unknown' };
   const submitted: TimeEvidence | null = submittedAt ? { precision: 'instant', utc: submittedAt } : null;
+  const comment = plainText(html.match(/<td\b[^>]*class=["'][^"']*\bcomments\b[^"']*["'][^>]*>([\s\S]*?)<\/td>/i)?.[1] ?? '');
   return {
     source: 'arxiv', scope: base, externalId: base, revisionKey: version,
     url: 'https://arxiv.org/abs/' + base + version, published, submitted,
     payload: { title, abstract, authors, creators, history, htmlUrl: 'https://arxiv.org/html/' + base + version,
-      doi: data.get('citation_doi')?.[0] ?? null },
+      doi: data.get('citation_doi')?.[0] ?? null,
+      ...(comment ? { comment } : {}) },
   } satisfies SourceRecord;
 }
 
@@ -135,7 +151,7 @@ export async function discover(input: DiscoveryInput, read = readHtml) {
   const coverage: Collection['coverage'] = [];
   const requests = [
     ...input.categories.map(name => {
-      assert(/^cs\.[A-Z]{2}$/.test(name), 'Invalid category: ' + name);
+      assert(validArxivCategory(name), 'Invalid category: ' + name);
       return { name, url: 'https://arxiv.org/list/' + name + '/new', isCategory: true };
     }),
     ...input.authors.map(name => ({ name, url: 'https://arxiv.org/search/?searchtype=author&query=' + encodeURIComponent(name), isCategory: false })),

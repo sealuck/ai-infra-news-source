@@ -1,0 +1,11 @@
+name = "ai-infra-reader-analytics"
+main = "analytics-worker.mjs"
+compatibility_date = "2026-12-03"
+workers_dev = true
+preview_urls = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[kv_namespaces]]
+binding = "READER_STATS"

@@ -1,39 +1,44 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempDisposableSync } from 'node:fs';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { configuredSources, createDailyManifest, publishDaily, reviewDaily } from '../src/app/daily.js';
-import { assessDailyWithLlm, llmSettings } from '../src/app/llm-assessment.js';
-import { searchWithLlm } from '../src/app/llm-search.js';
+import { configuredSources, createDailyManifest, publishDaily, registerDailyCandidates, reviewDaily } from '../src/app/daily.js';
+import { assessDailyWithLlm, llmBackend, llmSettings, requestLlmJson } from '../src/app/llm-assessment.js';
+import { modelEnvironment, prepareModelPreference, saveModelPreference } from '../src/app/model-preference.js';
+import { backtestKeyword, entryLabels, followAuthor, renameLabel } from '../src/app/project-actions.js';
+import { projectTools, type PendingAssistantProposal } from '../src/app/project-agent-tools.js';
 import { publicFeed, publicSourceUrl } from '../src/app/public-feed.js';
 import { publicSnapshot } from '../src/app/public-snapshot.js';
 import { seedDatabase } from '../src/app/config.js';
-import { changeLabel } from '../src/app/entries.js';
+import { changeLabel, listLabels } from '../src/app/entries.js';
 import { loadPaperInterests, matchPaperInterest, paperInterestHash } from '../src/app/paper-interests.js';
-import { editableWatchTargets } from '../src/app/watch-settings.js';
+import { trackedRepositories } from '../src/app/repository-tracking.js';
+import { editableWatchTargets, saveWatchTarget } from '../src/app/watch-settings.js';
 import { approvedWatchIdentities, listWatchProposals } from '../src/app/watch-proposals.js';
 import { scanDaily } from '../src/collectors/daily.js';
 import { issueWindow } from '../src/core/time.js';
 import { collectPapers, getManifest, publishPapers } from '../src/app/live.js';
 import { importDigests } from '../src/app/import-digests.js';
 import { previewKimi } from '../src/app/kimi-preview.js';
-import { enrichPaperReadings } from '../src/app/paper-reading.js';
+import { enrichPaperReadings, readPaperReading } from '../src/app/paper-reading.js';
 import { abstractPairs } from '../src/web/workspace.js';
 import { parseListing, parsePaper, SourceHttpError } from '../src/collectors/arxiv.js';
 import { openDatabase, root } from '../src/db/connection.js';
-import { readJson } from '../src/core/json.js';
+import { hash, readJson } from '../src/core/json.js';
 import { createReviewServer } from '../src/web/server.js';
+import { settingsPage } from '../src/web/settings.js';
+import { analyzeSetup, setupSnapshot } from '../src/app/collection-setup.js';
 import { displaySources, trimSourceFooters } from '../src/web/source-links.js';
 import { groupNews, screenNews } from '../src/app/news-policy.js';
 import { newsTitle } from '../src/core/news-title.js';
 import { displayDigest } from '../src/core/news-digest.js';
 import { listItems } from '../src/app/queries.js';
 import { decide } from '../src/app/review.js';
-import type { SourceRecord } from '../src/app/publication.js';
+import { saveRecords, type SourceRecord } from '../src/app/publication.js';
 
 const issue = '2026-11-23';
 const id = '2611.25636';
@@ -45,6 +50,274 @@ const createPaper = (id: string, title: string, people: string[]) => [
   ...people.map(name => '<meta name="citation_author" content="' + name + '">'),
   '<div class="submission-history"><strong>[v1]</strong> Thu, 19 Nov 2026 07:23:03 UTC (1 MB)</div>',
 ].join('\n');
+
+test('collection setup retains its unapplied analysis across tabs and restarts, and applies only the selected additions', async t => {
+  const temporary = mkdtempDisposableSync(join(tmpdir(), 'ai-infra-setup-draft-'));
+  t.after(() => temporary.remove());
+  const path = join(temporary.path, 'workbench.sqlite');
+  let db = openDatabase(path);
+  seedDatabase(db);
+  const version = setupSnapshot(db).version;
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  let server = createReviewServer(db, 0, { setupAnalysis: async (snapshot, selection, _model, _read, _now, sources) => {
+    sources?.onProgress?.('正在测试后台分析');
+    await gate;
+    const date = new Date('2026-12-06T00:00:00Z');
+    const rows = Array.from({ length: 4 }, (_, index) => ({ id: '2611.1000' + (index + 1) + 'v1',
+      title: 'Tensor sharding for training system ' + (index + 1), abstract: 'We propose tensor sharding for distributed training.' }));
+    return analyzeSetup(snapshot, selection, async instructions => instructions.startsWith('Verify recent') ? {
+      decisionsByKeyword: { 'tensor sharding': Object.fromEntries(rows.map(row => [row.id,
+        { related: true, reason: 'Evaluates sharding', evidence: row.title }])) },
+    } : { categories: ['cs.DC'], interestKeywords: ['tensor sharding'] }, async input => {
+      const url = new URL(input);
+      if (url.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Sat, 05 Dec 2026 00:00:00 GMT</pubDate></channel></rss>';
+      if (url.hostname === 'api.github.com') return '{"items":[]}';
+      if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+      return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+    }, date, { savedRss: () => ({ batches: [{ date: '2026-11-26', rows }], unavailable: 0 }) });
+  } }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    let origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const response = await fetch(origin + '/configure?tab=setup', { method: 'POST', redirect: 'manual',
+      body: new URLSearchParams({ action: 'analyze', version, interests: 'tensor sharding' }) });
+    assert.equal(response.status, 303);
+    const progress = new URL(response.headers.get('location')!, origin);
+    const status = origin + '/api/settings/setup/status?job=' + progress.searchParams.get('job');
+    assert.match(await (await fetch(progress)).text(), /data-setup-job=/);
+    assert.equal((await fetch(origin + '/configure?tab=repositories')).status, 200);
+    assert.equal((await (await fetch(status)).json()).status, 'running');
+    const working = await (await fetch(origin + '/configure?tab=setup')).text();
+    assert.match(working, /<button name="action" value="analyze" type="submit" disabled>分析中<\/button>/);
+    assert.doesNotMatch(working, /正在测试后台分析|可以切换标签页/);
+    finish();
+    for (let i = 0; i < 50 && (await (await fetch(status)).json()).status === 'running'; i++) await delay(20);
+    assert.equal((await (await fetch(status)).json()).status, 'complete');
+    const completed = await (await fetch(origin + '/configure?tab=setup')).text();
+    assert.match(completed, /采集建议/);
+    const draftId = completed.match(/name="setupDraft" value="([^"]+)"/)?.[1];
+    assert(draftId);
+    assert.equal(setupSnapshot(db).version, version);
+
+    await once(server.close(), 'close');
+    db.close();
+    db = openDatabase(path);
+    server = createReviewServer(db, 0).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    await fetch(origin + '/configure?tab=papers');
+    const restored = await (await fetch(origin + '/configure?tab=setup')).text();
+    assert.match(restored, /采集建议/);
+    assert.match(restored, />tensor sharding<\/textarea>/);
+    assert(restored.includes('name="setupDraft" value="' + draftId + '"'));
+    const before = configuredSources(db);
+    const apply = new URLSearchParams({ action: 'apply', setupDraft: draftId, version, interests: 'tensor sharding', keyword: 'tensor sharding' });
+    const submit = (body: URLSearchParams) => fetch(origin + '/configure?tab=setup', { method: 'POST', redirect: 'manual', body });
+    const invalid = new URLSearchParams(apply);
+    invalid.set('newAuthor', 'missing account');
+    assert.equal((await submit(invalid)).status, 400);
+    assert.match(await (await fetch(origin + '/configure?tab=setup')).text(), /采集建议/);
+    assert.equal((await submit(apply)).status, 303);
+    const after = configuredSources(db);
+    assert.deepEqual(after.releaseRepositories, before.releaseRepositories);
+    assert.deepEqual(after.accounts, before.accounts);
+    assert.deepEqual(after.paperCategories, before.paperCategories);
+    assert(after.paperTracking?.interests.topics.some(topic => topic.terms.includes('tensor sharding')));
+    assert.doesNotMatch(await (await fetch(origin + '/configure?tab=setup')).text(), /采集建议/);
+  } finally {
+    finish();
+    if (server.listening) await once(server.close(), 'close');
+    db.close();
+  }
+});
+
+test('the local assistant shares accepted requests across pages without resubmitting them', async () => {
+  const db = openDatabase(':memory:');
+  seedDatabase(db);
+  const server = createReviewServer(db, 0, { projectAgent: async () => ({ answer: '未找到直接相关条目。' }) }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    const endpoint = origin + '/api/agent-search';
+    const requestId = '5193d42e-1b25-47ff-8120-27cf62dc9c46';
+    const request = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '查询测试数据', requestId }) };
+    assert.equal((await fetch(endpoint + '?scope=archived', request)).status, 202);
+    assert.match(await (await fetch(origin + '/configure')).text(), /popover="manual"[^>]*aria-labelledby="news-assistant-title"/);
+    const snapshot = await (await fetch(endpoint)).json();
+    assert.deepEqual(snapshot.turns, [{
+      id: requestId, question: '查询测试数据', result: { answer: '未找到直接相关条目。' },
+    }]);
+    assert.equal((await fetch(endpoint + '?scope=history', request)).status, 202);
+    assert.deepEqual(await (await fetch(endpoint + '?since=' + snapshot.version)).json(), { version: snapshot.version });
+  } finally {
+    server.close();
+    await once(server, 'close');
+    db.close();
+  }
+});
+
+test('the local workbench forwards free-form tasks to the configured project agent', async () => {
+  const db = openDatabase(':memory:');
+  const tasks: unknown[] = [];
+  const server = createReviewServer(db, 0, { projectAgent: async task => { tasks.push(JSON.parse(task)); return { answer: '已完成' }; } })
+    .listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    for (const question of ['看看日报收集脚本里哪里可以改善', 'https://arxiv.org/abs/2505.23819']) {
+      const response = await fetch(base + '/api/agent-search?scope=archived', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ question }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { answer: '已完成' });
+      assert.deepEqual(tasks.at(-1), { question, view: 'archived', filters: '', history: [] });
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+  }
+});
+
+test('the assistant publishes live updates and stops only the requested active turn', async () => {
+  const db = openDatabase(':memory:');
+  let executions = 0;
+  const server = createReviewServer(db, 0, { projectAgent: async (_task, { signal, onUpdate }) => {
+    if (++executions > 1) return { answer: '继续完成' };
+    onUpdate?.({ type: 'model' });
+    onUpdate?.({ type: 'tool', id: 'search', label: '检索本地资讯', state: 'running' });
+    onUpdate?.({ type: 'tool', id: 'search', label: '检索本地资讯', state: 'done', summary: '找到 2 条' });
+    onUpdate?.({ type: 'text', delta: '已找到结果' });
+    await delay(2000, undefined, { signal });
+    return { answer: '已完成' };
+  } }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api/agent-search';
+    const first = '5193d42e-1b25-47ff-8120-27cf62dc9c46';
+    const second = '5193d42e-1b25-47ff-8120-27cf62dc9c47';
+    const post = (path: string, requestId: string) => fetch(url + path, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, question: '查库' }) });
+    const snapshot = async () => (await fetch(url)).json();
+    assert.equal((await post('?scope=archived', first)).status, 202);
+    const pending = (await snapshot()).turns[0];
+    assert.equal(pending.phase, 'writing');
+    assert.equal(pending.partial, '已找到结果');
+    assert.deepEqual(pending.tools, [{ type: 'tool', id: 'search', label: '检索本地资讯', state: 'done', summary: '找到 2 条' }]);
+    assert.equal((await post('/stop', second)).status, 404);
+    assert.equal((await post('?scope=archived', second)).status, 409);
+    assert.equal((await post('/stop', first)).status, 200);
+    const stopped = (await snapshot()).turns[0];
+    assert.equal(stopped.phase, 'stopped');
+    assert.equal(stopped.result, undefined);
+    assert.equal(stopped.partial, '已找到结果');
+    assert.equal((await post('/stop', first)).status, 200);
+    assert.equal((await post('?scope=history', second)).status, 202);
+    assert.equal((await snapshot()).turns.at(-1).result.answer, '继续完成');
+    assert.equal(executions, 2);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+  }
+});
+
+test('the ordinary project assistant exposes news tools without a development terminal', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const proposals: PendingAssistantProposal[] = [];
+    const tools = projectTools(db, undefined, undefined, proposal => proposals.push(proposal));
+    assert.deepEqual(tools.map(tool => tool.name), ['search_entries', 'read_entry', 'search_web', 'project_action', 'prepare_archive', 'apply_archive']);
+    const operation = tools.find(tool => tool.name === 'project_action')!;
+    const args = { action: 'follow-author', input: { name: 'Ordinary Mode', handle: 'ordinary_mode' } };
+    await operation.execute('preview', args);
+    assert(!configuredSources(db).accounts.includes('ordinary_mode'));
+    await operation.execute('apply', { ...args, apply: true });
+    assert(!configuredSources(db).accounts.includes('ordinary_mode'));
+    assert.equal(proposals.length, 1);
+    proposals[0].confirm();
+    assert(configuredSources(db).accounts.includes('ordinary_mode'));
+  } finally {
+    db.close();
+  }
+});
+
+test('project actions preserve preview, author deduplication, and stale label protection', () => {
+  const db = openDatabase(':memory:');
+  const window = issueWindow(issue);
+  const records: SourceRecord[] = ['1001', '1002'].map(externalId => ({
+    source: 'x', scope: 'fixture', externalId, revisionKey: '1',
+    url: 'https://x.com/fixture/status/' + externalId, published: { precision: 'instant', utc: window.from },
+    submitted: null, payload: { title: 'Compiler fixture ' + externalId },
+  }));
+  const manifest = createDailyManifest(window, { records, coverage: [] });
+  publishDaily(db, manifest, { schemaVersion: 1, manifestHash: manifest.manifestHash,
+    entries: manifest.collection.records.map(({ alias, record }) => ({
+      primary: alias, eventKind: 'technical_update', topicId: 'compiler',
+      title: '编译器测试 ' + record.externalId, reasonToRead: '测试', summary: { digest: '测试' },
+    })),
+  });
+  try {
+    const follow = followAuthor(db, 'Alice Example', '@alice_fixture');
+    assert(!configuredSources(db).accounts.includes('alice_fixture'));
+    assert.match(follow.details[0].text, /Alice Example · @alice_fixture/);
+    assert.match(follow.confirm(), /tab=watch/);
+    assert(configuredSources(db).accounts.includes('alice_fixture'));
+    assert.throws(() => follow.confirm(), /已在关注名单/);
+
+    const tag = entryLabels(db, '编译器测试 1001', 'add', ['formal verification']);
+    assert.deepEqual(listLabels(db, 'x:1001'), []);
+    assert.equal(tag.confirm(), '/events/x%3A1001');
+    assert.deepEqual(listLabels(db, 'x:1001'), ['formal verification']);
+    changeLabel(db, { eventId: 'x:1002', action: 'add', label: 'verification' });
+    const merge = renameLabel(db, 'formal verification', 'verification');
+    assert(merge.details.some(detail => /影响 1 条资讯/.test(detail.text)));
+    changeLabel(db, { eventId: 'x:1002', action: 'add', label: 'formal verification' });
+    assert.throws(() => merge.confirm(), /已变化/);
+    renameLabel(db, 'formal verification', 'verification').confirm();
+    assert.deepEqual(listLabels(db, 'x:1001'), ['verification']);
+    assert.deepEqual(listLabels(db, 'x:1002'), ['verification']);
+    entryLabels(db, '/events/x%3A1002', 'remove', ['verification']).confirm();
+    assert.deepEqual(listLabels(db, 'x:1002'), []);
+  } finally {
+    db.close();
+  }
+});
+
+test('project keyword action previews differences and rejects stale policy writes', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const window = issueWindow('2099-01-01');
+    registerDailyCandidates(db, createDailyManifest(window, { coverage: [], records: [{
+      source: 'arxiv', scope: 'test', externalId: '9901.12345', revisionKey: 'v1', url: 'https://arxiv.org/abs/9901.12345v1',
+      submitted: null, published: { precision: 'instant', utc: window.from },
+      payload: { title: 'Backtest Probe for Spatial Workloads', abstract: 'We propose a placement strategy.' },
+    }] }));
+    const policy = paperInterestHash(loadPaperInterests(db));
+    const additional = ['Tiled kernels', 'Loop transformations'].map((title, index) => ({
+      id: '9901.1234' + (index + 6) + 'v1', title: 'Backtest Probe for ' + title, abstract: 'We propose a placement strategy.',
+    }));
+    const unsupported = await backtestKeyword(db, 'backtest probe', 'compiler/mlir', {
+      history: async () => ({ papers: new Map(), incomplete: false }),
+    });
+    assert.equal(unsupported.applicable, false);
+    assert.throws(() => unsupported.confirm(), /关键词验证未通过/);
+    const options = { history: async () => ({ papers: new Map([['backtest probe', additional]]), incomplete: false }) };
+    const draft = await backtestKeyword(db, 'backtest probe', 'compiler/mlir', options);
+    const stale = await backtestKeyword(db, 'backtest probe', 'compiler/mlir', options);
+    assert.equal(draft.title, '论文关键词回测');
+    assert(draft.details.some(line => line.href === 'https://arxiv.org/abs/9901.12345v1'));
+    assert.equal(paperInterestHash(loadPaperInterests(db)), policy);
+    assert.match(draft.confirm(), /direction=compiler%2Fmlir/);
+    assert(loadPaperInterests(db).topics.find(topic => topic.id === 'compiler/mlir')?.terms.includes('backtest probe'));
+    assert.throws(() => stale.confirm(), /论文规则已变化/);
+    await assert.rejects(() => backtestKeyword(db, 'tensor layout', 'compiler/layout'), /已经在/);
+  } finally {
+    db.close();
+  }
+});
 
 test('abstract paragraphs alternate without guessing across mismatched sentence counts', () => {
   const english = 'The compiler lowers tensors. The back end allocates rows. The evaluation uses a simulator.';
@@ -63,8 +336,23 @@ test('reading sources show descriptive titles and omit the internal digest index
     { url: 'https://github.com/apache/tvm/pull/21007', label: '#21007' },
   ];
   assert.deepEqual(displaySources(raw, entry), [
-    { url: raw[1].url, label: 'Apache TVM · WebGPU 非阻塞提交' },
-    { url: raw[2].url, label: 'Apache TVM · KV 缓存增量检查点' },
+    { url: raw[1].url, label: 'Apache TVM #21005 · WebGPU 非阻塞提交' },
+    { url: raw[2].url, label: 'Apache TVM #21007 · KV 缓存增量检查点' },
+  ]);
+  const pulls = [
+    { url: 'https://github.com/vllm-project/vllm/pull/71973', label: '持久化 FlyDSL 解码与校验' },
+    { url: 'https://github.com/vllm-project/vllm/pull/71992#issuecomment-10', label: '上游合入记录' },
+    { url: 'https://github.com/vllm-project/vllm/pull/71876', label: 'vLLM PR #71876 的窄矩阵乘优化' },
+    { url: 'https://github.com/llvm/llvm-project/pull/248659', label: '上游合入记录' },
+    { url: 'https://github.com/example/tool/pull/42', label: '验证与 #40 的交互' },
+  ];
+  const evidence = [{ url: pulls[1].url.split('#')[0], title: '[Perf][ROCm] Avoid Triton JIT during serving' }];
+  assert.deepEqual(displaySources(pulls, { ...entry, evidence }).map(source => source.label), [
+    'vLLM #71973 · 持久化 FlyDSL 解码与校验',
+    'vLLM #71992 · Avoid Triton JIT during serving',
+    'vLLM #71876 · 窄矩阵乘优化',
+    'LLVM #248659',
+    'example/tool #42 · 验证与 #40 的交互',
   ]);
   const article = { url: 'https://www.cerebras.ai/blog/high-level-code-wafer-scale-performance', label: '发布原文' };
   const sdk = { url: 'https://labs.cerebras.ai/getting-started/', label: 'Labs SDK' };
@@ -94,8 +382,12 @@ test('paper imports get a versioned reading page and brief releases stay in the 
   const interrupted = 'https://arxiv.org/html/2611.23848v1';
   let available = false;
   const kimiRequests: string[] = [];
-  context.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+  context.mock.method(globalThis, 'fetch', async (input: string | URL, options?: RequestInit) => {
+    const url = String(input);
     if (url.startsWith('http://127.0.0.1:')) return network(url, options);
+    if (url.startsWith('https://api.openalex.org/')) {
+      return new URL(url).searchParams.has('search') ? Response.json({ results: [] }) : new Response(null, { status: 404 });
+    }
     if (url.startsWith('https://papers.cool/')) {
       const method = options?.method ?? 'GET';
       kimiRequests.push(method + ' ' + url);
@@ -132,22 +424,25 @@ test('paper imports get a versioned reading page and brief releases stay in the 
     assert.match(initialPaper, /正在补充本版本/);
     const batches = await Promise.all([enrichPaperReadings(db), enrichPaperReadings(db)]);
     assert.equal(batches.flat().filter(row => row.available).length, 13);
-    const [retry] = batches.flat().filter(row => row.retry);
-    assert.equal(retry.eventId, 'arxiv:2611.23848');
+    const retry = batches.flat().find(row => row.retry && row.eventId === 'arxiv:2611.23848');
+    assert.ok(retry);
     assert.equal(requests.length, new Set(requests).size);
     assert(requests.includes('https://arxiv.org/html/2609.30059v3'));
     assert.deepEqual(await enrichPaperReadings(db), []);
     const previousRequests = requests.length;
     db.prepare("UPDATE paper_reading SET retry_after_utc = '2000-01-01T00:00:00Z' WHERE revision_id = ?").run(retry.revisionId);
     available = true;
-    assert.deepEqual((await enrichPaperReadings(db)).map(result => result.retry), [false]);
+    const [recovered] = await enrichPaperReadings(db);
+    assert.equal(recovered.eventId, retry.eventId);
+    assert.equal(recovered.available, true);
+    assert.equal(readPaperReading(db, retry.revisionId)?.delayed, false);
     assert.deepEqual(requests.slice(previousRequests), [interrupted]);
     const enriched = await (await fetch(origin + paperPath)).text();
     assert.match(enriched, /<h1>Arknife，/);
     assert.match(enriched, /<dl class="paper-credits detail-credits">[\s\S]*?<dt>作者<\/dt>[\s\S]*?<dt>机构<\/dt>/);
     assert.match(enriched, /<dt>Likai Ma<\/dt><dd>Peking University<\/dd>/);
     assert.match(enriched, /<div class="section-text" lang="en">/);
-    assert.doesNotMatch(enriched, /英文原文|复制给 Codex 翻译摘要|>arXiv v1<\/a>/);
+    assert.doesNotMatch(enriched, /英文原文|>arXiv v1<\/a>/);
     assert.match(enriched, /Official paper title/);
     assert.match(enriched, /https:\/\/arxiv\.org\/html\/2611\.13741v1#S7/);
     const preview = await previewKimi(db, '2611.13741v1');
@@ -173,8 +468,8 @@ test('paper imports get a versioned reading page and brief releases stay in the 
     assert(html.includes('id="' + anchor + '"'));
     assert.match(html, /<h2>TensorRT 11\.5[^<]+<\/h2><div class="feed-title-actions"><button[^>]+data-single-review>归档/);
     assert(!html.includes(encodeURIComponent(eventId)));
-    assert.match(html, /<form class="label-picker" data-label-add>/);
-    assert.match(html, /<legend>已有标签<\/legend><div class="label-checklist" data-label-checklist>/);
+    assert.match(html, /<form class="tag-picker label-picker" data-label-add>/);
+    assert.match(html, /<div class="tag-picker-options" role="group" aria-label="已有标签" data-label-checklist>/);
     assert.doesNotMatch(html, /<datalist/);
     assert.doesNotMatch(html, /编辑条目信息/);
     const papers = await (await fetch(origin + '/history?from=2026-11-17&through=2026-11-23&kind=paper')).text();
@@ -187,7 +482,7 @@ test('paper imports get a versioned reading page and brief releases stay in the 
     });
     assert.deepEqual(await labelled.json(), { labels: ['CUDA 版本'], choices: ['CUDA 版本'] });
     const filtered = await (await fetch(origin + history + '&label=' + encodeURIComponent('CUDA 版本'))).text();
-    assert.match(filtered, /data-remove-label="CUDA 版本"[^>]*>CUDA 版本 ×/);
+    assert.match(filtered, /class="chip label-text">CUDA 版本<\/span><button[^>]*data-remove-label="CUDA 版本"[^>]*>×/);
     assert.match(filtered, /<template id="available-labels" data-labels="\[&quot;CUDA 版本&quot;\]">/);
     const multi = await fetch(origin + '/api/entries/labels?choices', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -226,31 +521,7 @@ test('live contracts and local review page preserve evidence, topic and archival
   const requests: string[] = [];
   let releaseFullText!: () => void;
   const fullTextWait = new Promise<void>(resolve => { releaseFullText = resolve; });
-  let written = 0;
-  let approvals = 0;
-  const localHeaders = { 'Zotero-Server-ID': 'test-instance' };
   context.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
-    if (url.startsWith('http://127.0.0.1:23119/')) {
-      const path = new URL(url).pathname;
-      if (options?.method === 'POST') {
-        const body = JSON.parse(String(options.body));
-        assert.equal(new Headers(options.headers).get('Zotero-Server-ID'), 'test-instance');
-        if (path === '/api/local/authorize') {
-          approvals++;
-          if (approvals === 1) return Response.json({ denied: true }, { status: 403, headers: localHeaders });
-          assert(body.appName);
-          return Response.json({ key: 'A'.repeat(32) }, { headers: localHeaders });
-        }
-        assert.equal(path, '/api/users/0/items');
-        assert.equal(new Headers(options.headers).get('Zotero-API-Key'), 'A'.repeat(32));
-        assert.equal(body[0].itemType, 'preprint');
-        assert.equal(body[0].archiveID, 'arXiv:' + id);
-        assert.equal(body[0].creators[0].lastName, 'Zhang');
-        written++;
-        return Response.json({ success: { '0': 'TEST0001' } }, { headers: localHeaders });
-      }
-      return Response.json([], { headers: localHeaders });
-    }
     if (url.startsWith('http://127.0.0.1:')) return network(url, options);
     requests.push(url);
     if (url === 'https://arxiv.org/html/' + id + 'v1') await fullTextWait;
@@ -337,11 +608,7 @@ test('live contracts and local review page preserve evidence, topic and archival
       assert.match(article, /<nav class="entry-outline"[^>]+><details open><summary>论文评读<\/summary>/);
       assert.match(article, /<details class="section-menu"><summary aria-label="作者与研究背景操作"/);
       assert.match(article, /<aside class="comments comment-drawer" aria-label="评论" hidden>/);
-      assert(!article.includes('保存到 Zotero'));
       assert.equal(requests.length, 1);
-      const saveOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: 'arxiv:' + id }) };
-      assert.equal((await fetch(origin + '/api/zotero/save', saveOptions)).status, 400);
-      assert.equal(approvals, 0);
       const [item] = await (await fetch(origin + '/api/inbox' + topicOnly)).json();
       const options = { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: [{ itemId: item.id, action: 'archive', expectedVersion: 0, requestId: 'test-http' }] }) };
@@ -368,7 +635,6 @@ test('live contracts and local review page preserve evidence, topic and archival
       const verifiedCount = requests.length;
       assert.deepEqual(await (await fetch(origin + '/api/review/decisions', options)).json(), first);
       assert.equal(requests.length, verifiedCount);
-      assert.equal(approvals, 0);
       assert.deepEqual(await (await fetch(origin + '/api/inbox' + topicOnly)).json(), []);
       const archiveFeed = await (await fetch(origin + '/archive' + filter)).text();
       assert.match(archiveFeed, /Tenon &lt;PIM&gt;/);
@@ -378,16 +644,7 @@ test('live contracts and local review page preserve evidence, topic and archival
       assert.match(archived, /论文简报 · 已归档/);
       assert.match(archived, /Cornell University[\s\S]+共同一作/);
       assert.match(archived, /Manually checked lab context/);
-      assert.doesNotMatch(archived, /data-zotero-panel|保存到 Zotero/);
       assert.match(archived, /<h3 id="[^"]+-sources">相关资料<\/h3>/);
-      assert.equal((await fetch(origin + '/api/zotero/save', saveOptions)).status, 400);
-      assert.equal(written, 0);
-      const saved = await (await fetch(origin + '/api/zotero/save', saveOptions)).json();
-      assert.equal(saved.itemKey, 'TEST0001');
-      const retry = await (await fetch(origin + '/api/zotero/save', saveOptions)).json();
-      assert.equal(retry.itemKey, saved.itemKey);
-      assert.equal(written, 1);
-      assert.equal(approvals, 2);
 
       const Script = (await import('node:vm')).Script;
       const appScript = await (await fetch(origin + '/app.js')).text();
@@ -458,7 +715,6 @@ test('live contracts and local review page preserve evidence, topic and archival
       assert.deepEqual(await (await fetch(origin + '/api/archive')).json(), []);
       assert.equal((await (await fetch(origin + '/api/inbox')).json())[0].title, 'Tenon edited');
       assert.match(await (await fetch(origin + href)).text(), /Check comparator/);
-      assert.equal((await fetch(origin + '/api/zotero/save', saveOptions)).status, 400);
       const before = requests.length;
       assert.equal((await review({ ...restore, action: 'archive', expectedVersion: 2, requestId: 'archive-again' }))[0].state, 'archived');
       assert.equal((await snapshot()).verification, 'complete');
@@ -475,7 +731,6 @@ test('live contracts and local review page preserve evidence, topic and archival
       for (const table of ['archive_entry', 'entry_edit', 'entry_comment', 'entry_label']) {
         assert.equal(db.prepare('SELECT COUNT(*) AS count FROM ' + table).get()?.count, 0);
       }
-      assert.equal(db.prepare('SELECT item_key FROM zotero_export').get()?.item_key, 'TEST0001');
     } finally {
       releaseFullText();
       await new Promise<void>(resolve => server.close(() => resolve()));
@@ -488,17 +743,22 @@ test('live contracts and local review page preserve evidence, topic and archival
 test('fixed daily collection filters the cutoff and only publishes assessed manifest evidence', async () => {
   const window = issueWindow('2026-11-24');
   const github = 'https://github.com/example/compiler';
-  const published = (n: number, utc: string) => ({
+  const published = (n: number, utc: string, prerelease = false) => ({
     tag_name: 'v' + n, published_at: utc, html_url: github + '/releases/tag/v' + n, name: 'Compiler v' + n, author: { login: 'author' },
+    prerelease,
   });
-  const read = async (url: string) => url.includes('/search/') ? JSON.stringify({
-    total_count: 0, incomplete_results: false, items: [],
-  }) : JSON.stringify([published(3, window.until), published(2, window.from), published(1, '2026-11-22T12:00:00.000Z')]);
+  const read = async (url: string) => {
+    if (url.includes('/search/')) return JSON.stringify({ total_count: 0, incomplete_results: false, items: [] });
+    const page = new URL(url).searchParams.get('page');
+    return JSON.stringify(page === '2' ? [published(2, window.from), published(1, '2026-11-22T12:00:00.000Z')]
+      : [published(3, window.until), ...Array.from({ length: 29 }, (_, index) => published(4 + index, window.from, true))]);
+  };
   const captured = await scanDaily({
-    repositories: ['example/compiler'], releaseRepositories: ['example/compiler'], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [], modelPublishers: [],
+    repositories: ['example/compiler'], releaseRepositories: ['example/compiler'], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [],
   }, window, 1, read);
   const manifest = createDailyManifest(window, captured);
   assert.deepEqual(manifest.collection.records.map(item => item.record.externalId), ['example/compiler@v2']);
+  assert.equal(captured.metrics.requests['api.github.com'], 3);
   const index = reviewDaily(manifest, 10, 'compiler');
   const [candidate] = index.sources['github-release'].candidates;
   const assessment = { schemaVersion: 1, manifestHash: index.manifestHash, entries: [{
@@ -527,7 +787,7 @@ test('daily collection checks announced tags without a release sweep and preserv
   const calls: string[] = [];
   const captured = await scanDaily({
     repositories: [repo], accounts: [], mirrors: [], categories: [], paperAuthors: [],
-    feeds: [{ name: 'Example', url: feed }], modelPublishers: [],
+    feeds: [{ name: 'Example', url: feed }],
   }, window, 1, async url => {
     calls.push(url);
     if (url === feed) return '<rss><item><pubDate>' + window.from + '</pubDate><title>Announcing version 2</title>'
@@ -542,19 +802,115 @@ test('daily collection checks announced tags without a release sweep and preserv
       html_url: 'https://github.com/' + repo + '/pull/71', pull_request: { merged_at: window.from } }] });
   });
   assert.equal(calls.filter(url => url.includes('/releases?')).length, 0);
-  assert.equal(calls.filter(url => url.includes('/releases/tags/')).length, 0);
-  assert.equal(captured.metrics.requests['api.github.com'], 2);
+  assert.equal(calls.filter(url => url.includes('/releases/tags/')).length, 1);
+  assert.equal(captured.metrics.requests['api.github.com'], 3);
   assert.equal(captured.coverage.find(row => row.source === 'github-pr')?.status, 'partial');
-  assert.equal(captured.coverage.find(row => row.source === 'github-release-tag')?.status, 'failed');
+  assert.equal(captured.coverage.find(row => row.source === 'github-release-tag')?.status, 'complete');
   assert(captured.records.some(record => record.externalId === repo + '#71'));
   const verified = await scanDaily({
-    repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [{ name: 'Example', url: feed }], modelPublishers: [],
+    repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [{ name: 'Example', url: feed }],
   }, window, 1, async url => url === feed
     ? '<rss><item><pubDate>' + window.from + '</pubDate><title>Version 2</title><description>' + release + '</description></item></rss>'
     : JSON.stringify({ tag_name: 'v2.0.0', published_at: window.from, html_url: release, author: { login: 'example' } }));
   assert.equal(verified.metrics.requests['api.github.com'], 1);
   const review = reviewDaily(createDailyManifest(window, verified), 10);
   assert.equal(review.eventGroups[0].length, 2);
+});
+
+test('GitHub collects a third page of merged PRs and the short index covers both repositories', async () => {
+  const window = issueWindow('2026-12-05');
+  const repo = 'llvm/llvm-project';
+  const pages: number[] = [];
+  let quotaExceeded = false;
+  const captured = await scanDaily({
+    repositories: [repo, 'example/runtime'], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    const { searchParams } = new URL(url);
+    const page = Number(searchParams.get('page'));
+    assert.match(searchParams.get('q')!, /2026-12-05T04:59:59\+00:00$/);
+    const llvm = searchParams.get('q')!.includes(repo);
+    if (llvm) {
+      pages.push(page);
+      if (page === 3 && !quotaExceeded) {
+        quotaExceeded = true;
+        throw new SourceHttpError(403, url, '0', 'resource=search, remaining=0', true);
+      }
+    }
+    const total = llvm ? 201 : 1;
+    const items = Array.from({ length: Math.min(total - (page - 1) * 100, 100) }, (_, i) => ({
+      title: llvm ? 'Add MLIR lowering ' + ((page - 1) * 100 + i) : 'Add runtime support',
+      html_url: 'https://github.com/' + (llvm ? repo : 'example/runtime') + '/pull/' + ((page - 1) * 100 + i + 1),
+      pull_request: { merged_at: window.from },
+    }));
+    return JSON.stringify({ total_count: total, incomplete_results: false, items });
+  });
+  assert.deepEqual(pages, [1, 2, 3, 3]);
+  assert.equal(captured.records.length, 202);
+  assert(captured.coverage.every(row => row.status === 'complete'));
+  const source = reviewDaily(createDailyManifest(window, captured), 2).sources['github-pr'];
+  assert.deepEqual(new Set(source.candidates.map(row => row.scope)), new Set([repo, 'example/runtime']));
+  assert.equal(source.scopes?.find(row => row.scope === repo)?.total, 201);
+});
+
+test('an inaccessible repository omitted by GitHub grouped search is reported as a coverage gap', async () => {
+  const window = issueWindow('2026-12-05');
+  const captured = await scanDaily({
+    repositories: ['example/active', 'example/quiet', 'example/unavailable'],
+    accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    const path = new URL(url).pathname;
+    if (path === '/repos/example/quiet') return JSON.stringify({ full_name: 'example/quiet' });
+    if (path === '/repos/example/unavailable') throw new SourceHttpError(404, url, null);
+    assert.equal(path, '/search/issues');
+    return JSON.stringify({ total_count: 1, incomplete_results: false, items: [{
+      title: 'Add compiler lowering', html_url: 'https://github.com/example/active/pull/1',
+      pull_request: { merged_at: window.from },
+    }] });
+  });
+  assert.deepEqual(captured.records.map(row => row.externalId), ['example/active#1']);
+  assert.equal(captured.coverage[0].status, 'partial');
+  assert.match(captured.coverage[0].error!, /example\/unavailable.*404/);
+  assert.doesNotMatch(captured.coverage[0].error!, /example\/quiet/);
+});
+
+test('X merges a paginated replies timeline with mirrors and audits unverified post IDs', async () => {
+  const window = issueWindow('2026-12-05');
+  const snowflake = (time: number) => ((BigInt(time) - 1288834974657n) << 22n).toString();
+  const start = Date.parse(window.from);
+  const old = snowflake(start - 1000);
+  const reply = snowflake(start + 1000);
+  const mirrorOnly = snowflake(start + 2000);
+  const unavailable = snowflake(start + 3000);
+  const calls: string[] = [];
+  const status = (id: string, time: number, extra = {}) => ({
+    type: 'status', id, text: 'Compiler update', created_timestamp: time / 1000, author: { screen_name: 'example' }, ...extra,
+  });
+  const captured = await scanDaily({
+    repositories: [], accounts: ['example'], mirrors: ['https://mirror.test'], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    calls.push(url);
+    const address = new URL(url);
+    if (address.pathname.endsWith('/statuses')) {
+      assert.equal(address.searchParams.get('with_replies'), 'true');
+      if (address.searchParams.get('count') === '50') throw new SourceHttpError(404, url, null);
+      return JSON.stringify(address.searchParams.has('cursor')
+        ? { code: 200, results: [status(reply, start + 1000, { replying_to: { url: 'https://x.com/example/status/17' } })], cursor: { bottom: null } }
+        : { code: 200, results: [status(old, start - 1000, { pinned: true })], cursor: { bottom: 'next' } });
+    }
+    if (address.hostname === 'mirror.test') {
+      return [reply, mirrorOnly, unavailable, old].map(id => '<div class="timeline-item"><a class="tweet-link" href="/example/status/' + id + '"></a></div>').join('');
+    }
+    if (address.pathname.endsWith('/' + mirrorOnly)) return JSON.stringify({ tweet: status(mirrorOnly, start + 2000) });
+    assert(address.pathname.endsWith('/' + unavailable));
+    throw new SourceHttpError(404, url, null);
+  });
+  assert.deepEqual(captured.records.map(record => record.externalId).sort(), [reply, mirrorOnly].sort());
+  assert.equal(captured.records.find(record => record.externalId === reply)?.payload.reply, true);
+  assert.deepEqual(captured.records.find(record => record.externalId === reply)?.payload.links, ['https://x.com/example/status/17']);
+  assert(calls.includes('https://mirror.test/example/with_replies'));
+  assert(!calls.some(url => url.endsWith('/' + reply)));
+  assert.equal(captured.coverage[0].status, 'partial');
+  assert.match(captured.coverage[0].error!, new RegExp(unavailable + '.*404'));
 });
 
 test('daily arXiv RSS retries a temporary response within a separate request timeout', async t => {
@@ -573,12 +929,12 @@ test('daily arXiv RSS retries a temporary response within a separate request tim
       + '<description>Abstract: This study examines rainfall.</description></item></channel></rss>');
   });
   const captured = await scanDaily({
-    repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [], modelPublishers: [],
+    repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [],
     paperCategories: ['cs.PL'], paperTracking: { interests, authors: [], linkScopes: [] },
   }, window, 1);
   assert.equal(captured.metrics.requests['rss.arxiv.org'], 2);
   assert.equal(captured.metrics.retries['rss.arxiv.org'], 1);
-  assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), [100_000, 25_000, 25_000]);
+  assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), [100_000, 28_000, 25_000, 25_000]);
   assert.match(captured.coverage.find(row => row.source === 'paper-rss')!.error!, /Latest announcement batch/);
 });
 
@@ -591,7 +947,7 @@ test('archiving proposes a verified X author and web approval adds it to daily c
   };
   const manifest = createDailyManifest(window, { records: [source], coverage: [] });
   const db = openDatabase(':memory:');
-  const server = createReviewServer(db, 0);
+  const server = createReviewServer(db, 0, { enrichWatchAuthors: false });
   try {
     publishDaily(db, manifest, { schemaVersion: 1, manifestHash: manifest.manifestHash, entries: [{
       primary: manifest.collection.records[0].alias, eventKind: 'technical_update', topicId: 'compiler',
@@ -617,6 +973,10 @@ test('archiving proposes a verified X author and web approval adds it to daily c
     assert.match(watchHtml, /review-fixture-author/);
     assert.match(watchHtml, /aria-current="page">待审核/);
     assert.doesNotMatch(watchHtml, /<a href="\/watchlist">/);
+    const card = watchHtml.match(new RegExp('<article id="candidate-' + pending[0].id + '"[\\s\\S]*?<\\/article>'))?.[0];
+    assert(card);
+    assert.match(card, /归档资讯 · <a href="https:\/\/x\.com\/review_fixture\/status\/1234"[^>]*>编译器支持 GPU 图 lowering<\/a>/);
+    assert.doesNotMatch(card, /查看依据|X 动态|arXiv 论文|name="x"|name="existingTarget"|candidate-author-position/);
     const submit = (origin: string) => fetch(endpoint, { method: 'POST', headers: { Origin: origin },
       body: new URLSearchParams({ id: pending[0].id, action: 'approve' }), redirect: 'manual' });
     assert.equal((await submit('null')).status, 403);
@@ -625,9 +985,11 @@ test('archiving proposes a verified X author and web approval adds it to daily c
     const approved = await submit(new URL(endpoint).origin);
     assert.equal(approved.status, 303);
     assert.equal(approved.headers.get('location'), '/configure?tab=watch&view=candidates&reviewed=approve');
+    assert(db.prepare('SELECT 1 FROM watch_author_enrichment WHERE target_id = ?').get('watch:' + pending[0].id));
     const updatedWatch = await (await fetch(endpoint)).text();
     const [followed, awaitingReview] = updatedWatch.split('<div data-watch-panel="candidates">');
     assert.match(followed, /data-watch-panel="following" hidden>[\s\S]*review-fixture-author/);
+    assert.match(followed, /资讯原文 <a href="https:\/\/x\.com\/review_fixture\/status\/1234"[^>]*>编译器支持 GPU 图 lowering<\/a>/);
     assert(awaitingReview);
     assert.doesNotMatch(awaitingReview, /review-fixture-author/);
     const sources = configuredSources(db);
@@ -643,7 +1005,7 @@ test('daily PR collection ignores author searches in saved collection settings',
   const window = issueWindow('2026-12-04');
   const sources = {
     repositories: ['example/compiler'], githubAuthors: ['legacy-user'], accounts: [], mirrors: [],
-    feeds: [], modelPublishers: [], paperCategories: [], paperAuthors: [], categories: [],
+    feeds: [], paperCategories: [], paperAuthors: [], categories: [],
   };
   const requests: string[] = [];
   const result = await scanDaily(sources, window, 1, async url => {
@@ -659,7 +1021,7 @@ test('daily PR collection ignores author searches in saved collection settings',
   assert.equal(result.records[0].payload.author, 'another-user');
 });
 
-test('repository settings group and pause PR sources independently of author tracking', async () => {
+test('repository settings collect stable Releases by default and opt into PRs independently of authors', async () => {
   const db = openDatabase(':memory:');
   seedDatabase(db);
   const server = createReviewServer(db, 0);
@@ -668,31 +1030,124 @@ test('repository settings group and pause PR sources independently of author tra
     db.prepare(`UPDATE watch_target SET tracking_enabled = 0 WHERE id IN (
       SELECT target_id FROM watch_identifier WHERE namespace = 'github-repo' AND value = ?
     )`).run(repo);
-    assert(configuredSources(db).repositories.includes(repo));
+    assert.deepEqual(configuredSources(db).repositories.sort(), ['llvm/llvm-project', 'triton-lang/triton', repo]);
+    assert(configuredSources(db).releaseRepositories?.includes(repo));
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
     const endpoint = origin + '/configure?tab=repositories';
     const html = await (await fetch(endpoint)).text();
-    assert.match(html, /<h3>推理引擎<\/h3>[\s\S]*<h4>vLLM<\/h4>[\s\S]*vllm-project\/vllm/);
+    assert.match(html, /<strong>vLLM<\/strong><span class="repository-badges"><span class="category-badge" data-domain="runtime" data-tracking-tag-key="inference">推理引擎<\/span>/);
+    assert.match(html, /href="https:\/\/github.com\/vllm-project\/vllm"/);
+    assert.doesNotMatch(html, /<input name="project"/);
     const add = await fetch(endpoint, {
       method: 'POST', headers: { Origin: origin }, redirect: 'manual',
-      body: new URLSearchParams({ category: 'inference', project: 'Fixture', repository: 'https://github.com/example/engine.git', enabled: 'on' }),
+      body: new URLSearchParams([['category', 'inference'], ['category', 'kernel'],
+        ['repository', 'https://github.com/example/engine.git'], ['enabled', 'on'],
+        ['customCategory', '分布式训练'], ['note', '跟踪多机调度实现']]),
     });
     assert.equal(add.status, 303);
-    assert(configuredSources(db).repositories.includes('example/engine'));
+    assert(configuredSources(db).releaseRepositories?.includes('example/engine'));
+    assert(!configuredSources(db).repositories.includes('example/engine'));
     const view = await (await fetch(new URL(add.headers.get('location')!, origin))).text();
-    const version = /name="id" value="example\/engine"><input type="hidden" name="version" value="([^"]+)"/.exec(view)?.[1];
+    assert.match(view, /<strong>engine<\/strong><span class="repository-badges"><span[^>]+>推理引擎<\/span><span[^>]+>算子与内核<\/span>/);
+    assert.match(view, /分布式训练/);
+    assert.match(view, /跟踪多机调度实现/);
+    assert.equal(configuredSources(db).releaseRepositories?.filter(item => item === 'example/engine').length, 1);
+    const scope = view.match(/<details id="repository-example\/engine"[\s\S]*?<\/textarea><div class="settings-save">[\s\S]*?role="radiogroup" aria-label="采集范围">([\s\S]*?)<\/div>/)?.[1];
+    assert(scope);
+    assert.match(scope, /name="trackPullRequests" value="0" checked><span>仅 Release<\/span>/);
+    assert.match(scope, /name="trackPullRequests" value="1"><span>Release \+ PR<\/span>/);
+    const version = /name="repository" value="example\/engine"><input type="hidden" name="version" value="([^"]+)"/.exec(view)?.[1];
     assert(version);
+    const removedTag = await fetch(origin + '/api/settings/tracking-tags/remove', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'repositories', id: 'example/engine', version, category: 'kernel' }),
+    });
+    assert.equal(removedTag.status, 200);
+    const { version: updatedVersion } = await removedTag.json() as { version: string };
+    const updatedRepo = trackedRepositories(db).find(item => item.repository === 'example/engine');
+    assert.deepEqual(updatedRepo?.categories, ['inference', '分布式训练']);
+    assert.equal(updatedRepo?.note, '跟踪多机调度实现');
+    assert.equal(updatedRepo?.enabled, true);
+    assert.notEqual(updatedVersion, version);
+    const tagAdd = await fetch(origin + '/api/settings/tracking-tags/add', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'repositories', id: 'example/engine', version: updatedVersion, values: ['编译器', '回归标签', '编译器'] }),
+    });
+    assert.equal(tagAdd.status, 200);
+    const afterAdd = await tagAdd.json() as { version: string; added: string[]; badges: string };
+    assert.deepEqual(afterAdd.added, ['compiler', '回归标签']);
+    assert.match(afterAdd.badges, /data-tracking-tag-key="compiler">编译器/);
+    assert.deepEqual(trackedRepositories(db).find(item => item.repository === 'example/engine')?.categories,
+      ['inference', '分布式训练', 'compiler', '回归标签']);
+    const selectPrs = await fetch(endpoint, {
+      method: 'POST', headers: { Origin: origin }, redirect: 'manual',
+      body: new URLSearchParams({ repository: 'example/engine', version: afterAdd.version, enabled: '1', trackPullRequests: '1' }),
+    });
+    assert.equal(selectPrs.status, 303);
+    assert(configuredSources(db).repositories.includes('example/engine'));
+    assert(configuredSources(db).releaseRepositories?.includes('example/engine'));
+    const selectedVersion = trackedRepositories(db).find(item => item.repository === 'example/engine')!.version;
     const pause = await fetch(endpoint, {
       method: 'POST', headers: { Origin: origin }, redirect: 'manual',
-      body: new URLSearchParams({ id: 'example/engine', version, category: 'inference', project: 'Fixture', repository: 'example/engine' }),
+      body: new URLSearchParams({ id: 'example/engine', version: selectedVersion, category: 'inference', repository: 'example/engine' }),
     });
     assert.equal(pause.status, 303);
     assert(!configuredSources(db).repositories.includes('example/engine'));
+    assert(!configuredSources(db).releaseRepositories?.includes('example/engine'));
     assert(configuredSources(db).repositories.includes(repo));
+    const paused = await (await fetch(new URL(pause.headers.get('location')!, origin))).text();
+    const pausedVersion = /name="repository" value="example\/engine"><input type="hidden" name="version" value="([^"]+)"/.exec(paused)?.[1];
+    assert(pausedVersion);
+    const remove = await fetch(endpoint, {
+      method: 'POST', headers: { Origin: origin }, redirect: 'manual',
+      body: new URLSearchParams({ action: 'remove', repository: 'example/engine', version: pausedVersion }),
+    });
+    assert.equal(remove.status, 303);
+    assert.doesNotMatch(await (await fetch(endpoint)).text(), /example\/engine/);
+    assert(!configuredSources(db).repositories.includes('example/engine'));
+    assert(!configuredSources(db).releaseRepositories?.includes('example/engine'));
   } finally {
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+  }
+});
+
+test('watch notes show a named citation once and keep it after a note edit', () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const id = 'woosuk-kwon';
+    const notes = ['个人主页 https://woosuk.me/', '另一篇论文 https://arxiv.org/abs/2412.05496'];
+    db.prepare(`INSERT INTO watch_target_setting (target_id, note, arxiv_name, arxiv_paper_id)
+      VALUES (?, ?, 'Woosuk Kwon', '2309.06180')`)
+      .run(id, [...notes, 'PagedAttention 论文 https://arxiv.org/html/2309.06180v1'].join('\n'));
+    db.prepare("INSERT INTO watch_identifier VALUES ('website', ?, ?, ?)").run('https://woosuk.me/', id, 'https://x.com/woosuk_k');
+    const render = () => settingsPage(db, new URLSearchParams({ tab: 'watch', q: 'Woosuk Kwon' }));
+    const expectedLink = /href="https:\/\/arxiv\.org\/abs\/2309\.06180"[^>]*>PagedAttention 原论文<\/a>/g;
+    const page = render();
+    assert.equal([...page.matchAll(expectedLink)].length, 1);
+    assert.doesNotMatch(page, /arxiv\.org\/html\/2309\.06180v1|论文原文 <a/);
+    assert.doesNotMatch(page, /href="https:\/\/woosuk\.me\/"/);
+    for (const line of notes) assert(page.includes(line));
+
+    const draft = new URLSearchParams({ id, note: [...notes,
+      'PagedAttention 论文：https://arxiv.org/abs/2309.06180',
+      '[PagedAttention 论文](https://arxiv.org/pdf/2309.06180v1.pdf)',
+      '复现时使用 https://arxiv.org/abs/2309.06180，已有记录。'].join('\n') });
+    const draftPage = settingsPage(db, new URLSearchParams({ tab: 'watch', q: 'Woosuk Kwon' }), draft, '请检查输入。');
+    const draftDisplay = /name="note"[^>]*>([^<]*复现时使用[^<]*)<\/textarea>/.exec(draftPage)?.[1] ?? '';
+    assert.match(draftDisplay, /复现时使用\s*，已有记录。/);
+    assert.doesNotMatch(draftDisplay, /2309\.06180/);
+
+    const target = editableWatchTargets(db).find(row => row.id === id)!;
+    saveWatchTarget(db, new URLSearchParams({ id, version: target.version, enabled: 'on', note: [notes[1], '新增说明'].join('\n') }));
+    const edited = render();
+    assert.equal([...edited.matchAll(expectedLink)].length, 1);
+    assert.match(edited, /href="https:\/\/woosuk\.me\/"[^>]*>个人主页<\/a>/);
+    assert.match(edited, /新增说明<\/textarea>/);
+  } finally {
     db.close();
   }
 });
@@ -700,7 +1155,11 @@ test('repository settings group and pause PR sources independently of author tra
 test('collection settings drive the daily source list, topic review, and publication', async () => {
   const db = openDatabase(':memory:');
   seedDatabase(db);
-  const server = createReviewServer(db, 0);
+  const support = ['operations', 'layouts', 'memory'].map((suffix, index) => ({
+    id: '2611.1150' + index + 'v1', title: 'Fixture Mapping for Tensor ' + suffix, abstract: 'We present a mapping method.',
+  }));
+  const server = createReviewServer(db, 0, { enrichWatchAuthors: false,
+    paperKeywordHistory: async checks => ({ papers: new Map(checks.map(check => [check.label, support])), incomplete: false }) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -709,26 +1168,96 @@ test('collection settings drive the daily source list, topic review, and publica
     const save = (tab: string, fields: Record<string, string>) => fetch(settings + tab, {
       method: 'POST', headers: { Origin: origin }, body: new URLSearchParams(fields), redirect: 'manual',
     });
-    assert.match(await (await fetch(settings + 'watch')).text(), /Niansong Zhang/);
-    assert.match(await (await fetch(settings + 'papers')).text(), /张量布局与布局代数/);
-    assert.equal((await save('watch', { name: 'Collection Fixture', kind: 'person', enabled: 'on', x: '@fixture_watch', 'arxiv-author': 'Test Researcher' })).status, 303);
+    const watchPage = await (await fetch(settings + 'watch')).text();
+    assert.match(watchPage, /Niansong Zhang/);
+    assert.match(watchPage, /name="x"/);
+    assert.match(watchPage, /name="arxivEnabled"/);
+    assert.match(watchPage, /<select name="kind"><option value="person">作者<\/option><option value="organization">组织<\/option><\/select>/);
+    const niansongSummary = watchPage.match(/id="watch-niansong-zhang"[^>]*><summary>([\s\S]*?)<\/summary>/)?.[1] ?? '';
+    assert.match(niansongSummary, /<small>[^<]*OpenAlex A5059293268/);
+    assert.doesNotMatch(niansongSummary, /X 动态|arXiv 论文/);
+    assert.doesNotMatch(watchPage, /name="(?:openAlexId|arxivAliases)"/);
+    assert.equal((await save('watch', { name: 'Unverified Author', kind: 'person', watchChannels: '1', arxivEnabled: '1' })).status, 400);
+    const paperSettings = await (await fetch(settings + 'papers')).text();
+    assert.match(paperSettings, /张量布局与布局代数/);
+    assert.doesNotMatch(paperSettings, /查找并匹配论文|仅匹配已找到的论文|启用方向|按此方向找新论文|保存关键词/);
+    const compiler = loadPaperInterests(db).topics.find(topic => topic.id === 'compiler')!;
+    const { id: _id, ...compilerRules } = compiler;
+    db.prepare('INSERT INTO paper_topic_setting VALUES (?, ?)').run(compiler.id, JSON.stringify({ ...compilerRules, discover: false }));
+    const legacyCompiler = loadPaperInterests(db).topics.find(topic => topic.id === compiler.id)!;
+    assert.equal(legacyCompiler.enabled, true);
+    assert(!('discover' in legacyCompiler));
+    const removedDirection = await save('papers', { action: 'remove', id: compiler.id, version: hash(legacyCompiler) });
+    assert.equal(removedDirection.status, 303);
+    assert.match(removedDirection.headers.get('location')!, /tab=papers&removed=1$/);
+    seedDatabase(db);
+    const afterDirectionRemoval = await (await fetch(origin + removedDirection.headers.get('location'))).text();
+    assert.doesNotMatch(afterDirectionRemoval, /id="paper-compiler"/);
+    assert.match(afterDirectionRemoval, /已删除方向/);
+    assert.equal(configuredSources(db).paperTracking!.interests.topics.find(topic => topic.id === 'compiler')?.enabled, false);
+    assert.equal((await save('papers', { id: compiler.id, version: hash(legacyCompiler), terms: 'compiler' })).status, 400);
+    const restoredDirection = await save('papers', { label: '编译器', terms: compiler.terms.join('\n') });
+    assert.equal(restoredDirection.status, 303);
+    assert.match(restoredDirection.headers.get('location')!, /direction=compiler#/);
+    assert.equal((await save('watch', { name: 'Collection Fixture', kind: 'organization', enabled: 'on', x: '@fixture_watch', 'arxiv-author': 'Test Researcher', note: '关注编译研究', customCategory: 'PyTorch, Apache TVM' })).status, 303);
+    const added = editableWatchTargets(db).find(item => item.name === 'Collection Fixture');
+    assert(added);
+    assert.equal(added.kind, 'organization');
+    assert.equal(added.source, '手动添加');
+    assert.equal(added.note, '关注编译研究');
+    assert.deepEqual(added.categories, ['PyTorch', 'Apache TVM']);
+    const savedWatch = await (await fetch(settings + 'watch&q=fixture_watch')).text();
+    assert.match(savedWatch, /tracking-origin-manual"><svg[^]*?<\/svg>手动添加<\/span><strong>Collection Fixture<\/strong>/);
+    assert.match(savedWatch, /data-remove-tracking-tag aria-label="移除项目标签 PyTorch"/);
+    const removeTag = (category: string) => fetch(origin + '/api/settings/tracking-tags/remove', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'watch', id: added.id, version: added.version, category }),
+    });
+    const removedTag = await removeTag('PyTorch');
+    assert.equal(removedTag.status, 200);
+    const { version: updatedVersion } = await removedTag.json() as { version: string };
+    assert.equal((await removeTag('Apache TVM')).status, 400);
+    const updatedTarget = editableWatchTargets(db).find(item => item.id === added.id);
+    assert.deepEqual(updatedTarget?.categories, ['Apache TVM']);
+    assert.equal(updatedTarget?.note, '关注编译研究');
+    const tagAdd = await fetch(origin + '/api/settings/tracking-tags/add', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'watch', id: added.id, version: updatedVersion, values: ['LLVM / MLIR', 'apache tvm'] }),
+    });
+    assert.equal(tagAdd.status, 200);
+    const afterAdd = await tagAdd.json() as { version: string; added: string[] };
+    assert.deepEqual(afterAdd.added, ['LLVM / MLIR']);
+    assert.deepEqual(editableWatchTargets(db).find(item => item.id === added.id)?.categories, ['Apache TVM', 'LLVM / MLIR']);
     assert(configuredSources(db).accounts.includes('fixture_watch'));
-    assert(configuredSources(db).paperTracking?.authors.includes('Test Researcher'));
+    assert(!configuredSources(db).paperTracking?.authors.includes('Test Researcher'));
     assert.equal((await save('watch', { name: 'Duplicate Fixture', kind: 'person', enabled: 'on', x: 'FIXTURE_WATCH' })).status, 400);
     assert(!editableWatchTargets(db).some(row => row.name === 'Duplicate Fixture'));
+    assert.equal((await save('watch', { action: 'remove', id: added.id, version: afterAdd.version })).status, 303);
+    assert(!configuredSources(db).accounts.includes('fixture_watch'));
+    assert(!configuredSources(db).paperTracking?.authors.includes('Test Researcher'));
+    assert(!editableWatchTargets(db).some(row => row.id === added.id));
+    assert.equal((await save('watch', { name: 'Collection Fixture', kind: 'organization', enabled: 'on', x: 'fixture_watch' })).status, 303);
+    assert(editableWatchTargets(db).some(row => row.id === added.id && row.note === '关注编译研究'));
+    const restored = editableWatchTargets(db).find(row => row.id === added.id)!;
+    assert.equal((await save('watch', { id: restored.id, version: restored.version, enabled: 'on', x: 'fixture_watch', customCategory: '' })).status, 303);
+    assert.deepEqual(editableWatchTargets(db).find(row => row.id === added.id)?.categories, []);
     const niansong = editableWatchTargets(db).find(row => row.id === 'niansong-zhang')!;
-    assert.equal((await save('watch', { id: niansong.id, version: niansong.version, name: niansong.name, 'arxiv-author': 'Niansong Zhang' })).status, 303);
+    assert(configuredSources(db).paperTracking?.authors.includes('Niansong Zhang'));
+    assert.equal((await save('watch', { id: niansong.id, version: niansong.version, x: '', 'arxiv-author': 'Different Name' })).status, 303);
     seedDatabase(db);
     assert.deepEqual(editableWatchTargets(db).find(row => row.id === niansong.id)?.identities.map(item => item.namespace), ['arxiv-author']);
+    assert.equal(editableWatchTargets(db).find(row => row.id === niansong.id)?.identities[0].value, 'Niansong Zhang');
     assert(!configuredSources(db).paperTracking?.authors.includes('Niansong Zhang'));
     assert(!configuredSources(db).paperTracking?.pages?.includes('https://www.zzzdavid.tech/'));
 
     const oldPolicy = loadPaperInterests(db);
-    const savedDirection = await save('papers', { label: '测试方向', terms: 'fixture mapping\nFixture Mapping', requiresAny: 'tensor', enabled: 'on', discover: 'on' });
+    const savedDirection = await save('papers', { label: '测试方向', terms: 'fixture mapping\nFixture Mapping', requiresAny: 'tensor' });
     assert.equal(savedDirection.status, 303);
     const directionPage = await (await fetch(origin + savedDirection.headers.get('location'))).text();
     assert.match(directionPage, /name="paper-editor" open><summary>[^]*?<strong>测试方向<\/strong>/);
-    assert.match(directionPage, /<textarea class="paper-terms" name="terms" required rows="2">fixture mapping/i);
+    assert.match(directionPage, /<textarea class="paper-terms" name="terms" required rows="2" placeholder=" ">fixture mapping/i);
+    assert.match(directionPage, /<button type="submit">保存<\/button>/);
+    assert.match(directionPage, /name="action" value="remove"[^>]*data-confirm-remove="[^"]+">删除<\/button>/);
     const policy = configuredSources(db).paperTracking!.interests;
     const topic = policy.topics.find(row => row.id.startsWith('compiler/custom-'))!;
     assert.equal(topic.terms.length, 1);
@@ -738,16 +1267,87 @@ test('collection settings drive the daily source list, topic review, and publica
     assert(matchPaperInterest({ title, abstract: '' }, policy).eligible);
     assert.match(await (await fetch(settings + 'papers')).text(), /测试方向/);
     const window = issueWindow('2026-11-24');
-    const manifest = createDailyManifest(window, { coverage: [], records: [{ source: 'arxiv', scope: '2611.15000',
-      externalId: '2611.15000', revisionKey: 'v1', url: 'https://arxiv.org/abs/2611.15000v1',
-      published: { precision: 'instant', utc: window.from }, submitted: null, payload: { title, abstract: '' },
-    }] });
+    const fixtureIds = ['2611.15000', '2611.15001'];
+    const manifest = createDailyManifest(window, { coverage: [], records: fixtureIds.map((id, index) => ({ source: 'arxiv', scope: id,
+      externalId: id, revisionKey: 'v1', url: 'https://arxiv.org/abs/' + id + 'v1', published: { precision: 'instant', utc: window.from },
+      submitted: null, payload: { title: index === 0 ? title : 'Fixture Mapping for Parallel Tensor Operations', abstract: '',
+        authors: index === 0 ? ['Fixture Author'] : ['Fixture Author', 'Fixture Coauthor'] },
+    })) });
     const review = reviewDaily(manifest, 10, undefined, policy);
-    assert.equal(review.sources.arxiv.total, 1);
+    assert.equal(review.sources.arxiv.total, 2);
     publishDaily(db, manifest, { schemaVersion: 1, manifestHash: manifest.manifestHash, paperPolicyHash: review.paperPolicy.hash,
-      entries: [{ primary: manifest.collection.records[0].alias, eventKind: 'paper', topicId: topic.id,
-        title: '张量映射测试', reasonToRead: '验证论文设置', summary: { digest: '验证论文收录。' } }] });
-    assert.equal(listItems(db, 'current', { topic: topic.id }).length, 1);
+      entries: manifest.collection.records.map((row, index) => ({ primary: row.alias, eventKind: 'paper', topicId: topic.id,
+        title: index === 0 ? '张量映射测试' : '并行张量映射测试', reasonToRead: '验证论文设置', summary: { digest: '验证论文收录。' } })) });
+    assert.equal(listItems(db, 'current', { topic: topic.id }).length, 2);
+    const paper = listItems(db, 'pending').find(item => item.event_id === 'arxiv:2611.15000')!;
+    decide(db, { itemId: paper.id, action: 'archive', expectedVersion: 0, requestId: 'follow-fixture-author' });
+    const candidate = listWatchProposals(db).find(item => item.name === 'Fixture Author')!;
+    const reviewCandidate = (id: string, action: 'approve' | 'skip') => fetch(origin + '/watchlist', {
+      method: 'POST', headers: { Origin: origin }, redirect: 'manual', body: new URLSearchParams({ id, action }),
+    });
+    assert.equal((await reviewCandidate(candidate.id, 'approve')).status, 303);
+    assert(configuredSources(db).paperTracking?.authors.includes(candidate.name));
+    const authorPage = await (await fetch(settings + 'watch&q=Fixture+Author')).text();
+    const followedAuthors = authorPage.split('<div data-watch-panel="candidates"')[0];
+    assert.match(followedAuthors, /<strong>Fixture Author<\/strong><\/summary>/);
+    assert.match(followedAuthors, /name="arxivEnabled" value="1" checked>arXiv 论文/);
+    const author = editableWatchTargets(db).find(item => item.name === candidate.name)!;
+    assert(db.prepare('SELECT 1 FROM watch_author_enrichment WHERE target_id = ?').get(author.id));
+    assert.equal((await save('watch', { name: 'Manually Followed Author', kind: 'person', enabled: '1', x: 'manual_author', organization: '' })).status, 303);
+    const manualAuthor = editableWatchTargets(db).find(item => item.name === 'Manually Followed Author')!;
+    assert(db.prepare('SELECT 1 FROM watch_author_enrichment WHERE target_id = ?').get(manualAuthor.id));
+    assert.equal(db.prepare('SELECT organization FROM watch_target_setting WHERE target_id = ?').get(manualAuthor.id)?.organization, null);
+    const edit = (version: string, channels: Record<string, string>) => save('watch', {
+      id: author.id, version, watchChannels: '1', ...channels,
+    });
+    assert.equal((await edit(author.version, { enabled: '1', arxivEnabled: '1', x: 'fixture_author', arxivAliases: 'Fixture A. Author' })).status, 303);
+    assert(configuredSources(db).accounts.includes('fixture_author'));
+    assert(configuredSources(db).paperTracking?.authorProfiles?.some(profile => profile.name === candidate.name
+      && profile.aliases.includes('Fixture A. Author')));
+    const followed = editableWatchTargets(db).find(item => item.id === author.id)!;
+    assert.equal((await edit(followed.version, { enabled: '1', x: 'fixture_author' })).status, 303);
+    assert(configuredSources(db).accounts.includes('fixture_author'));
+    assert(!configuredSources(db).paperTracking?.authors.includes(candidate.name));
+    const xOnly = editableWatchTargets(db).find(item => item.id === author.id)!;
+    const clear = await edit(xOnly.version, { x: '' });
+    assert.equal(clear.status, 303);
+    assert(!clear.headers.get('location')?.includes('view=candidates'));
+    assert(!configuredSources(db).accounts.includes('fixture_author'));
+    const pausedPage = await (await fetch(origin + clear.headers.get('location'))).text();
+    assert.match(pausedPage, /<strong>Fixture Author<\/strong><small>已暂停<\/small>/);
+    const secondPaper = listItems(db, 'pending').find(item => item.event_id === 'arxiv:2611.15001')!;
+    decide(db, { itemId: secondPaper.id, action: 'archive', expectedVersion: 0, requestId: 'link-fixture-author' });
+    const original = manifest.collection.records.find(({ record }) => record.externalId === fixtureIds[1])!.record;
+    const revised = { ...original, revisionKey: 'v2', url: 'https://arxiv.org/abs/' + fixtureIds[1] + 'v2',
+      payload: { ...original.payload, authors: ['Fixture Coauthor', 'Fixture Author'] } };
+    const runId = String(db.prepare('SELECT run_id FROM daily_report').get()!.run_id);
+    saveRecords(db, runId, { ...manifest.collection, records: [{ alias: 'revised-paper', record: revised }] });
+    const proposals = listWatchProposals(db);
+    const secondCandidate = proposals.find(item => item.name === candidate.name)!;
+    const coauthor = proposals.find(item => item.name === 'Fixture Coauthor')!;
+    assert.equal(secondCandidate.paperAuthorPosition, 1);
+    assert.equal(coauthor.paperAuthorPosition, 2);
+    const reviewPage = await (await fetch(settings + 'watch&view=candidates&q=Fixture')).text();
+    const candidateCard = (id: string) => reviewPage.match(new RegExp('<article id="candidate-' + id + '"[\\s\\S]*?<\\/article>'))?.[0];
+    const card = candidateCard(secondCandidate.id);
+    assert(card);
+    assert.match(card, /归档论文 · <a href="(?:\/events\/arxiv%3A2611\.15001|https:\/\/arxiv\.org\/abs\/2611\.15001(?:v1)?)"[^>]*>[^<]+<\/a>/);
+    assert.match(card, /candidate-author-position muted">第 1 作者/);
+    assert.match(candidateCard(coauthor.id) ?? '', /candidate-author-position muted">第 2 作者/);
+    assert.doesNotMatch(card, /查看依据|name="existingTarget"|name="x"|name="arxivEnabled"/);
+    assert.equal((await reviewCandidate(secondCandidate.id, 'approve')).status, 303);
+    const sameNames = editableWatchTargets(db).filter(item => item.name === candidate.name);
+    assert.equal(sameNames.length, 2);
+    assert.equal(sameNames.find(item => item.id === author.id)?.arxivEnabled, false);
+    assert(sameNames.some(item => item.id !== author.id && item.arxivPaper === fixtureIds[1] && item.arxivEnabled));
+    assert(configuredSources(db).paperTracking?.authors.includes(candidate.name));
+    assert.equal((await reviewCandidate(coauthor.id, 'skip')).status, 303);
+    assert(!listWatchProposals(db).some(item => item.id === coauthor.id));
+    assert(!configuredSources(db).paperTracking?.authors.includes(coauthor.name));
+    assert.equal((await save('papers', { action: 'remove', id: topic.id, version: hash(topic) })).status, 303);
+    assert(!matchPaperInterest({ title, abstract: '' }, configuredSources(db).paperTracking!.interests).eligible);
+    assert(listItems(db, 'archived').some(item => item.event_id === paper.event_id));
+    assert.equal((await fetch(origin + '/events/' + encodeURIComponent('arxiv:' + fixtureIds[1]))).status, 200);
   } finally {
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
     db.close();
@@ -869,6 +1469,69 @@ test('a configured LLM creates an assessment for the existing publishing pipelin
     }] })), /未提供的证据/);
     assert.equal(publishDaily(db, manifest, model.assessment).created, 1);
   } finally { db.close(); }
+});
+
+test('model providers keep Codex as the default and route named API credentials to the selected endpoint', async () => {
+  assert.equal(llmBackend({}), 'codex');
+  assert.equal(llmBackend({ AI_NEWS_LLM_PROVIDER: 'codex', AI_NEWS_LLM_MODEL: 'unused' }), 'codex');
+  assert.equal(llmBackend({ AI_NEWS_LLM_MODEL: 'legacy' }), 'openai-compatible');
+  assert.throws(() => llmSettings({ AI_NEWS_LLM_PROVIDER: 'deepseek' }), /API key/);
+  const deepseek = llmSettings({ AI_NEWS_LLM_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'test-key',
+    AI_NEWS_LLM_BASE_URL: 'https://example.invalid' });
+  const other = llmSettings({ AI_NEWS_LLM_PROVIDER: 'openai-compatible', AI_NEWS_LLM_MODEL: 'provider-model',
+    AI_NEWS_LLM_BASE_URL: 'https://example.invalid/coding/v1', AI_NEWS_LLM_API_KEY_ENV: 'PLAN_KEY', PLAN_KEY: 'plan-key' });
+  const messages = [{ role: 'user' as const, content: 'Return JSON.' }];
+  for (const [options, url, model, key, thinking] of [
+    [deepseek, 'https://api.deepseek.com/chat/completions', 'deepseek-flash', 'test-key', { type: 'disabled' }],
+    [other, 'https://example.invalid/coding/v1/chat/completions', 'provider-model', 'plan-key', undefined],
+  ] as const) {
+    await requestLlmJson(options, messages, async (target, init) => {
+      assert.equal(String(target), url);
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer ' + key);
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, model);
+      assert.deepEqual(body.thinking, thinking);
+      return Response.json({ choices: [{ message: { content: '{}' } }] });
+    });
+  }
+});
+
+test('model settings retain existing keys across provider switches without reusing them at another URL', async t => {
+  const temporary = mkdtempDisposableSync(join(tmpdir(), 'ai-infra-model-'));
+  t.after(() => temporary.remove());
+  const path = join(temporary.path, 'review.sqlite');
+  writeFileSync(path + '.model-settings.json', JSON.stringify({
+    provider: 'deepseek', baseUrl: '', model: 'deepseek-flash', apiKey: 'deepseek-fixture-key', jsonMode: 'prompt',
+  }));
+  const configure = (provider: string, fields: Record<string, string> = {}) => {
+    const { value, env } = prepareModelPreference(path, new URLSearchParams({ provider, ...fields }));
+    saveModelPreference(path, value);
+    return env;
+  };
+  configure('codex');
+  assert.equal(llmBackend(modelEnvironment(path)), 'codex');
+  const firstPlan = { baseUrl: 'https://fixture.invalid/coding/v1', model: 'plan-model', apiKey: 'plan-fixture-key' };
+  configure('openai-compatible', firstPlan);
+  assert.equal(llmSettings(configure('deepseek')).apiKey, 'deepseek-fixture-key');
+  assert.equal(llmSettings(configure('openai-compatible', { baseUrl: firstPlan.baseUrl + '/', model: 'another-model' })).apiKey, 'plan-fixture-key');
+  const secondPlan = { baseUrl: 'https://fixture.invalid/another/v1', model: 'plan-model' };
+  assert.equal(llmSettings(configure('openai-compatible', secondPlan)).apiKey, '');
+  configure('openai-compatible', { ...secondPlan, apiKey: 'second-fixture-key' });
+  assert.equal(llmSettings(configure('openai-compatible', { baseUrl: firstPlan.baseUrl, model: 'plan-model' })).apiKey, 'plan-fixture-key');
+  const db = openDatabase(path);
+  const server = createReviewServer(db, 0).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/configure?tab=model';
+    const page = await (await fetch(url)).text();
+    assert.match(page, /data-model-profiles=/);
+    assert.match(page, /model-summary" title="Pi \+ [^"]+">兼容 API · plan-model<\/span>/);
+    assert.doesNotMatch(page, /deepseek-fixture-key|plan-fixture-key|second-fixture-key/);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    db.close();
+  }
 });
 
 test('public feed exports selected editions without private review state or private links', () => {
@@ -1040,7 +1703,7 @@ test('review tabs and detail navigation retain the same explicit filters', async
   }
 });
 
-test('Agent search scopes model candidates to archived papers and validates its references', async () => {
+test('the project agent searches archived papers by ID and excludes private notes', async () => {
   const db = openDatabase(':memory:');
   try {
     importDigests(db, readJson(join(root, 'inputs', 'digests-2026-11-16-to-23.json')));
@@ -1048,17 +1711,14 @@ test('Agent search scopes model candidates to archived papers and validates its 
     assert(archived);
     decide(db, { itemId: archived.id, action: 'archive', expectedVersion: archived.state_version, requestId: 'agent-search-fixture',
       note: 'private fixture note' });
-    const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture-model', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:8080/v1' });
-    const results = await searchWithLlm(db, 'archived', { onlyPapers: true }, 'GPU kernel', options, async (_url, init) => {
-      const { messages } = JSON.parse(String(init?.body));
-      const payload = JSON.parse(messages[1].content);
-      assert.deepEqual(payload.candidates.map((item: { title: string }) => item.title), ['KernelOPT v3']);
-      assert(!JSON.stringify(payload).includes('private fixture note'));
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ matches: [
-        { index: 1, reason: '使用 profiling 优化 GPU 算子。' }, { index: 99, reason: '无效行号' },
-      ] }) } }] });
-    });
-    assert.deepEqual(results.items, [{ id: 'arxiv:2609.30059', title: 'KernelOPT v3', reason: '使用 profiling 优化 GPU 算子。' }]);
+    const search = projectTools(db).find(tool => tool.name === 'search_entries')!;
+    const reply = await search.execute('local', { view: 'archived', keyword: '2609.30059v1', kind: 'paper' });
+    const block = reply.content[0];
+    assert(block.type === 'text');
+    const local = JSON.parse(block.text);
+    assert.equal(local.total, 1);
+    assert.equal(local.items[0]?.url, '/events/arxiv%3A2609.30059');
+    assert(!block.text.includes('private fixture note'));
   } finally {
     db.close();
   }

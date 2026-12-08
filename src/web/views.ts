@@ -3,11 +3,14 @@ import { newsTitle } from '../core/news-title.js';
 import { beijingDate, type TimeEvidence } from '../core/time.js';
 import { exactPublication } from '../core/news-digest.js';
 import { folded } from '../core/search.js';
+import { compactPaperAward, highlightedInstitutions, type PaperCredit, type ProjectOrganization } from '../app/paper-credits.js';
+import { arxivAuthorText } from '../collectors/paper-author-sources.js';
 
 type PageItem = {
   id: string; event_id: string; state: string; state_version: number; title: string; topic_id: string; hasDetail: boolean;
   date: unknown; included_on: unknown; report_section: unknown; archived_at: string | null; labels: string[]; kind: string;
-  authors: string[]; affiliations: string[]; published: TimeEvidence;
+  authors: string[]; affiliations: string[]; authorNotes: Map<string, PaperCredit>; published: TimeEvidence;
+  projectOrganizations?: ProjectOrganization[];
   blocks: { label?: string; text: string; background?: boolean }[];
   sources: { label: string; url: string }[];
 };
@@ -19,53 +22,6 @@ export function esc(value: unknown): string {
 export function paragraphs(value: string, inline: (value: string) => string = esc) {
   return value.split(/\n\s*\n/).filter(Boolean).map(paragraph => '<p>' + inline(paragraph) + '</p>').join('');
 }
-
-
-export const zoteroClient = `
-for (const zoteroPanel of document.querySelectorAll('[data-zotero-panel]')) {
-  const message = zoteroPanel.querySelector('[role=status]');
-  const save = zoteroPanel.querySelector('button');
-  const eventId = zoteroPanel.dataset.eventId;
-  async function refresh() {
-    try {
-      const response = await fetch('/api/zotero/status?eventId=' + encodeURIComponent(eventId));
-      const state = await response.json();
-      if (!response.ok) throw new Error(state.error);
-      if (state.state === 'saved') {
-        message.textContent = '已保存到 Zotero · 条目标识 ' + state.itemKey;
-        save.disabled = true;
-      } else {
-        const waiting = state.state === 'writing' || state.state === 'uncertain';
-        message.textContent = state.status === 'ready' && !waiting ? '' : (state.lastMessage || state.message);
-        save.textContent = waiting ? '核对 Zotero 条目' : '保存到 Zotero';
-        save.disabled = state.status !== 'ready';
-      }
-    } catch (error) {
-      message.textContent = error.message || '连接检查失败';
-      save.disabled = true;
-    }
-  }
-  save.addEventListener('click', async () => {
-    save.disabled = true;
-    message.textContent = '检查已有条目。如 Zotero 弹出授权窗口，请在那里确认。';
-    try {
-      const response = await fetch('/api/zotero/save', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eventId }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
-      message.textContent = '已保存到 Zotero · 条目标识 ' + result.itemKey;
-    } catch (error) {
-      await refresh();
-      message.textContent = error.message || '保存失败';
-    }
-  });
-  if (zoteroPanel.tagName === 'DETAILS') {
-    zoteroPanel.addEventListener('toggle', () => { if (zoteroPanel.open) void refresh(); });
-  } else void refresh();
-}
-`;
 
 export function safeLink(url: unknown, label: unknown) {
   try {
@@ -104,14 +60,40 @@ const navigation = [
   { path: '/configure', label: '采集设置', state: 'configure' },
 ] as const;
 
-export function page(title: string, body: string, { math = false, titleActions = '', listQuery = '', titleKind, activeList, readOnly = false }: {
-  math?: boolean; titleActions?: string; listQuery?: string; titleKind?: string; activeList?: (typeof navigation)[number]['state']; readOnly?: boolean;
+function assistantPanel(query: string, context: string) {
+  const archived = new URLSearchParams(query).get('scope') === 'archived';
+  const placeholder = archived ? 'https://arxiv.org/…' : '哪些论文优化了 GPU 调度？';
+  return '<button class="agent-launch" type="button" popovertarget="news-assistant" aria-label="资讯助手"'
+    + ' aria-describedby="news-assistant-preview"><span class="agent-bubble" aria-hidden="true"></span></button>'
+    + '<div class="agent-preview" id="news-assistant-preview" role="tooltip"><strong data-agent-preview-title>资讯助手</strong>'
+    + '<span data-agent-preview-copy>检索资讯、整理归档或处理项目任务。</span></div>'
+    + '<section class="agent-search" id="news-assistant" popover="manual" aria-labelledby="news-assistant-title" role="dialog">'
+    + '<span class="agent-resize" data-agent-resize-edge="top" aria-hidden="true"></span>'
+    + '<span class="agent-resize" data-agent-resize-edge="left" aria-hidden="true"></span>'
+    + '<button type="button" class="agent-resize" data-agent-resize-edge="corner" aria-label="调整对话框大小" title="拖动调整大小，双击恢复默认"></button>'
+    + '<header class="agent-heading"><div><h2 id="news-assistant-title">资讯助手</h2>'
+    + (context ? '<div class="agent-context">' + context + '</div>' : '') + '</div>'
+    + '<button type="button" class="agent-collapse" aria-label="收起资讯助手" popovertarget="news-assistant"'
+    + ' popovertargetaction="hide"><span aria-hidden="true"></span></button></header>'
+    + '<div class="agent-thread" role="log" aria-live="off" aria-label="对话记录" data-agent-thread>'
+    + '<div class="agent-welcome"><p>想处理什么？</p><p>可以检索资讯、整理归档，也可以交给我一个项目任务。</p></div></div>'
+    + '<span class="visually-hidden" role="status" data-agent-announcement></span>'
+    + '<p class="agent-status" role="status"></p>'
+    + '<form class="agent-composer" data-agent-search action="/api/agent-search?' + esc(query) + '" method="post">'
+    + '<textarea name="question" rows="1" aria-label="给资讯助手发消息" title="Enter 发送，Shift+Enter 换行" placeholder="' + esc(placeholder) + '" maxlength="12000" required></textarea>'
+    + '<button type="submit" aria-label="发送" title="发送（Enter）" aria-keyshortcuts="Enter"><span aria-hidden="true"></span></button></form></section>';
+}
+
+export function page(title: string, body: string, { math = false, titleActions = '', listQuery = '', titleKind,
+  activeList, readOnly = false, assistantQuery = 'scope=archived', assistantContext = '' }: {
+  math?: boolean; titleActions?: string; listQuery?: string; titleKind?: string; activeList?: (typeof navigation)[number]['state'];
+  readOnly?: boolean; assistantQuery?: string; assistantContext?: string;
 } = {}) {
   title = newsTitle(title, titleKind);
   const mathAssets = math ? '<link rel="stylesheet" href="/assets/katex/katex.min.css">'
     + '<script src="/assets/katex/katex.min.js" defer></script>'
     + '<script src="/assets/katex/contrib/auto-render.min.js" defer></script>' : '';
-  const transitionStyles = activeList
+  const transitionStyles = activeList && readOnly
     ? '<style media="(prefers-reduced-motion: no-preference)">' + listingTransitionStyles + '</style>' : '';
   const heading = '<h1>' + esc(title) + '</h1>';
   const detail = Boolean(titleActions || titleKind);
@@ -125,7 +107,8 @@ export function page(title: string, body: string, { math = false, titleActions =
     + '<script src="/app.js" defer></script></head>'
     + (activeList ? '<body class="listing-page">' : '<body>')
     + '<header class="masthead"><nav class="site-nav" aria-label="主导航"><strong class="site-brand"><span class="site-mark" aria-hidden="true"></span>AI Infra</strong>' + links + '</nav></header>'
-    + (detail ? '<main class="detail-page">' : '<main>') + titleBlock + body + '</main></body></html>';
+    + (detail ? '<main class="detail-page">' : '<main>') + titleBlock + body + '</main>'
+    + (readOnly ? '' : assistantPanel(assistantQuery, assistantContext)) + '</body></html>';
 }
 
 const categoryNames: Record<string, string> = {
@@ -133,6 +116,11 @@ const categoryNames: Record<string, string> = {
   hardware: '硬件', models: '模型', infra: 'AI Infra',
 };
 const kindNames: Record<string, string> = { paper: '论文', release: '发布', technical_update: '技术进展' };
+
+function labelText(label: string, archiveQuery?: string) {
+  if (archiveQuery !== undefined) return archiveLabelLink(label, archiveQuery);
+  return '<span class="chip label-text">' + esc(label) + '</span>';
+}
 
 function archiveLabelLink(label: string, listQuery: string) {
   const query = new URLSearchParams(listQuery);
@@ -144,42 +132,95 @@ function archiveLabelLink(label: string, listQuery: string) {
 
 export function readOnlyLabels(labels: string[], archiveQuery?: string) {
   return labels.length ? '<div class="entry-labels" role="group" aria-label="条目标签">'
-    + labels.map(label => archiveQuery === undefined ? '<span class="chip label-text">' + esc(label) + '</span>'
-      : archiveLabelLink(label, archiveQuery)).join('') + '</div>' : '';
+    + labels.map(label => labelText(label, archiveQuery)).join('') + '</div>' : '';
 }
 
 export function labelControls(eventId: string, labels: string[], archiveQuery?: string) {
   return '<div class="entry-labels" data-label-entry="' + esc(eventId) + '" role="group" aria-label="条目标签">'
     + '<div class="applied-labels" data-applied-labels>' + labels.map(label => {
-      const remove = '<button type="button" class="chip secondary" data-remove-label="' + esc(label) + '" aria-label="移除标签 '
-        + esc(label) + '">' + (archiveQuery === undefined ? esc(label) + ' ×' : '×') + '</button>';
-      return archiveQuery === undefined ? remove : '<span class="archive-label-group">' + archiveLabelLink(label, archiveQuery) + remove + '</span>';
+      const chip = labelText(label, archiveQuery);
+      const remove = '<button type="button" class="label-chip-remove secondary" data-remove-label="' + esc(label) + '" aria-label="移除标签 '
+        + esc(label) + '">×</button>';
+      return '<span class="label-chip-group">' + chip + remove + '</span>';
     }).join('') + '</div>'
-    + '<details class="label-add"><summary>＋ 添加标签</summary><form class="label-picker" data-label-add>'
-    + labelPickerFields() + '<button type="submit">添加标签</button></form></details><p role="status"></p></div>';
+    + '<details class="tag-add label-add"><summary>＋ 添加标签</summary><form class="tag-picker label-picker" data-label-add>'
+    + labelPickerFields() + '</form></details><p role="status"></p></div>';
 }
 
-export function labelPickerFields() {
-  return '<label class="label-picker-input">新标签<input type="text" name="newLabels" placeholder="多个标签用逗号分隔" maxlength="610"></label>'
-    + '<fieldset><legend>已有标签</legend><div class="label-checklist" data-label-checklist></div>'
-    + '<p class="muted" data-empty-labels hidden></p></fieldset>';
+export function labelPickerFields(batch = false) {
+  return '<div class="tag-picker-search"><input type="text" name="newLabels" aria-label="搜索或输入标签" placeholder="搜索或输入标签"'
+    + ' title="' + (batch ? '多个标签用逗号分隔' : '按 Enter 添加新标签，多个标签用逗号分隔') + '" autocomplete="off" maxlength="610">'
+    + '<button type="submit" class="secondary"' + (batch ? ' value="label" disabled' : '') + '>添加</button></div>'
+    + '<div class="tag-picker-options" role="group" aria-label="已有标签" data-label-checklist></div>'
+    + '<p class="muted" data-empty-labels hidden></p>';
 }
 
 export function labelChoices(labels: string[]) {
   return '<template id="available-labels" data-labels="' + esc(JSON.stringify(labels)) + '"></template>';
 }
 
-function zoteroPanel(eventId: string) {
-  return '<details class="zotero-card" data-zotero-panel data-event-id="' + esc(eventId) + '"><summary>Zotero</summary>'
-    + '<button type="button" disabled>保存到 Zotero</button><p role="status" class="muted">正在检测连接。</p></details>';
-}
-
-export function creditList(credits: { label: string; names: string[] }[], className: string) {
+function creditList(credits: { label: string; names: string[]; render?: (name: string) => string }[], className: string) {
   const rows = credits.filter(credit => credit.names.length);
   return rows.length ? '<dl class="' + className + '">' + rows.map(credit => '<div><dt>' + esc(credit.label) + '</dt><dd>'
-    + esc(credit.names.join('、')) + '</dd></div>').join('') + '</dl>' : '';
+    + credit.names.map(credit.render ?? esc).join('、') + '</dd></div>').join('') + '</dl>' : '';
 }
 
+const institutionPattern = new RegExp([...highlightedInstitutions].sort((a, b) => b.length - a.length).map(name => {
+  const escaped = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  return /[a-z]/i.test(name) ? '(?<![\\p{Script=Latin}\\p{N}])' + escaped + '(?![\\p{Script=Latin}\\p{N}])' : escaped;
+}).join('|'), 'giu');
+
+function institutionCredit(name: string) {
+  let html = '';
+  let cursor = 0;
+  for (const match of name.matchAll(institutionPattern)) {
+    html += esc(name.slice(cursor, match.index)) + '<strong class="paper-credit-institution">' + esc(match[0]) + '</strong>';
+    cursor = match.index + match[0].length;
+  }
+  return html + esc(name.slice(cursor));
+}
+
+const paperAuthorKey = (name: string) => arxivAuthorText(name).toLowerCase();
+
+function cardPaperAwards(authors: string[], notes: Map<string, PaperCredit>) {
+  const awards = new Map<string, { name: string; text: string; rank: number }>();
+  const currentPaper = new Map<string, string>();
+  for (const name of authors) {
+    const note = notes.get(paperAuthorKey(name));
+    if (!note?.awardInfo) continue;
+    const { venue, year, name: award, position } = note.awardInfo;
+    const text = compactPaperAward(note.awardInfo, note.forCurrentPaper);
+    if (!text) continue;
+    const key = JSON.stringify([venue, year, award, note.workIndex ?? [note.url, note.label]]);
+    if (note.forCurrentPaper) {
+      currentPaper.set(key, text);
+      continue;
+    }
+    const rank = position === 'co-first' ? 1 : position ?? Infinity;
+    const previous = awards.get(key);
+    if (!previous || rank < previous.rank) awards.set(key, { name, text, rank });
+  }
+  return { byAuthor: new Map([...awards.values()].map(({ name, text }) => [name, text])), currentPaper: [...currentPaper.values()] };
+}
+
+export function paperCredits(authors: string[], affiliations: string[], notes: Map<string, PaperCredit>, presentation: 'card' | 'detail') {
+  const awards = presentation === 'card' ? cardPaperAwards(authors, notes) : null;
+  const awardMark = (text: string) => '<mark class="paper-credit-award">' + esc(text) + '</mark>';
+  return creditList([
+    { label: '作者', names: authors, render: name => {
+      if (awards) {
+        const award = awards.byAuthor.get(name);
+        return award ? awardMark(name + ' ' + award) : esc(name);
+      }
+      const note = notes.get(paperAuthorKey(name));
+      if (!note) return esc(name);
+      const marked = '<strong class="paper-credit-name">' + esc(name) + '</strong>';
+      return marked + ' <span class="paper-credit-note">（' + safeLink(note.url, note.label) + '）</span>';
+    } },
+    { label: '奖项', names: awards?.currentPaper ?? [], render: awardMark },
+    { label: '机构', names: affiliations, render: institutionCredit },
+  ], presentation === 'detail' ? 'paper-credits detail-credits' : 'feed-credits paper-credits');
+}
 function entryCard(row: PageItem, topicLabel: (id: string) => string, history: boolean, listQuery: string, readOnly: boolean) {
   row = { ...row, title: newsTitle(row.title, row.kind) };
   const domain = row.topic_id.split('/')[0];
@@ -195,10 +236,13 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
   const archiveTime = row.archived_at ? '<time datetime="' + esc(row.archived_at) + '">归档 ' + beijingDate(row.archived_at) + '</time>' : '';
   const archiveQuery = row.archived_at ? listQuery : undefined;
   const paper = row.kind === 'paper';
-  const credits = creditList([
-    { label: '作者', names: row.authors },
-    { label: paper ? '机构' : '相关单位', names: row.affiliations },
-  ], paper ? 'feed-credits paper-credits' : 'feed-credits');
+  const credits = paper ? paperCredits(row.authors, row.affiliations, row.authorNotes, 'card') : creditList([
+    { label: '作者', names: row.authors }, { label: '相关单位', names: row.affiliations, render: institutionCredit },
+    { label: '项目机构', names: (row.projectOrganizations ?? []).map(org => org.name), render: name => {
+      const organization = row.projectOrganizations?.find(org => org.name === name);
+      return '<strong class="project-organization">' + safeLink(organization?.url, name) + '</strong>';
+    } },
+  ], 'feed-credits');
   const detailUrl = '/events/' + encodeURIComponent(row.event_id) + listQuery;
   const detailLink = row.hasDetail ? '<a class="feed-detail" aria-label="查看详情：' + esc(row.title) + '" href="' + esc(detailUrl) + '">详情</a>' : '';
   const archive = !readOnly && row.state !== 'archived'
@@ -217,15 +261,12 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
     + credits
     + feedCopy(row.blocks)
     + '<footer class="feed-footer">' + (row.sources.length ? '<div class="feed-sources"><strong>来源</strong><ul>'
-      + row.sources.map(source => '<li>' + safeLink(source.url, source.label) + '</li>').join('') + '</ul></div>' : '')
+    + row.sources.map(source => '<li>' + safeLink(source.url, source.label) + '</li>').join('') + '</ul></div>' : '')
     + (readOnly ? readOnlyLabels(row.labels, archiveQuery) : labelControls(row.event_id, row.labels, archiveQuery)) + '</footer>'
-    + (!readOnly && !row.hasDetail && row.state === 'archived' && /^arxiv:\d{4}\.\d{4,5}$/.test(row.event_id) ? zoteroPanel(row.event_id) : '')
     + '</article>';
 }
-
 function feedCopy(blocks: PageItem['blocks']) {
-  const render = (block: PageItem['blocks'][number]) =>
-    (block.label ? '<h3>' + esc(block.label) + '</h3>' : '') + paragraphs(block.text);
+  const render = (block: PageItem['blocks'][number]) => (block.label ? '<h3>' + esc(block.label) + '</h3>' : '') + paragraphs(block.text);
   const background = blocks.find(block => block.background);
   const work = blocks.filter(block => !block.background).map(render).join('');
   return background
@@ -265,7 +306,7 @@ for (const form of document.querySelectorAll('form[data-review]')) {
       const button = batchButtons.find(button => button.value === 'label');
       if (!button.disabled) form.requestSubmit(button);
     });
-    window.addEventListener('pageshow', syncBatchActions);
+    onPage(window, 'pageshow', syncBatchActions);
     syncBatchActions();
   }
   let retry = null;
@@ -322,9 +363,27 @@ for (const form of document.querySelectorAll('form[data-review]')) {
           marked[index].closest('[data-review-row]')?.remove();
         } else failed.push(item.error);
       }
-      if (saved && form.dataset.review === 'detail') {
-        if (action === 'delete') location.assign(document.querySelector('.site-nav a[href^="/archive"]')?.href ?? '/archive');
-        else location.reload();
+      if (saved && form.isConnected && form.dataset.review === 'detail') {
+        if (action === 'delete') {
+          location.assign(document.querySelector('.site-nav a[href^="/archive"]')?.href ?? '/archive');
+          return;
+        }
+        const response = await fetch(location.href, { signal });
+        if (!response.ok) throw new Error(reviewMessages[action] + '，但页面更新失败。');
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const current = document.querySelector('main');
+        const next = page.querySelector('main');
+        if (!next) throw new Error(reviewMessages[action] + '，但页面更新失败。');
+        if (signal.aborted || !form.isConnected) return;
+        const scroll = window.scrollY;
+        const oldRevisions = current.querySelector('.previous-revisions');
+        const newRevisions = next.querySelector('.previous-revisions');
+        if (oldRevisions?.open && newRevisions) newRevisions.open = true;
+        const status = next.querySelector('form[data-review] [role=status]');
+        if (status) status.textContent = reviewMessages[action];
+        current.replaceWith(next);
+        window.scrollTo(0, scroll);
+        mountPage();
         return;
       }
       const remaining = results?.querySelectorAll('[data-review-row]').length;

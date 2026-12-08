@@ -18,7 +18,7 @@ export interface Collection {
   metrics?: { seconds: number; requests: Record<string, number>; retries: Record<string, number> };
   observedAt: string;
   records: { alias: string; record: SourceRecord }[];
-  coverage: { source: string; scope: string; status: 'complete' | 'partial' | 'failed'; cursor: string | null; error: string | null }[];
+  coverage: { source: string; scope: string; status: 'complete' | 'partial' | 'failed'; cursor: string | null; error: string | null; note?: string }[];
 }
 export interface RevisionDecision {
   kind: 'new_event' | 'material_revision';

@@ -10,6 +10,7 @@ import { root, transaction } from '../db/connection.js';
 import { seedDatabase } from './config.js';
 import { applyDecision, recordId, saveRecords, type Collection, type Decision } from './publication.js';
 import { getReport } from './queries.js';
+import { arxivCategories } from './arxiv-categories.js';
 
 interface Candidate {
   paper: string;
@@ -37,9 +38,7 @@ function key(issue: string) {
   return 'arxiv-live:' + issueWindow(issue).issue;
 }
 
-export function configuredCategories(): string[] {
-  return (readJson(join(root, 'config', 'queries.json')) as { arxivCategories: string[] }).arxivCategories;
-}
+export const configuredCategories = arxivCategories;
 
 async function collectData(input: DiscoveryInput, window: ReturnType<typeof issueWindow>) {
   const result = await discover(input);

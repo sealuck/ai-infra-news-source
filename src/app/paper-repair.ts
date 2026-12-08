@@ -9,6 +9,7 @@ import { getEvent, getReport } from './queries.js';
 import { saveEntry } from './entries.js';
 import { paperLinks, readAbstractTranslation, readPaperMetadata, readPaperReading } from './paper-reading.js';
 import { llmSettings, requestLlmJson } from './llm-assessment.js';
+import { modelEnvironment } from './model-preference.js';
 import { careerUrls, paperCareer } from '../collectors/paper-career.js';
 import { draftFor } from '../web/workspace.js';
 
@@ -82,7 +83,7 @@ export function applyPaperRepairs(db: DatabaseSync, issue: string, input: unknow
   return { updated, remaining: pendingPaperRepairs(db, issue).jobs.length, skipped: current.skipped };
 }
 
-export async function repairPapersWithLlm(db: DatabaseSync, issue: string, options = llmSettings(), request = fetch) {
+export async function repairPapersWithLlm(db: DatabaseSync, issue: string, options = llmSettings(modelEnvironment(db)), request = fetch) {
   const pending = pendingPaperRepairs(db, issue);
   const updated = [];
   const instructions = readFileSync(join(root, 'prompts', 'entry-review.md'), 'utf8');

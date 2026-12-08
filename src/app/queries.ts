@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { parseJson } from '../core/json.js';
 import { folded, searchScore } from '../core/search.js';
+import { displayDigest, paperDigestParts } from '../core/news-digest.js';
 import { newsTitle } from '../core/news-title.js';
-import { listLabels, targetOptions } from './entries.js';
+import { listLabels, readEntryEdit, revisionEntities, targetOptions } from './entries.js';
 import { loadPaperInterests, matchPaperInterest } from './paper-interests.js';
-import { beijingDate, dateOnly, issueWindow } from '../core/time.js';
+import { readPaperMetadata, readPaperReading } from './paper-reading.js';
+import { publicSourceUrl } from './public-feed.js';
+import { beijingDate, dateOnly, effectiveDate, issueWindow, type TimeEvidence } from '../core/time.js';
 
 export interface Filters {
   topic?: string;
@@ -53,7 +56,8 @@ export function latestEdition(db: DatabaseSync): string | null {
   return typeof row?.cutoff === 'string' ? row.cutoff : null;
 }
 
-function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, publicPage?: { after?: HistoryKey }) {
+function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, publicPage?: { after?: HistoryKey },
+  selection?: { eventId?: string; revisionKey?: string; editionCutoff?: string }) {
   const interests = loadPaperInterests(db);
   const scoped = state === 'history' && (!filters.from || !filters.through) ? historyFilters(filters) : filters;
   const { topic, from, through, organization, author, project, keyword } = scoped;
@@ -93,7 +97,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     ),
     items AS (
       SELECT i.id, i.state, i.state_version, r.event_id, r.id AS revision_id, e.kind AS event_kind,
-        r.title AS published_title,
+        r.public_date AS publication_date,
         CASE WHEN e.kind = 'paper' AND $scope IN ('current', 'history') THEN (
           SELECT source.payload_json FROM revision_evidence evidence
           JOIN source_record source ON source.id = evidence.source_record_id
@@ -116,6 +120,8 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
         AND skip.expected_version = i.state_version - 1 AND skip.action = 'skip'
       LEFT JOIN entry_edit edit ON edit.revision_id = r.id
       WHERE i.state IN (SELECT value FROM json_each($states))
+        AND ($eventId IS NULL OR r.event_id = $eventId)
+        AND ($revisionKey IS NULL OR r.revision_key = $revisionKey)
         AND ($paperRoots IS NULL OR e.kind <> 'paper' OR EXISTS (
           SELECT 1 FROM json_each($paperRoots) root WHERE COALESCE(edit.topic_id, r.primary_topic_id) = root.value
             OR COALESCE(edit.topic_id, r.primary_topic_id) LIKE root.value || '/%'))
@@ -156,9 +162,10 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
   `).all({
     $scope: state, $states: JSON.stringify(filters.publicEditions ? ['pending', 'archived']
       : state === 'history' ? ['pending', 'skipped'] : [state === 'current' ? 'pending' : state]),
-    $latest: editionScoped ? latestEdition(db) : null, $topic: topic ?? null, $from: from ?? null, $through: through ?? null,
+    $latest: editionScoped ? selection?.editionCutoff ?? latestEdition(db) : null, $topic: topic ?? null, $from: from ?? null, $through: through ?? null,
     $organization: ids(organization, ['organization', 'team']), $author: ids(author, ['person']),
     $project: ids(project, ['project']), $labels: JSON.stringify(labelKeys),
+    $eventId: selection?.eventId ?? null, $revisionKey: selection?.revisionKey ?? null,
     $onlyPapers: Number(scoped.onlyPapers ?? false),
     $onlyOther: Number(scoped.onlyOther ?? false),
     $paperRoots: !filters.publicEditions && interests.enabled && (state === 'current' || state === 'history') ? JSON.stringify(interests.topicRoots) : null,
@@ -187,14 +194,13 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     report_rank: typeof row.report_rank === 'number' ? row.report_rank : null,
     labels, score,
     summary: parseJson(String(row.data_json ?? row.summary_json)),
-    publishedTitle: newsTitle(String(row.published_title), String(row.event_kind)),
-    publishedSummary: String(row.summary_json),
+    publicationDate: typeof row.publication_date === 'string' ? row.publication_date : null,
     matchingTotal: typeof row.matching_total === 'number' ? row.matching_total : null,
     snapshot: row.snapshot_json === null ? null : parseJson(String(row.snapshot_json)),
   }));
 }
 
-function publicItem({ report_rank, publishedTitle, publishedSummary, matchingTotal, ...item }: ReturnType<typeof queryItems>[number]) {
+function publicItem({ report_rank, publicationDate, matchingTotal, ...item }: ReturnType<typeof queryItems>[number]) {
   return item;
 }
 
@@ -202,11 +208,32 @@ export function listItems(db: DatabaseSync, state: ReviewListState, filters: Fil
   return queryItems(db, state, filters).map(publicItem);
 }
 
-export function searchCandidates(db: DatabaseSync, state: ReviewListState, filters: Filters) {
-  return queryItems(db, state, filters).map(({ event_id, topic_id, publishedTitle, publishedSummary }) => ({
-    id: event_id, topicId: topic_id, title: publishedTitle,
-    summary: parseJson(publishedSummary) as Record<string, unknown>,
-  }));
+export function searchCandidates(db: DatabaseSync, state: ReviewListState, filters: Filters, selection?: {
+  eventId?: string; revisionKey?: string; editionCutoff?: string; from?: string; through?: string;
+}) {
+  const scoped = state === 'history' ? { ...filters, from: '0001-01-01', through: '9999-12-31' } : filters;
+  return queryItems(db, state, scoped, undefined, selection).filter(({ publicationDate }) =>
+    (!selection?.from || Boolean(publicationDate && publicationDate >= selection.from)) &&
+    (!selection?.through || Boolean(publicationDate && publicationDate <= selection.through)))
+    .map(({ event_id, revision_id, score }) => ({ id: event_id, revisionId: revision_id, score }));
+}
+
+export function assistantEdition(db: DatabaseSync, now = new Date().toISOString()) {
+  const today = beijingDate(now);
+  const timeZone = 'Asia/Shanghai';
+  function edition(cutoff: string | null) {
+    if (!cutoff) return null;
+    const report = db.prepare(`SELECT report.run_id, count(item.event_id) AS entries FROM daily_report report
+      LEFT JOIN daily_report_item item ON item.report_id = report.id
+      WHERE report.time_zone = ? AND report.cutoff_utc = ? GROUP BY report.id`).get(timeZone, cutoff);
+    if (!report) return null;
+    const coverage = db.prepare(`SELECT source, status, count(*) AS scopes FROM source_run
+      WHERE run_id = ? GROUP BY source, status ORDER BY source, status`).all(String(report.run_id));
+    return { date: beijingDate(cutoff), cutoff, entries: Number(report.entries), coverage };
+  }
+  const latest = edition(latestEdition(db));
+  const currentDay = latest?.date === today ? latest : latest && latest.date > today ? edition(issueWindow(today).until) : null;
+  return { today, timeZone, latestEdition: latest, todayEdition: currentDay };
 }
 
 function historyKey(row: ReturnType<typeof queryItems>[number]): HistoryKey {
@@ -301,6 +328,77 @@ export function getEvent(db: DatabaseSync, eventId: string) {
   return getEvents(db, [eventId]).get(eventId)!;
 }
 
+function fields(value: unknown) {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function boundedText(value: unknown, limit: number) {
+  return typeof value === 'string' ? value.trim().slice(0, limit) : '';
+}
+
+export function assistantEntry(db: DatabaseSync, event: ReturnType<typeof readEvent>, revisionId?: string, includeReading = false) {
+  const revision = revisionId ? event.revisions.find(row => row.id === revisionId || row.revision_key === revisionId) : event.revisions.at(-1);
+  if (!revision) return null;
+  const edit = readEntryEdit(db, revision.id)?.draft;
+  const snapshot = fields(revision.snapshot);
+  const original = fields(snapshot.summary ?? revision.summary);
+  const background = fields(original.background);
+  const paper = event.kind === 'paper';
+  const published = revision.published as TimeEvidence;
+  const metadata = paper ? readPaperMetadata(db, event.id, revision.id) : null;
+  const byline = paper ? readPaperReading(db, revision.id)?.evidence.html?.byline ?? [] : [];
+  const entities = revisionEntities(db, revision.id);
+  const names = (values: string[], limit: number) => [...new Map(values.map(value => [folded(value), boundedText(value, 120)]))
+    .values()].filter(Boolean).slice(0, limit);
+  const reported = Array.isArray(background.authors) ? background.authors.map(value =>
+    boundedText(typeof value === 'string' ? value : fields(value).name, 150)).filter(Boolean) : [];
+  const affiliations = names(edit?.entities?.organization ?? [
+    ...(Array.isArray(background.affiliations) ? background.affiliations.map(value => boundedText(value, 150)) : []),
+    boundedText(background.organization, 150), ...byline.flatMap(person => person.affiliations), ...entities.organization,
+  ], 10);
+  const authors = names(edit?.entities?.author ?? (reported.length ? reported : metadata?.authors.length ? metadata.authors
+    : byline.length ? byline.map(person => person.name) : entities.author), 24);
+  const reasonToRead = boundedText(edit?.reasonToRead ?? snapshot.reasonToRead ?? revision.reason_to_read, 800);
+  const fullDigest = edit?.sections.digest ?? (boundedText(original.digest, 10000) || revision.importedDigest);
+  const digest = displayDigest(fullDigest, published, event.kind, affiliations);
+  const abstract = boundedText(metadata?.abstract || original.originalAbstract, 1800);
+  const contributions = Array.isArray(original.contributions) ? original.contributions.map(value => boundedText(value, 1000)).join('\n\n') : original.contributions;
+  const results = Array.isArray(original.results) ? original.results.map(value => {
+    const result = fields(value);
+    return [boundedText(result.result, 800), boundedText(result.conditions, 400)].filter(Boolean).join(' ');
+  }).join('\n\n') : original.results;
+  const sections = {
+    background: boundedText(edit?.sections.background ?? background.notes, 800),
+    problem: boundedText(edit?.sections.problem ?? original.problem, 900),
+    contributions: boundedText(edit?.sections.contributions ?? contributions, 850),
+    approach: boundedText(edit?.sections.approach ?? original.approach ?? original.change, 850),
+    results: boundedText(edit?.sections.results ?? results, 850),
+    versionDelta: boundedText(edit?.sections.versionDelta ?? original.versionDelta, 500),
+  };
+  const reading = edit?.sections.reading ?? original.reading;
+  const sources = (edit?.sources ?? event.evidence.map(source => ({ url: source.url, label: source.label ?? source.source })))
+    .flatMap(source => {
+      const url = publicSourceUrl(source.url);
+      return url && url.length <= 350 ? [{ url, label: boundedText(source.label, 100) }] : [];
+    }).slice(0, 5);
+  return {
+    id: event.id, revisionId: revision.id, version: revision.revision_key, state: revision.state,
+    title: newsTitle(edit?.title ?? revision.title, event.kind), kind: event.kind, topicId: edit?.topicId ?? revision.topic_id,
+    publicationDate: effectiveDate(published), firstPublishedDate: effectiveDate(event.firstPublished as TimeEvidence),
+    editions: event.reports.filter(report => report.revisionId === revision.id).slice(-5).map(({ issue, section }) => ({ issue, section })),
+    authors, affiliations, projects: names(entities.project, 8), sections, reasonToRead, abstract, sources,
+    digest: boundedText((paper ? paperDigestParts(digest).work : digest) || sections.problem || sections.contributions
+      || sections.approach || sections.results || reasonToRead || abstract, 1500),
+    ...(includeReading ? { reading: boundedText(reading, 2300) } : {}),
+  };
+}
+
+export function readAssistantEntry(db: DatabaseSync, eventId: string, revisionId?: string, includeReading = false) {
+  if (!db.prepare(`SELECT 1 FROM event_revision r JOIN review_item i ON i.revision_id = r.id
+    WHERE r.event_id = ? AND i.state <> 'deleted' LIMIT 1`).get(eventId)) return null;
+  return assistantEntry(db, getEvent(db, eventId), revisionId, includeReading);
+}
+
 function readEvent(db: DatabaseSync, eventId: string, imported?: Map<string, string>) {
   const event = db.prepare('SELECT id, kind, first_published_json FROM event WHERE id = ?').get(eventId);
   assert(event, 'Unknown event: ' + eventId);
@@ -321,12 +419,14 @@ function readEvent(db: DatabaseSync, eventId: string, imported?: Map<string, str
   assert(revisions.length, 'Unknown event: ' + eventId);
   const evidence = db.prepare(`
     SELECT s.id, s.source, s.canonical_url AS url, s.published_json, s.submitted_json,
-      json_extract(s.payload_json, '$.digestLabel') AS label
+      json_extract(s.payload_json, '$.digestLabel') AS label,
+      CASE WHEN s.source = 'github-pr' THEN json_extract(s.payload_json, '$.title') END AS title
     FROM event_evidence e JOIN source_record s ON s.id = e.source_record_id
     WHERE e.event_id = ? ORDER BY s.source = 'digest-reference', s.source, s.external_id, s.revision_key
   `).all(eventId).map(row => ({
     id: String(row.id), source: String(row.source), url: String(row.url),
     label: typeof row.label === 'string' ? row.label : null,
+    title: typeof row.title === 'string' ? row.title : null,
     published: parseJson(String(row.published_json)),
     submitted: row.submitted_json === null ? null : parseJson(String(row.submitted_json)),
   }));

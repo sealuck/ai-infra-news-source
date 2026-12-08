@@ -40,7 +40,6 @@
     ]
   },
   "daily": {
-    "releaseRepositories": [],
     "mirrors": [
       "https://www.teapaw.org",
       "https://nitter.tiekoetter.com"
@@ -58,14 +57,6 @@
         "name": "NVIDIA Technical Blog",
         "url": "https://developer.nvidia.com/blog/feed/"
       }
-    ],
-    "modelPublishers": [
-      "inclusionAI",
-      "Qwen",
-      "deepseek-ai",
-      "moonshotai",
-      "zai-org",
-      "MiniMaxAI"
     ]
   }
 }

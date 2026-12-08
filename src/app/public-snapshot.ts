@@ -3,6 +3,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { openDatabase, transaction } from '../db/connection.js';
 import { beijingDate, issueWindow } from '../core/time.js';
 import { publicSourceUrl } from './public-feed.js';
+import { paperAwardsForEvidence, storedPaperAuthorEvidence, verifiedPaperAwards } from './paper-credits.js';
 
 export function publicSnapshot(path: string, from: string, through: string, { includeArchives = true, includeLabels }: {
   includeArchives?: boolean; includeLabels?: boolean;
@@ -44,6 +45,16 @@ export function publicSnapshot(path: string, from: string, through: string, { in
         CASE WHEN previous_revision_id${inSet} THEN previous_revision_id END AS previous_revision_id,
         primary_topic_id, title, summary_json, reason_to_read, published_json, public_date
         FROM event_revision WHERE id${inSet} ORDER BY rowid`, revisionIds, revisionIds);
+      const readings = select('SELECT revision_id, evidence_json, NULL AS retry_after_utc, NULL AS last_error FROM paper_reading WHERE revision_id' + inSet, revisionIds);
+      const readingByRevision = new Map(readings.map(reading => [reading.revision_id, JSON.parse(String(reading.evidence_json)).authorEvidence]));
+      const awards = verifiedPaperAwards(source);
+      for (const revision of revisions) {
+        if (!String(revision.event_id).startsWith('arxiv:')) continue;
+        const summary = JSON.parse(String(revision.summary_json));
+        const evidence = storedPaperAuthorEvidence(summary.authorEvidence, readingByRevision.get(revision.id));
+        const authorAwards = paperAwardsForEvidence(evidence, awards);
+        if (authorAwards.length) revision.summary_json = JSON.stringify({ ...summary, authorAwards });
+      }
       insertRows('event_revision', revisions);
       const review = snapshot.prepare('INSERT INTO review_item (id, revision_id) VALUES (?, ?)');
       for (const revision of revisions) review.run(revision.id, revision.id);
@@ -85,7 +96,7 @@ export function publicSnapshot(path: string, from: string, through: string, { in
       insertRows('revision_evidence', select('SELECT * FROM revision_evidence WHERE revision_id' + inSet + ' AND source_record_id' + inSet, revisionIds, sourceIds));
       snapshot.exec(`INSERT INTO event_evidence SELECT DISTINCT r.event_id, e.source_record_id
         FROM event_revision r JOIN revision_evidence e ON e.revision_id = r.id`);
-      insertRows('paper_reading', select('SELECT revision_id, evidence_json, NULL AS retry_after_utc, NULL AS last_error FROM paper_reading WHERE revision_id' + inSet, revisionIds));
+      insertRows('paper_reading', readings);
       insertRows('paper_abstract_translation', select('SELECT * FROM paper_abstract_translation WHERE revision_id' + inSet, revisionIds));
 
       insertRows('watch_target', select(`SELECT DISTINCT t.id, t.kind, t.name, 0 AS tracking_enabled FROM watch_target t

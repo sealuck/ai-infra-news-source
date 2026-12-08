@@ -3,6 +3,11 @@ export function folded(value) {
   return value.normalize('NFKC').toLocaleLowerCase().trim().replace(/\s+/g, ' ');
 }
 
+/** @param {string} text */
+function separateScripts(text) {
+  return text.replace(/(?<=\p{Script=Han})(?=[\p{Script=Latin}\d])|(?<=[\p{Script=Latin}\d])(?=\p{Script=Han})/gu, ' ');
+}
+
 /** @param {string} a @param {string} b */
 function near(a, b) {
   if (a === b) return true;
@@ -21,11 +26,12 @@ function near(a, b) {
 export function searchScore(query, title, content) {
   const q = folded(query);
   if (!q) return 0;
-  const heading = folded(title);
-  const text = folded(content);
+  const heading = separateScripts(folded(title));
+  const text = separateScripts(folded(content));
   const score = (term) => {
-    if (heading.includes(term)) return 5;
-    if (text.includes(term)) return 3;
+    const phrase = separateScripts(term);
+    if (heading.includes(phrase)) return 5;
+    if (text.includes(phrase)) return 3;
     if (/^[a-z][a-z0-9-]{3,}$/i.test(term)) {
       if (heading.match(/[a-z][a-z0-9-]{2,}/g)?.some(word => near(term, word))) return 2;
       if (text.match(/[a-z][a-z0-9-]{2,}/g)?.some(word => near(term, word))) return 1;

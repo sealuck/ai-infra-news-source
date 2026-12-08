@@ -1,0 +1,94 @@
+{
+  "institutions": [
+    "AMD",
+    "Advanced Micro Devices",
+    "NVIDIA",
+    "NVIDIA Research",
+    "英伟达",
+    "Alibaba",
+    "Alibaba Group",
+    "Alibaba Cloud",
+    "DAMO Academy, Alibaba Group",
+    "阿里巴巴",
+    "阿里巴巴集团",
+    "阿里云",
+    "腾讯",
+    "腾讯混元",
+    "Tencent",
+    "Tencent AI Lab",
+    "Tencent Hunyuan",
+    "华为",
+    "Huawei",
+    "Huawei Technologies",
+    "Huawei Technologies Co., Ltd.",
+    "Huawei Research",
+    "Huawei Hilbert Research Center",
+    "OpenAI",
+    "MiniMax",
+    "Arm Ltd.",
+    "TeleAI",
+    "Institute of Artificial Intelligence (TeleAI), China Telecom",
+    "中国电信人工智能研究院"
+  ],
+  "repositoryOrganizations": {
+    "apache/tvm": { "name": "Apache Software Foundation", "url": "https://apache.org/foundation/board/minutes/TVM.html" },
+    "ggml-org/llama.cpp": { "name": "Hugging Face", "url": "https://huggingface.co/blog/ggml-joins-hf" },
+    "llvm/llvm-project": { "name": "LLVM Foundation", "url": "https://foundation.llvm.org/about/" },
+    "ml-explore/mlx": { "name": "Apple", "url": "https://machinelearning.apple.com/research/exploring-llms-mlx-m5" },
+    "nvidia/tensorrt-llm": { "name": "NVIDIA", "url": "https://github.com/NVIDIA/TensorRT-LLM" },
+    "pytorch/helion": { "name": "PyTorch Foundation", "url": "https://pytorch.org/projects/helion/" },
+    "rocm/aiter": { "name": "AMD", "url": "https://rocm.blogs.amd.com/software-tools-optimization/aiter-ai-tensor-engine/README.html" },
+    "sgl-project/sglang": { "name": "LMSYS", "url": "https://www.lmsys.org/blog/2026-11-12-sglang-consortium" },
+    "vllm-project/vllm": { "name": "PyTorch Foundation", "url": "https://pytorch.org/blog/pytorch-foundation-welcomes-vllm/" },
+    "xilinx/mlir-air": { "name": "AMD Research", "url": "https://www.amd.com/en/corporate/research/open-source.html" }
+  },
+  "authorIdentityCorrections": [
+    {
+      "name": "Niansong Zhang",
+      "workIndex": "https://openalex.org/W7237262569",
+      "indexedAuthorId": "https://openalex.org/A5161493748",
+      "verifiedAuthorId": "https://openalex.org/A5059293268",
+      "sources": [
+        "https://arxiv.org/html/2611.25636v1",
+        "https://www.zzzdavid.tech/",
+        "https://www.csl.cornell.edu/~zhiruz/publications.html",
+        "https://dl.acm.org/doi/10.1145/3501803"
+      ]
+    }
+  ],
+  "authors": {
+    "arxiv:2612.08368": [
+      { "name": "Jingbo Wang", "label": "合著论文获 PLDI 2023 杰出论文奖", "url": "https://pldi23.sigplan.org/track/pldi-2023-pldi", "awardInfo": { "venue": "PLDI", "year": 2023, "name": "Distinguished Paper Award", "position": 1 } }
+    ],
+    "arxiv:2612.09625": [
+      { "name": "Ensheng Shi", "label": "合著 ACL 2025 代码加速论文 BITE", "url": "https://aclanthology.org/2025.acl-long.1387/" }
+    ],
+    "arxiv:2612.09588": [
+      { "name": "Weiqi Xu", "label": "合著 MiniMax Sparse Attention 2", "url": "https://arxiv.org/html/2612.07395v1" }
+    ],
+    "arxiv:2612.10676": [
+      { "name": "Peng Yu", "label": "SC26 Arachne 第一作者", "url": "https://sc26.supercomputing.org/proceedings/papers/paper_pages/pap599.html" }
+    ],
+    "arxiv:2612.10360": [
+      { "name": "Anshumali Shrivastava", "label": "Asymmetric LSH · NeurIPS 2014 杰出论文奖", "url": "https://nips.cc/Conferences/2014/Awards", "awardInfo": { "venue": "NIPS", "year": 2014, "name": "Outstanding Paper Award", "position": 1 } }
+    ],
+    "arxiv:2612.08140": [
+      { "name": "Brandon Reagen", "label": "Orion · ASPLOS 2025 最佳论文奖", "url": "https://www.asplos-conference.org/asplos2025/awards/index.html", "awardInfo": { "venue": "ASPLOS", "year": 2025, "name": "Best Paper Award", "position": 3 } }
+    ],
+    "arxiv:2612.09449": [
+      { "name": "Xiang Gao", "label": "PyTorch 与 nvFuser 开发者", "url": "https://github.com/zasdfgbnm" }
+    ],
+    "arxiv:2611.29590": [
+      { "name": "Sean Welleck", "label": "MAUVE · NeurIPS 2021 杰出论文奖", "url": "https://blog.neurips.cc/2021/11/30/announcing-the-neurips-2021-award-recipients/", "awardInfo": { "venue": "NeurIPS", "year": 2021, "name": "Outstanding Paper Award", "position": 5 } }
+    ],
+    "arxiv:2612.05815": [
+      { "name": "Ruibo Fan", "label": "SpInfer · EuroSys 2025 最佳论文奖", "url": "https://seng.hkust.edu.hk/news/20250523/prof-wang-wei-received-acm-eurosys-2025-best-paper-award", "awardInfo": { "venue": "EuroSys", "year": 2025, "name": "Best Paper Award", "position": 1 } }
+    ],
+    "arxiv:2612.05252": [
+      { "name": "Guanghui Wang", "label": "ICML 2026 Bridge-Garden 蒸馏论文第一作者", "url": "https://proceedings.mlr.press/v306/wang26cw.html" }
+    ],
+    "arxiv:2612.05572": [
+      { "name": "Jiliang Wang", "label": "NELoRa · SenSys 2021 最佳论文奖", "url": "https://sensys.acm.org/2021/program/", "awardInfo": { "venue": "SenSys", "year": 2021, "name": "Best Paper Award", "position": 9 } }
+    ]
+  }
+}
