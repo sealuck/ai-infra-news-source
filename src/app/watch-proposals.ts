@@ -163,9 +163,15 @@ export function listWatchProposals(db: DatabaseSync) {
     ORDER BY r.rowid DESC LIMIT 1`);
   const paperTitle = db.prepare(`SELECT json_extract(payload_json, '$.title') AS title FROM source_record
     WHERE source = 'arxiv' AND external_id = ? ORDER BY rowid DESC LIMIT 1`);
-  return db.prepare(`SELECT id, evidence_ref FROM watch_proposal
-    WHERE state = 'pending' AND json_type(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.identities') = 'array'
-    ORDER BY json_extract(evidence_ref, '$.itemId') IS NOT NULL, rowid`).all()
+  // An archive action inserts its candidates in byline order. Show newer batches first.
+  return db.prepare(`WITH pending AS (
+      SELECT id, evidence_ref, rowid AS position,
+        json_extract(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.itemId') AS item_id
+      FROM watch_proposal
+      WHERE state = 'pending' AND json_type(CASE WHEN json_valid(evidence_ref) THEN evidence_ref END, '$.identities') = 'array'
+    )
+    SELECT id, evidence_ref FROM pending
+    ORDER BY CASE WHEN item_id IS NULL THEN position ELSE max(position) OVER (PARTITION BY item_id) END DESC, position`).all()
     .map(row => {
       const proposal = JSON.parse(String(row.evidence_ref)) as Proposal;
       const archivedSources = proposal.itemId ? archivedItem.all(proposal.itemId, proposal.url) : [];

@@ -1,7 +1,7 @@
 type PaperText = { title: string; abstract: string };
 export const minimumIndependentPapers = 3;
 
-const contribution = /\b(?:we (?:present|propose|introduce|develop|design|build|demonstrate|evaluate|show|find|report|provide|implement)|our (?:compiler|approach|method|framework|system|evaluation|results)|this (?:paper|work|study) (?:presents|proposes|introduces|develops|evaluates|demonstrates))\b/i;
+const contribution = /\b(?:we (?:(?:thus|therefore|also|here|first) |are the first to )?(?:present|propose|introduce|develop|design|build|demonstrate|evaluate|show|find|report|provide|implement)|our (?:compiler|approach|method|framework|system|evaluation|results)|this (?:paper|work|study) (?:presents|proposes|introduces|develops|evaluates|demonstrates))\b/i;
 const background = /^(?:existing|prior|previous|earlier|related) (?:work|works|studies|approaches|methods|systems|compilers|research)\b|\b(?:as a baseline|(?:compare|compared) (?:with|against|to))\b/i;
 const compilerTerms = /\b(?:compilers?|compilation|compil(?:e|ed|es|ing))\b/i;
 const representationTerms = /\bintermediate[\s\p{Pd}]+representations?\b/iu;
@@ -13,13 +13,15 @@ const compilerEvidence = [
   /\b(?:verified|retargetable|just[- ]in[- ]time|ahead[- ]of[- ]time) compilation\b/i,
 ];
 const hasCompilerEvidence = (text: string) => compilerEvidence.some(pattern => pattern.test(text));
+const acceleratorCode = /\b(?:GPUs?|NPUs?|TPUs?|FPGAs?|CUDA|ROCm|PTX|Ascend|AscendC|CANN|Triton|OpenCL|HIP|compiler[-\s\p{Pd}]+agent|accelerator kernels?)\b/iu;
+const kernelArtifact = /\b(?:kernels?|operators?)\b/i;
 const isBroadCompilerTerm = (term: string) => {
   const text = term.normalize('NFKC').trim();
   return compilerTerms.exec(text)?.[0] === text || representationTerms.exec(text)?.[0] === text;
 };
 
 export function paperTextEvidence({ title, abstract }: PaperText) {
-  const sentences = abstract.trim().split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+  const sentences = abstract.trim().replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
   const ownWork = sentences.filter(sentence => contribution.test(sentence));
   return [
     { kind: 'title', score: 10, sections: [title] },
@@ -27,6 +29,11 @@ export function paperTextEvidence({ title, abstract }: PaperText) {
     { kind: 'abstract', score: 6, sections: sentences.filter(sentence => !contribution.test(sentence)
       && (!ownWork.length || !background.test(sentence))) },
   ] as const;
+}
+
+export function hasAcceleratorKernelEvidence([title, contribution]: ReturnType<typeof paperTextEvidence>) {
+  const ownWork = [...title.sections, ...contribution.sections];
+  return ownWork.some(section => acceleratorCode.test(section)) && ownWork.some(section => kernelArtifact.test(section));
 }
 
 function phrasePattern(term: string) {
@@ -37,7 +44,7 @@ function phrasePattern(term: string) {
 }
 
 export function rankPaperTerms(evidence: ReturnType<typeof paperTextEvidence>, terms: string[], context: string[] = [],
-  { requireTechnicalEvidence = false } = {}) {
+  { requireTechnicalEvidence = false, acceptSection }: { requireTechnicalEvidence?: boolean; acceptSection?: (section: string) => boolean } = {}) {
   const phrases = terms.map(term => ({ term, pattern: phrasePattern(term),
     requireCompilerEvidence: requireTechnicalEvidence && isBroadCompilerTerm(term) }));
   const qualifiers = context.map(phrasePattern);
@@ -52,6 +59,7 @@ export function rankPaperTerms(evidence: ReturnType<typeof paperTextEvidence>, t
   let strongest: Pick<(typeof evidence)[number], 'kind' | 'score'> | undefined;
   for (const { kind, score, sections } of evidence) {
     for (const section of sections) {
+      if (acceptSection && !acceptSection(section)) continue;
       const text = section.normalize('NFKC');
       if (qualifiers.length && !qualifiers.some(pattern => pattern.test(text))) continue;
       for (const { term, pattern, requireCompilerEvidence } of phrases) {

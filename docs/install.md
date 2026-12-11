@@ -1,10 +1,10 @@
 # 安装 AI Infra 本地工作台
 
-下载与系统架构相符的 Node.js 24，版本从 24.14.1 起。SQLite 随 Node.js 提供。
+下载与系统架构相符的 Node.js 24，版本从 24.14.1 起。SQLite 随 Node.js 提供。安装后运行 `node --version` 确认终端能找到 Node。 [Node.js 下载](https://nodejs.org/)
 
-解压 `ai-infra-workbench-0.1.0.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
+解压 `ai-infra-workbench-0.1.2.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
 
-0.1.0 的 ZIP 约 24 MB，解压约 85 MB。这个体积包含工作台和全部运行依赖，Node.js 以及日后采集的数据单独占用空间。
+安装包包含工作台、运行依赖、历年论文奖项目录及公司署名高亮规则。包内 `workbench-release.json` 记录奖项目录的覆盖范围及配置文件的 SHA-256 校验值。
 
 | 系统 | 启动 |
 | --- | --- |
@@ -17,13 +17,17 @@ Windows 首次完成设置后会创建桌面快捷方式「AI Infra 工作台」
 
 已保存的端口被其他程序占用时，交互启动会提示输入新端口。也可主动传入 `--choose-port` 修改设置。脚本或服务启动时可传入 `--port 4318` 指定本次端口。
 
+Windows 可运行 `.\install.cmd --check`，Linux 可运行 `sh ./install.sh --check`，检查安装包内的奖项目录和高亮配置是否能由工作台加载。检查无需联网，也无需启动服务。
+
 ## 本地数据和模型
 
-从「采集设置 → 信源扩展」填写兴趣或参考论文。论文可填写完整标题、arXiv 链接或编号，每行一篇。已配置的模型会推荐项目、作者、论文方向和关键词，并从 [arXiv 官方分类](https://arxiv.org/category_taxonomy) 中推荐 RSS 板块。工作台抽取上月历史目录或投稿记录，另行验证当前 RSS。可增删建议项，点击「应用勾选项」后补充采集范围。新作者需核对 X 账号后加入关注。
-
-- 新安装的数据库从空白开始。已有数据库需要迁移时，先关闭旧工作台，再把数据库文件复制到新目录，或用启动命令的 `--db` 参数指向已有数据库。升级前保留一份数据库备份。
+- 新安装的数据库从空白开始。升级时先关闭旧工作台，备份数据库，再将新版解压到新目录并在启动时用 `--db` 指向原数据库。如果自定义过奖项目录或高亮规则，先备份原配置，再与新版配置合并。
 - 工作台的采集设置会保存到本机。联网采集需要能访问对应来源。使用资讯助手时，在「采集设置 → 模型后端」配置 Codex、DeepSeek 或兼容 API。选择 Codex 时需要本机已安装并登录 Codex CLI。
+- 使用 DeepSeek Coding Plan 时，选择「OpenAI 兼容服务」，填入套餐提供的 Base URL、模型和密钥。 [模型后端配置](deployment.md#选择日报评估模型)
+- 给新奖项核对作者或启用信源扩展的 OpenAlex 在线验证时，可将 `.env.example` 复制为 `.env`，再设置 `OPENALEX_API_KEY`。展示随包奖项可直接使用本地数据。 [环境变量模板](../.env.example) · [OpenAlex API 设置](https://openalex.org/settings/api)
 - 模型设置保存在数据库旁边的 `*.model-settings.json`。该文件可能含密钥，请留在本机。
+
+启动后可在工作台添加关注对象、仓库或论文方向。 [工作台使用指南](workbench.md)
 
 ## 从源码构建
 
@@ -31,4 +35,4 @@ Windows 首次完成设置后会创建桌面快捷方式「AI Infra 工作台」
 
 `npm run package:workbench` 在 `var/install-release` 生成 ZIP。构建安装包需要 npm 和已安装的源码依赖。Linux 构建机器另外需要 `zip` 命令。
 
-编辑代码和运行测试使用源码目录的开发模式。Windows 的可选开发模式需要 PowerShell 7，Linux 的可选开发模式需要 bubblewrap。具体命令见项目源码的《项目工具》文档。
+源码目录可直接用 `npm test` 运行测试。若要在网页资讯助手中修改代码，可启用开发模式，Windows 需要 PowerShell 7，Linux 需要 bubblewrap。 [命令参考](commands.md) · [可选开发模式](project-agent-tools.md#可选开发模式)

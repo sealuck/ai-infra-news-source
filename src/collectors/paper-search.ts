@@ -8,8 +8,8 @@ import { matchPaperInterest, paperInterestHash, type PaperTracking } from '../ap
 import { hash, writeJsonFile } from '../core/json.js';
 import { sectionFor, type issueWindow } from '../core/time.js';
 import { root } from '../db/connection.js';
-import { fetchPaper, parsePaper, plainText, readHtml, SourceHttpError } from './arxiv.js';
-import { arxivApiQuery, arxivAtomPage, arxivSearchPhrases, arxivXmlField as field } from './arxiv-atom.js';
+import { parsePaper, plainText, readHtml, SourceHttpError } from './arxiv.js';
+import { arxivApiQuery, arxivAtomPage, arxivSearchPhrases, arxivVersionRecord, arxivXmlField as field } from './arxiv-atom.js';
 import { expectedArxivRssDates } from './arxiv-schedule.js';
 import { authorSearchIdentity, bindOpenAlexAuthors, bylineMatches, openAlexArxivCandidate, openAlexAuthorsPage,
   openAlexAuthorUrl, paperAuthors, signatureMatches, type AuthorProfile } from './paper-author-sources.js';
@@ -70,8 +70,7 @@ export function paperSearchPage(html: string) {
 
 export async function collectInterestPapers(tracking: PaperTracking, window: Window,
   linkedRecords: LinkedRecords = { ready: Promise.resolve(), available: () => [] }, read: Read = readHtml,
-  limit = tracking.interests.retrieval.pageSize, categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'],
-  cacheMetadata = read === readHtml) {
+  categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'], cacheMetadata = read === readHtml, readMetadata = read) {
   const { interests } = tracking;
   const coverage: Collection['coverage'] = [];
   const records = new Map<string, { record: SourceRecord; origins: Origin[] }>();
@@ -101,18 +100,17 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   }
 
   let earliestRequest = 0;
-  const stopAt = Date.now() + 90_000;
-  const stopSearchingAt = stopAt - 30_000;
+  const stopSearchingAt = Date.now() + 60_000;
   let paperCooldown: SourceHttpError | undefined;
   let openAlexCooldown: SourceHttpError | undefined;
-  async function paced(url: string, deadline: number, timeoutMs: number) {
+  async function paced(url: string, deadline: number, timeoutMs: number, request = read) {
     if (paperCooldown) throw paperCooldown;
     if (Math.max(Date.now(), earliestRequest) >= deadline) throw new Error('Paper request time budget reached');
     await delay(Math.max(0, earliestRequest - Date.now()));
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('Paper request time budget reached');
     earliestRequest = Date.now() + interests.retrieval.requestIntervalMs;
-    try { return await read(url, AbortSignal.timeout(Math.min(timeoutMs, remaining))); }
+    try { return await request(url, AbortSignal.timeout(Math.min(timeoutMs, remaining))); }
     catch (error) {
       if (error instanceof SourceHttpError && error.status === 429) paperCooldown = error;
       throw error;
@@ -361,7 +359,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
       if (!tracking.linkScopes.some(scope => scope.source === record.source && scope.scope === record.scope.toLowerCase())) continue;
       for (const id of linkedArxivIds([record.payload.text, record.payload.body, record.payload.links].flat().join(' '))) link(id, record.scope, record.url);
     }
-    const stopLinkPagesAt = Math.min(stopAt - 20_000, Date.now() + 8000);
+    const stopLinkPagesAt = Math.min(stopSearchingAt + 10_000, Date.now() + 8000);
     for (const page of tracking.pages ?? interests.channels.links.pages) {
       const remaining = stopLinkPagesAt - Date.now();
       if (remaining <= 0) {
@@ -398,53 +396,94 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     return fillsGap;
   });
   const shortlisted = [...new Set([...ranked.filter(entry => entry.configured), ...representatives, ...ranked])].map(entry => entry.item);
-  const metadataLimit = Math.min(limit, 18);
-  if (shortlisted.length > metadataLimit) gaps('paper-metadata', 'shortlist', 'partial', null,
-    'Metadata budget reached: ' + metadataLimit + '/' + shortlisted.length + '; omitted ' + shortlisted.slice(metadataLimit).map(item => item.id).join(', '));
-  for (const item of shortlisted.slice(0, metadataLimit)) {
-    try {
-      const paper = await fetchPaper(item.id, undefined, async url => {
-        if (!cacheMetadata) return paced(url, stopAt, 12_000);
-        const file = join(root, 'var', 'paper-metadata-cache', hash(url) + '.json');
-        try {
-          const saved = JSON.parse(await readFile(file, 'utf8')) as { url: string; at: number; body: string };
-          if (saved.url === url && (item.id.includes('v') || Date.now() - saved.at < interests.retrieval.cacheHours * 3_600_000)) return saved.body;
-        } catch { /* Cache miss. */ }
-        const base = item.id.replace(/v\d+$/, '');
-        if (base !== item.id) {
-          const fallbackUrl = 'https://arxiv.org/abs/' + base;
-          try {
-            const saved = JSON.parse(await readFile(join(root, 'var', 'paper-metadata-cache', hash(fallbackUrl) + '.json'), 'utf8')) as { url: string; body: string };
-            if (saved.url === fallbackUrl && base + parsePaper(saved.body, base).revisionKey === item.id) return saved.body;
-          } catch { /* A cached latest version can only be reused for the same version. */ }
-        }
-        const body = await paced(url, stopAt, 12_000);
-        try {
-          parsePaper(body, item.id);
-          writeJsonFile(file, { url, at: Date.now(), body });
-        } catch { /* Invalid pages are not cached. Collection remains usable if the cache is unwritable. */ }
-        return body;
-      });
-      const time = paper.submitted;
-      assert(time?.precision === 'instant', 'Missing precise submission timestamp');
-      const paperInterest = matchPaperInterest({ title: String(paper.payload.title), abstract: String(paper.payload.abstract) }, interests);
-      if (!paperInterest.eligible || sectionFor(time, window) === 'future' || time.utc < lower) continue;
-      const officialAuthors = Array.isArray(paper.payload.authors) ? paper.payload.authors.filter(name => typeof name === 'string') : [];
-      const verifiedByline = matchByline(officialAuthors);
-      const origins = item.origins.filter(origin => origin.channel !== 'authors' || (origin.authorId
-        ? profiles.some(profile => profile.name === origin.scope && authorSearchIdentity(profile) === origin.authorId && signatureMatches(profile, officialAuthors))
-        : [...verifiedByline].some(profile => profile.name === origin.scope)));
-      if (origins.length < item.origins.length) gaps('paper-authors-evidence', item.id, 'partial', paper.url,
-        'arXiv 摘要页的署名与发现来源不一致，未关联到该作者关注。');
-      if (!origins.length) continue;
-      const key = paper.externalId + paper.revisionKey;
-      const known = records.get(key);
-      if (known) known.origins.push(...origins);
-      else records.set(key, { origins, record: { ...paper, published: time, payload: { ...paper.payload, windowBasis: 'submission',
-        paperInterest: { hash: paperInterestHash(interests), ...paperInterest }, reviewDepth: 'brief' } } });
-    } catch (error) {
-      gaps('paper-metadata', item.id, 'failed', 'https://arxiv.org/abs/' + item.id, String(error));
+  const metadataRequest = (url: string) => paced(url, Number.POSITIVE_INFINITY, 12_000, readMetadata);
+  async function retryMetadata<T>(request: () => Promise<T>): Promise<T> {
+    try { return await request(); }
+    catch (error) {
+      const transient = error instanceof SourceHttpError ? error.status === 408 || error.status >= 500
+        : error instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(error.name);
+      if (!transient || paperCooldown) throw error;
+      return request();
     }
+  }
+  const cacheFile = (url: string) => join(root, 'var', 'paper-metadata-cache', hash(url) + '.json');
+  async function cachedMetadata(url: string, pinned: boolean): Promise<string | undefined> {
+    if (!cacheMetadata) return undefined;
+    try {
+      const saved = JSON.parse(await readFile(cacheFile(url), 'utf8')) as { url: string; at: number; body: string };
+      if (saved.url === url && (pinned || Date.now() - saved.at < interests.retrieval.cacheHours * 3_600_000)) return saved.body;
+    } catch { /* Cache miss. */ }
+    return undefined;
+  }
+  function saveMetadata(url: string, body: string) {
+    if (cacheMetadata) {
+      try { writeJsonFile(cacheFile(url), { url, at: Date.now(), body }); }
+      catch { /* An unavailable cache must not stop paper collection. */ }
+    }
+  }
+
+  const verified = new Map<string, SourceRecord>();
+  const batchUrl = (ids: string[]) => arxivApiQuery({ id_list: [...ids].sort().join(','), max_results: String(ids.length) });
+  async function fetchBatch(url: string, ids: string[]) {
+    const cached = await cachedMetadata(url, ids.every(id => /v\d+$/.test(id)));
+    const body = cached ?? await retryMetadata(() => metadataRequest(url));
+    const returned = arxivAtomPage(body).papers.map(arxivVersionRecord).filter(paper => paper !== undefined);
+    for (const id of ids) {
+      const matches = returned.filter(paper => id === paper.externalId + paper.revisionKey || id === paper.externalId);
+      if (matches.length === 1) verified.set(id, matches[0]);
+    }
+    if (!cached && ids.every(id => verified.has(id))) saveMetadata(url, body);
+  }
+
+  const missing = new Set<string>();
+  for (const batch of batches(shortlisted, 20)) {
+    const ids = batch.map(item => item.id);
+    const url = batchUrl(ids);
+    try {
+      await fetchBatch(url, ids);
+      const unresolved = ids.filter(id => !verified.has(id));
+      // Keep valid entries and retry only the missing IDs before using the HTML fallback.
+      if (unresolved.length && unresolved.length < ids.length) {
+        try { await fetchBatch(batchUrl(unresolved), unresolved); }
+        catch { /* The exact-version abstract page can still resolve missing entries. */ }
+      }
+      for (const id of unresolved) if (!verified.has(id)) missing.add(id);
+    } catch (error) {
+      for (const id of ids) gaps('paper-metadata', id, 'failed', url, String(error));
+    }
+  }
+  for (const id of missing) {
+    const url = 'https://arxiv.org/abs/' + id;
+    try {
+      const cached = await cachedMetadata(url, /v\d+$/.test(id));
+      const body = cached ?? await retryMetadata(() => metadataRequest(url));
+      const paper = parsePaper(body, id);
+      assert(paper.submitted?.precision === 'instant', 'Missing precise submission timestamp');
+      if (!cached) saveMetadata(url, body);
+      verified.set(id, paper);
+    } catch (error) {
+      gaps('paper-metadata', id, 'failed', url, 'Batch response omitted usable version metadata; abstract page: ' + String(error));
+    }
+  }
+  for (const item of shortlisted) {
+    const paper = verified.get(item.id);
+    const time = paper?.submitted;
+    if (!paper || time?.precision !== 'instant') continue;
+    const paperInterest = matchPaperInterest({ title: String(paper.payload.title), abstract: String(paper.payload.abstract) }, interests);
+    if (!paperInterest.eligible || sectionFor(time, window) === 'future' || time.utc < lower) continue;
+    const officialAuthors = Array.isArray(paper.payload.authors) ? paper.payload.authors.filter(name => typeof name === 'string') : [];
+    const verifiedByline = matchByline(officialAuthors);
+    const origins = item.origins.filter(origin => origin.channel !== 'authors' || (origin.authorId
+      ? profiles.some(profile => profile.name === origin.scope && authorSearchIdentity(profile) === origin.authorId && signatureMatches(profile, officialAuthors))
+      : [...verifiedByline].some(profile => profile.name === origin.scope)));
+    if (origins.length < item.origins.length) gaps('paper-authors-evidence', item.id, 'partial', paper.url,
+      'arXiv 官方署名与发现来源不一致，未关联到该作者关注。');
+    if (!origins.length) continue;
+    const key = paper.externalId + paper.revisionKey;
+    const known = records.get(key);
+    if (known) known.origins.push(...origins);
+    else records.set(key, { origins, record: { ...paper, published: time, payload: { ...paper.payload, windowBasis: 'submission',
+      paperInterest: { hash: paperInterestHash(interests), ...paperInterest }, reviewDepth: 'brief' } } });
   }
   return { records: [...records.values()].map(({ record, origins }) => ({ ...record, payload: { ...record.payload,
     discoveredBy: [...new Map(origins.map(origin => [JSON.stringify(origin), origin])).values()] } })), coverage };

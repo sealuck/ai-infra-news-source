@@ -70,6 +70,13 @@ export function publicFeed(db: DatabaseSync, from: string, through: string) {
       const [owner, repository] = parsed.pathname.split('/').filter(Boolean);
       if (parsed.hostname === 'github.com' && owner && repository) repositories.add(owner + '/' + repository);
     }
+    if (Array.isArray(summary.socialSources)) {
+      for (const value of summary.socialSources) {
+        const link = fields(value);
+        const url = typeof link.url === 'string' ? publicSourceUrl(link.url) : null;
+        if (url && typeof link.label === 'string' && link.label.trim()) sources.set(url, link.label);
+      }
+    }
     if (!projects.size) {
       const primary = /^github-(?:pr|release):([^@#]+)[@#]/i.exec(String(row.event_id))?.[1];
       for (const repo of primary ? [primary] : repositories.size === 1 && row.kind !== 'paper' ? repositories : []) {

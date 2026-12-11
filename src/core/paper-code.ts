@@ -5,6 +5,18 @@ export function githubRepository(value: string) {
   return /^[a-z\d-]+\/[a-z\d_.-]+$/i.test(path) && !/\/(\.|\.\.)$/.test(path) ? path : null;
 }
 
+export function trackedRepository(value: string) {
+  const url = URL.parse(value);
+  if (url?.origin === 'https://gitcode.com' && !url.username && !url.password) {
+    const fullName = url.pathname.slice(1).replace(/\/$/, '').replace(/\.git$/i, '');
+    if (!/^[\w-]+\/[\w.-]+$/.test(fullName) || /\/(\.|\.\.)$/.test(fullName)) return null;
+    const address = 'https://gitcode.com/' + fullName;
+    return { key: address, fullName, url: address, provider: 'gitcode' as const };
+  }
+  const fullName = githubRepository(value);
+  return fullName ? { key: fullName, fullName, url: 'https://github.com/' + fullName, provider: 'github' as const } : null;
+}
+
 export function paperCodeRepositories(summary: unknown, evidence: { url: string; payload: Record<string, unknown>; isPaperSource: boolean }[]) {
   const data = summary as { researchLinks?: unknown } | null;
   const links = Array.isArray(data?.researchLinks) ? data.researchLinks : [];

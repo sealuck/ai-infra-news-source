@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configuredSources, createDailyManifest, publishDaily, registerDailyCandidates, reviewDaily } from '../src/app/daily.js';
-import { assessDailyWithLlm, llmBackend, llmSettings, requestLlmJson } from '../src/app/llm-assessment.js';
+import { assessDailyWithLlm, editorialEvidence, llmBackend, llmSettings, requestLlmJson } from '../src/app/llm-assessment.js';
 import { modelEnvironment, prepareModelPreference, saveModelPreference } from '../src/app/model-preference.js';
 import { backtestKeyword, entryLabels, followAuthor, renameLabel } from '../src/app/project-actions.js';
 import { projectTools, type PendingAssistantProposal } from '../src/app/project-agent-tools.js';
@@ -440,11 +440,13 @@ test('paper imports get a versioned reading page and brief releases stay in the 
     const enriched = await (await fetch(origin + paperPath)).text();
     assert.match(enriched, /<h1>Arknife，/);
     assert.match(enriched, /<dl class="paper-credits detail-credits">[\s\S]*?<dt>作者<\/dt>[\s\S]*?<dt>机构<\/dt>/);
-    assert.match(enriched, /<dt>Likai Ma<\/dt><dd>Peking University<\/dd>/);
+    assert.match(enriched, /<dt>作者<\/dt><dd>[^<]*Likai Ma/);
+    assert.match(enriched, /<dt>机构<\/dt><dd>Peking University<\/dd>/);
+    assert.doesNotMatch(enriched, /查看原文作者与机构对应|原文章节/);
     assert.match(enriched, /<div class="section-text" lang="en">/);
     assert.doesNotMatch(enriched, /英文原文|>arXiv v1<\/a>/);
     assert.match(enriched, /Official paper title/);
-    assert.match(enriched, /https:\/\/arxiv\.org\/html\/2611\.13741v1#S7/);
+    assert.doesNotMatch(enriched, /https:\/\/arxiv\.org\/html\/2611\.13741v1#S7/);
     const preview = await previewKimi(db, '2611.13741v1');
     assert.equal(preview.status, 'ready');
     assert.equal(preview.source, 'https://papers.cool/arxiv/2611.13741');
@@ -911,6 +913,92 @@ test('X merges a paginated replies timeline with mirrors and audits unverified p
   assert(!calls.some(url => url.endsWith('/' + reply)));
   assert.equal(captured.coverage[0].status, 'partial');
   assert.match(captured.coverage[0].error!, new RegExp(unavailable + '.*404'));
+  assert.equal(calls.filter(url => url.endsWith('/' + unavailable)).length, 2);
+});
+
+test('daily X retries failed accounts and resumes partial timelines without duplicating verified posts', async () => {
+  const window = issueWindow('2026-12-05');
+  const start = Date.parse(window.from);
+  const status = (account: string, seconds: number) => {
+    const millis = start + seconds * 1000;
+    return {
+      id: ((BigInt(millis) - 1288834974657n) << 22n).toString(),
+      text: 'Compiler update', created_timestamp: millis / 1000, author: { screen_name: account },
+    };
+  };
+  const attempts = new Map<string, number>();
+  const batch = await scanDaily({
+    repositories: [], accounts: ['failed', 'partial', 'complete'], mirrors: ['https://mirror.test'],
+    categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    const address = new URL(url);
+    const account = address.pathname.split('/')[3];
+    const cursor = address.searchParams.get('cursor');
+    const key = [address.hostname, address.pathname, address.searchParams.get('count'), cursor].join(' ');
+    const attempt = (attempts.get(key) ?? 0) + 1;
+    attempts.set(key, attempt);
+    if (address.hostname === 'mirror.test') throw new SourceHttpError(404, url);
+    if (account === 'failed' && address.searchParams.get('count') !== '10') {
+      throw new SourceHttpError(404, url);
+    }
+    if (account === 'partial' && cursor && attempt === 1) throw new SourceHttpError(404, url);
+    const next = account === 'partial' && !cursor ? 'next' : null;
+    const results = account === 'complete' ? [] : [status(account, cursor ? 2 : 1)];
+    return JSON.stringify({ code: 200, results, cursor: { bottom: next } });
+  });
+  assert.deepEqual(batch.coverage.map(item => [item.scope, item.status]).sort(), [
+    ['complete', 'complete'], ['failed', 'complete'], ['partial', 'complete'],
+  ]);
+  assert.equal(attempts.get('api.fxtwitter.com /2/profile/complete/statuses 50 '), 1);
+  assert.equal(attempts.get('api.fxtwitter.com /2/profile/failed/statuses 20 '), 2);
+  assert.equal(attempts.get('api.fxtwitter.com /2/profile/failed/statuses 10 '), 1);
+  assert.equal(attempts.get('api.fxtwitter.com /2/profile/partial/statuses 50 '), 1);
+  assert.equal(attempts.get('api.fxtwitter.com /2/profile/partial/statuses 50 next'), 2);
+  assert.deepEqual(batch.records.map(record => record.scope).sort(), ['failed', 'partial', 'partial']);
+  assert.equal(new Set(batch.records.map(record => record.externalId + '/' + record.scope)).size, 3);
+});
+
+test('daily X preserves a quote and linked article through publication', async () => {
+  const window = issueWindow('2026-12-10');
+  const createdAt = new Date(Date.parse(window.from) + 1000);
+  const id = ((BigInt(createdAt.valueOf()) - 1288834974657n) << 22n).toString();
+  const blog = 'https://developer.nvidia.com/blog/example/';
+  const batch = await scanDaily({
+    repositories: [], accounts: ['researcher'], mirrors: [], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    const address = new URL(url);
+    assert.equal(address.pathname, '/2/profile/researcher/statuses');
+    assert.equal(address.searchParams.get('with_replies'), 'true');
+    return JSON.stringify({
+      code: 200,
+      results: [{ id, author: { screen_name: 'researcher' }, created_timestamp: createdAt.valueOf() / 1000,
+        text: 'The gain applies only to repeated prefixes.',
+        quote: { id: '42', author: { screen_name: 'NVIDIA' }, text: 'Our new KV cache benchmark.',
+          urls: [{ url: 'https://t.co/example', expanded_url: blog }] } }],
+    });
+  });
+  assert(batch.coverage.every(row => row.status === 'complete'));
+  assert.equal(batch.records.length, 1);
+  const record = batch.records[0];
+  const evidence = editorialEvidence('fixture', record);
+  assert.equal(evidence.evidence, 'The gain applies only to repeated prefixes.');
+  assert.deepEqual(evidence.quotedPost, { url: 'https://x.com/NVIDIA/status/42', author: 'NVIDIA',
+    text: 'Our new KV cache benchmark.', links: [blog] });
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const manifest = createDailyManifest(window, batch);
+    publishDaily(db, manifest, { schemaVersion: 1, manifestHash: manifest.manifestHash, entries: [{
+      primary: manifest.collection.records[0].alias, eventKind: 'technical_update', topicId: 'compiler',
+      title: '研究者解释 KV 缓存基准的适用条件', reasonToRead: '澄清实验条件',
+      summary: { digest: '研究者引用 NVIDIA 的 KV 缓存基准，指出收益依赖重复前缀。' },
+    }] });
+    assert.deepEqual(publicFeed(db, window.issue, window.issue).editions[0].items[0].sources, [
+      { url: record.url, label: '作者评论 · @researcher' },
+      { url: 'https://x.com/NVIDIA/status/42', label: '引用原帖 · @NVIDIA' },
+      { url: blog, label: '引用文章 · developer.nvidia.com' },
+    ]);
+  } finally { db.close(); }
 });
 
 test('daily arXiv RSS retries a temporary response within a separate request timeout', async t => {
@@ -1174,7 +1262,8 @@ test('collection settings drive the daily source list, topic review, and publica
     assert.match(watchPage, /name="arxivEnabled"/);
     assert.match(watchPage, /<select name="kind"><option value="person">作者<\/option><option value="organization">组织<\/option><\/select>/);
     const niansongSummary = watchPage.match(/id="watch-niansong-zhang"[^>]*><summary>([\s\S]*?)<\/summary>/)?.[1] ?? '';
-    assert.match(niansongSummary, /<small>[^<]*OpenAlex A5059293268/);
+    assert.match(niansongSummary, /<small>[^<]*ORCID 0000-0002-2850-0176/);
+    assert.doesNotMatch(niansongSummary, /OpenAlex/);
     assert.doesNotMatch(niansongSummary, /X 动态|arXiv 论文/);
     assert.doesNotMatch(watchPage, /name="(?:openAlexId|arxivAliases)"/);
     assert.equal((await save('watch', { name: 'Unverified Author', kind: 'person', watchChannels: '1', arxivEnabled: '1' })).status, 400);
@@ -1271,7 +1360,7 @@ test('collection settings drive the daily source list, topic review, and publica
     const manifest = createDailyManifest(window, { coverage: [], records: fixtureIds.map((id, index) => ({ source: 'arxiv', scope: id,
       externalId: id, revisionKey: 'v1', url: 'https://arxiv.org/abs/' + id + 'v1', published: { precision: 'instant', utc: window.from },
       submitted: null, payload: { title: index === 0 ? title : 'Fixture Mapping for Parallel Tensor Operations', abstract: '',
-        authors: index === 0 ? ['Fixture Author'] : ['Fixture Author', 'Fixture Coauthor'] },
+        authors: index === 0 ? ['Fixture Author', 'Fixture Earlier Coauthor'] : ['Fixture Author', 'Fixture Coauthor'] },
     })) });
     const review = reviewDaily(manifest, 10, undefined, policy);
     assert.equal(review.sources.arxiv.total, 2);
@@ -1325,9 +1414,13 @@ test('collection settings drive the daily source list, topic review, and publica
     const proposals = listWatchProposals(db);
     const secondCandidate = proposals.find(item => item.name === candidate.name)!;
     const coauthor = proposals.find(item => item.name === 'Fixture Coauthor')!;
+    const earlier = proposals.find(item => item.name === 'Fixture Earlier Coauthor')!;
+    assert.deepEqual(proposals.slice(0, 3).map(item => item.id), [secondCandidate.id, coauthor.id, earlier.id]);
     assert.equal(secondCandidate.paperAuthorPosition, 1);
     assert.equal(coauthor.paperAuthorPosition, 2);
     const reviewPage = await (await fetch(settings + 'watch&view=candidates&q=Fixture')).text();
+    assert.deepEqual(Array.from(reviewPage.matchAll(/<article id="candidate-([a-f0-9]+)"/g), match => match[1]),
+      [secondCandidate.id, coauthor.id, earlier.id]);
     const candidateCard = (id: string) => reviewPage.match(new RegExp('<article id="candidate-' + id + '"[\\s\\S]*?<\\/article>'))?.[0];
     const card = candidateCard(secondCandidate.id);
     assert(card);
@@ -1452,12 +1545,7 @@ test('a configured LLM creates an assessment for the existing publishing pipelin
       assert.equal(payload.response_format.type, 'json_object');
       assert.doesNotMatch(String(init?.body), /fixture-token|must not be sent/);
       const data = JSON.parse(payload.messages[1].content);
-      if (!data.entriesSchema) {
-        assert.deepEqual(data.fields, ['alias', 'title', 'time', 'source', 'rules']);
-        assert.deepEqual(data.candidates[0][4], ['needs-assessment']);
-        assert.doesNotMatch(payload.messages[1].content, /Adds a GPU path/);
-        return Response.json({ choices: [{ message: { content: JSON.stringify({ aliases: ['1'] }) } }] });
-      }
+      assert(data.entriesSchema);
       assert.equal(data.candidates[0].evidence, 'Adds a GPU path');
       return Response.json({ choices: [{ message: { content: JSON.stringify({ entries: [entry] }) } }] });
     });
@@ -1465,9 +1553,57 @@ test('a configured LLM creates an assessment for the existing publishing pipelin
     assert.equal(listItems(db, 'pending').length, 0);
     assert.equal(model.detailed, 1);
     await assert.rejects(assessDailyWithLlm(db, manifest, options, async () => Response.json({ choices: [{
-      message: { content: JSON.stringify({ aliases: ['invented'] }) },
+      message: { content: JSON.stringify({ entries: [{ ...entry, primary: 'invented' }] }) },
     }] })), /未提供的证据/);
     assert.equal(publishDaily(db, manifest, model.assessment).created, 1);
+  } finally { db.close(); }
+});
+
+test('LLM daily assessment evaluates all evidence across batches and preserves linked X posts', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const window = issueWindow('2026-12-10');
+    const post = (index: number, links: string[] = []): SourceRecord => ({
+      source: 'x', scope: 'researcher', externalId: String(index), revisionKey: '1',
+      url: 'https://x.com/researcher/status/' + index, submitted: null, published: { precision: 'instant', utc: window.from },
+      payload: { text: 'GPU serving technical update ' + index, author: 'researcher', links },
+    });
+    const manifest = createDailyManifest(window, {
+      records: [...Array.from({ length: 24 }, (_, index) => post(index + 1)), post(25, [post(24).url])], coverage: [],
+    });
+    const { alias: root } = manifest.collection.records.find(item => item.record.externalId === '24')!;
+    const { alias: reply } = manifest.collection.records.find(item => item.record.externalId === '25')!;
+    const seen = new Set<string>();
+    let selected = 0;
+    const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture-model', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:8080/v1/' });
+    const model = await assessDailyWithLlm(db, manifest, options, async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      const data = JSON.parse(payload.messages[1].content) as {
+        selected: unknown[]; candidates: { alias: string; evidence: string }[]; eventGroups: string[][];
+      };
+      assert(data.candidates.length <= options.batchSize);
+      assert.equal(data.selected.length, selected);
+      for (const candidate of data.candidates) {
+        assert.match(candidate.evidence, /GPU serving technical update/);
+        assert(!seen.has(candidate.alias));
+        seen.add(candidate.alias);
+      }
+      if (data.candidates.some(candidate => candidate.alias === root || candidate.alias === reply)) {
+        assert(data.eventGroups.some(group => group.includes(root) && group.includes(reply)));
+      }
+      const entries = data.candidates.filter(candidate => candidate.alias !== reply).map(candidate => ({
+        primary: candidate.alias, references: candidate.alias === root ? [reply] : [], eventKind: 'technical_update',
+        topicId: 'compiler', title: '研究者分享 GPU 推理实现进展', reasonToRead: '介绍实现细节', summary: { digest: '补充实现细节。' },
+      }));
+      selected += entries.length;
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ entries }) } }] });
+    });
+    assert.equal(model.sent, 25);
+    assert.equal(model.detailed, 25);
+    assert.equal(seen.size, 25);
+    assert.equal(model.assessment.entries.length, 24);
+    assert.equal(publishDaily(db, manifest, model.assessment).created, 24);
   } finally { db.close(); }
 });
 

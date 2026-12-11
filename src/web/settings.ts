@@ -3,6 +3,7 @@ import { loadPaperInterests } from '../app/paper-interests.js';
 import { editableWatchTargets, watchNoteReferences } from '../app/watch-settings.js';
 import { arxivWatchPaper, listWatchProposals } from '../app/watch-proposals.js';
 import { hash } from '../core/json.js';
+import { trackedRepository } from '../core/paper-code.js';
 import { pendingRepositories, trackedRepositories } from '../app/repository-tracking.js';
 import { trackingCategories } from '../app/tracking-categories.js';
 import { llmBackend } from '../app/llm-assessment.js';
@@ -171,7 +172,7 @@ function repositoryForm(item?: Repository, draft?: URLSearchParams, candidate = 
     + (query ? '&amp;q=' + encodeURIComponent(query) : '') + '" class="settings-form" data-settings-save>'
     + (item ? hidden('id', item.repository) + hidden('repository', item.repository)
       + (item.version ? hidden('version', draft?.get('version') ?? item.version) : '')
-      : '<label>GitHub 仓库链接<input name="repository" inputmode="url" required maxlength="220" placeholder="https://github.com/vllm-project/vllm" value="'
+      : '<label>GitHub 或 GitCode 仓库链接<input name="repository" inputmode="url" required maxlength="220" placeholder="https://github.com/vllm-project/vllm" value="'
         + esc(draft?.get('repository') ?? '') + '"></label>')
     + trackingTagFields('类别', item?.categories ?? [], draft, Boolean(item?.version) && !candidate)
     + paperSource(item?.paper) + trackingNote(draft?.get('note') ?? item?.note ?? '', '这个项目做什么？为什么跟踪？')
@@ -235,12 +236,14 @@ function trackingOrigin(source?: string) {
 }
 
 function repositoryRow(item: Repository, form: string, open: boolean, colors: Map<string, number>) {
+  const repo = trackedRepository(item.repository);
   return '<details id="repository-' + esc(item.repository) + '" class="settings-row" name="repository-editor"'
     + (open ? ' open' : '') + '><summary>'
     + trackingOrigin(item.source)
     + '<strong>' + esc(item.project) + '</strong>' + trackingBadges(item.categories, colors)
-    + '<small class="repository-meta"><a class="repository-link" href="https://github.com/' + esc(item.repository)
-    + '" target="_blank" rel="noopener noreferrer">' + githubIcon + '<span>' + esc(item.repository) + '</span></a>'
+    + '<small class="repository-meta"><a class="repository-link" href="' + esc(repo?.url ?? '')
+    + '" target="_blank" rel="noopener noreferrer">' + (repo?.provider === 'github' ? githubIcon : '')
+    + '<span>' + esc(repo?.provider === 'gitcode' ? 'GitCode · ' + repo.fullName : item.repository) + '</span></a>'
     + '</small></summary>' + form + '</details>';
 }
 
@@ -399,13 +402,14 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
     const watchRows = (items: WatchTarget[], awaitingSource = false) => items.map(target => {
       const activeX = hasWatchAccount(target) && target.trackingEnabled;
       const status = awaitingSource ? '待启用采集' : activeX || target.arxivEnabled ? '' : '已暂停';
+      const identifier = target.orcid ? 'ORCID ' + target.orcid : target.openAlexId ? 'OpenAlex ' + target.openAlexId : '';
       const description = [status, target.organization ? '组织 · ' + target.organization : '',
-        target.openAlexId ? 'OpenAlex ' + target.openAlexId : ''].filter(Boolean).join(' · ');
+        identifier].filter(Boolean).join(' · ');
       const form = watchForm(target, forId(target.id), keyword, !error && tabs.has('saved') && target.id === selected, awaitingSource);
       return row(target.arxivName ?? target.name, description, form, target.id === selected, 'watch-' + target.id, target);
     }).join('');
     const followingRows = watchRows(visibleTargets.filter(watchTargetConfigured));
-    const reviewRows = watchRows(visibleTargets.filter(target => !watchTargetConfigured(target)), true) + candidateRows(queue, keyword);
+    const reviewRows = candidateRows(queue, keyword) + watchRows(visibleTargets.filter(target => !watchTargetConfigured(target)), true);
     content = '<div class="settings-section-head"><h2>关注对象</h2>' + switcher + '</div>';
     content += '<div class="settings-tools"><form method="get" action="/configure" class="settings-search" role="search">' + hidden('tab', 'watch')
       + '<input type="hidden" name="view" value="candidates"' + (candidates ? '' : ' disabled') + '>'

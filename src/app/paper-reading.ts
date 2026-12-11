@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { plainText, fetchPaper, readHtml } from '../collectors/arxiv.js';
+import { arxivAuthorText } from '../collectors/paper-author-sources.js';
 import { paperCareer } from '../collectors/paper-career.js';
 import { hash, parseJson } from '../core/json.js';
 import { paperMetadata } from '../core/paper.js';
+import { issueWindow } from '../core/time.js';
 import { transaction } from '../db/connection.js';
-import { mergeVerifiedPaperCredits, verifiedPaperCredits, type PaperAuthorEvidence } from './paper-credits.js';
+import { mergeVerifiedPaperCredits, verifiedPaperCredits, type PaperAuthorEvidence, type SignedPaperAuthor } from './paper-credits.js';
 
-type Byline = { name: string; affiliations: string[] };
+type Byline = SignedPaperAuthor & { affiliations: string[] };
+type PaperHtml = { byline: Byline[]; sections: { title: string; anchor: string }[]; affiliations?: string[] };
 interface PaperReading {
   metadata?: { title: string; abstract: string; authors: string[]; firstDate?: string };
-  html?: { byline: Byline[]; sections: { title: string; anchor: string }[] } | null;
+  html?: PaperHtml | null;
   authorEvidence?: PaperAuthorEvidence | null;
   authorEvidencePending?: boolean;
 }
@@ -24,7 +27,10 @@ export function paperLinks(eventId: string, version: string) {
 
 export function readPaperReading(db: DatabaseSync, revisionId: string) {
   const row = db.prepare('SELECT evidence_json, last_error FROM paper_reading WHERE revision_id = ?').get(revisionId);
-  return row ? { evidence: parseJson(String(row.evidence_json)) as PaperReading, delayed: row.last_error !== null } : null;
+  if (!row) return null;
+  const evidence = parseJson(String(row.evidence_json)) as PaperReading;
+  if (evidence.html) evidence.html = reconcilePaperByline(evidence.html, evidence.metadata?.authors ?? []);
+  return { evidence, delayed: row.last_error !== null };
 }
 
 export function readPaperMetadata(db: DatabaseSync, eventId: string, revisionId: string) {
@@ -84,23 +90,103 @@ function latexElements(html: string, className: string) {
 function bylineText(markup: string) {
   const text = markup.split(/<(?:span|div|a)\b[^>]*(?:\bclass\s*=\s*["'][^"']*\bltx_(?:note|note_mark|role_email)\b|\bhref\s*=\s*["']mailto:)/i, 1)[0];
   return plainText(text.replace(/<sup\b[^>]*>[\s\S]*?<\/sup>/gi, ''))
-    .split(/(?:^|\s|[,(;])[^\s@<>]+@[\p{L}\d.-]+\.[\p{L}]{2,}|\s+(?:(?:co-)?corresponding authors?|(?:authors? )?contributed equally|equal contribution)\b/iu, 1)[0]
+    .split(/\bEmail\s*:|\{[^{}]+\}@[\p{L}\d.-]+\.[\p{L}]{2,}|(?:^|\s|[,(;])[^\s@<>]+@[\p{L}\d.-]+\.[\p{L}]{2,}|\s+(?:(?:co-)?corresponding authors?|(?:authors? )?contributed equally|equal contribution)\b/iu, 1)[0]
     .trim();
 }
 
-export function parsePaperHtml(html: string): NonNullable<PaperReading['html']> {
+const authorNameKey = (value: string) => arxivAuthorText(value).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+
+function bylineEmailHashes(markups: string[]) {
+  const addresses = new Set<string>();
+  for (const markup of markups) {
+    const text = plainText(markup).replace(/\{([^{}]+)\}@([\w.-]+\.[a-z]{2,})/gi, (_full, users: string, domain: string) =>
+      users.split(',').map(user => user.trim() + '@' + domain).join(' '));
+    const links = [...markup.matchAll(/\bhref=["']mailto:([^"'?\s]+)["']/gi)].map(match => match[1]);
+    for (const address of [...links, ...(text.match(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}\b/gi) ?? [])]) {
+      addresses.add(address.toLowerCase());
+    }
+  }
+  return [...addresses].map(address => hash(address));
+}
+
+function numberedSuperscripts(markup: string) {
+  return [...markup.matchAll(/<sup\b[^>]*>\s*(\d+(?:\s*,\s*\d+)*)\s*<\/sup>/gi)].map(match => ({
+    numbers: match[1].split(',').map(number => number.trim()), start: match.index, end: match.index + match[0].length,
+  }));
+}
+
+function groupedByline(person: string, contacts: { content: string }[], authors: readonly string[], emailHashes: string[]): Byline[] {
+  const markers = numberedSuperscripts(person);
+  if (markers.length < 2 || bylineText(person.slice(markers.at(-1)!.end))) return [];
+  const affiliations = new Map<string, string>();
+  for (const { content } of contacts) {
+    const groups = numberedSuperscripts(content);
+    groups.forEach((group, index) => {
+      const affiliation = bylineText(content.slice(group.end, groups[index + 1]?.start));
+      if (/\p{L}/u.test(affiliation)) for (const number of group.numbers) affiliations.set(number, affiliation);
+    });
+  }
+  const names = new Set(authors.map(authorNameKey));
+  const byline = markers.map((marker, index) => ({
+    name: bylineText(person.slice(markers[index - 1]?.end ?? 0, marker.start)).replace(/^[\s,;]+(?:and\s+)?/i, ''),
+    affiliations: marker.numbers.map(number => affiliations.get(number) ?? '').filter(Boolean),
+    ...(emailHashes.length ? { groupEmailHashes: emailHashes } : {}),
+  }));
+  return byline.every(author => author.affiliations.length && author.name && (!names.size || names.has(authorNameKey(author.name))))
+    && new Set(byline.map(author => authorNameKey(author.name))).size === byline.length ? byline : [];
+}
+
+export function reconcilePaperByline(html: PaperHtml, authors: readonly string[]): PaperHtml {
+  const names = [...new Set([...authors, ...html.byline.map(author => author.name)].map(authorNameKey).filter(Boolean))]
+    .sort((left, right) => right.length - left.length);
+  const isAuthorList = (value: string) => {
+    let remaining = authorNameKey(value);
+    if (!remaining) return false;
+    while (remaining) {
+      const name = names.find(name => remaining === name || remaining.startsWith(name + ' '));
+      if (!name) return false;
+      remaining = remaining.slice(name.length).trimStart();
+    }
+    return true;
+  };
+  const affiliations = new Set(html.affiliations);
+  const byline = html.byline.filter(author => {
+    const institutions = author.affiliations.filter(name => !isAuthorList(name));
+    if (institutions.length === author.affiliations.length) return true;
+    // A misparsed author group cannot establish which author owns the remaining affiliation.
+    for (const institution of institutions) affiliations.add(institution);
+    return false;
+  });
+  if (byline.length === html.byline.length) return html;
+  return { ...html, byline, ...(affiliations.size ? { affiliations: [...affiliations] } : {}) };
+}
+
+export function parsePaperHtml(html: string, authors: readonly string[] = []): PaperHtml {
   const article = html.match(/<article\b[^>]*class=["'][^"']*\bltx_document\b[^"']*["'][^>]*>([\s\S]*?)<\/article>/i)?.[1];
   if (!article) throw new Error('arXiv HTML does not contain a LaTeXML article');
   const header = article.split(/<(?:section|div)\b[^>]*class=["'][^"']*\bltx_(?:abstract|section)\b/)[0];
   const byline = latexElements(header, 'ltx_creator').flatMap(({ content: creator }) => {
-    const name = bylineText(latexElements(creator, 'ltx_personname')[0]?.content ?? '');
+    const person = latexElements(creator, 'ltx_personname')[0]?.content ?? '';
+    const name = bylineText(person);
     const contacts = latexElements(creator, 'ltx_role_affiliation');
     const institutions = latexElements(creator, 'ltx_affiliation_institution')
       .filter(institution => !contacts.some(contact => institution.start >= contact.start && institution.end <= contact.end));
     const affiliations = [...contacts, ...institutions].sort((a, b) => a.start - b.start)
       .map(({ content }) => bylineText(content).replace(/^Affiliation:\s*/i, '').replace(/\s+([,;])/g, '$1').replace(/[,;]+$/, '').trim())
       .filter(value => /\p{L}/u.test(value) && !value.includes('@'));
-    return name && affiliations.length ? [{ name, affiliations: [...new Set(affiliations)] }] : [];
+    const emailHashes = bylineEmailHashes([
+      ...latexElements(creator, 'ltx_role_email').map(({ content }) => content),
+      ...contacts.flatMap(({ content }) => /\bEmail\s*:/i.test(content) ? [content.split(/\bEmail\s*:/i).slice(1).join(' ')] : []),
+    ]);
+    const group = groupedByline(person, contacts, authors, emailHashes);
+    if (group.length) return group;
+    const orcids = new Set([...creator.matchAll(/\bhref=["']https?:\/\/orcid\.org\/(\d{4}-\d{4}-\d{4}-[\dX]{4})\/?["']/gi)]
+      .map(match => match[1].toUpperCase()));
+    const signature: SignedPaperAuthor = { name,
+      ...(emailHashes.length === 1 ? { emailHash: emailHashes[0] } : {}),
+      ...(orcids.size === 1 ? { orcid: [...orcids][0] } : {}) };
+    return name && (affiliations.length || signature.emailHash || signature.orcid)
+      ? [{ ...signature, affiliations: [...new Set(affiliations)] }] : [];
   });
   const sections = [...article.matchAll(/<section\b([^>]*\bclass=["'][^"']*\bltx_section\b[^"']*["'][^>]*)>\s*<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/g)]
     .flatMap(([, attributes, heading]) => {
@@ -108,12 +194,13 @@ export function parsePaperHtml(html: string): NonNullable<PaperReading['html']> 
       const title = plainText(heading);
       return anchor && title ? [{ title, anchor }] : [];
     });
-  return { byline, sections };
+  return reconcilePaperByline({ byline, sections }, authors);
 }
 
-function takeJobs(db: DatabaseSync) {
+function takeJobs(db: DatabaseSync, issue?: string) {
   const now = new Date();
   const claimedUntil = new Date(now.getTime() + 120_000).toISOString();
+  const cutoff = issue ? issueWindow(issue).until : null;
   return transaction(db, () => {
     const ready = db.prepare(`
       SELECT r.id, r.event_id, r.revision_key, p.evidence_json,
@@ -122,12 +209,14 @@ function takeJobs(db: DatabaseSync) {
       JOIN review_item i ON i.revision_id = r.id
       LEFT JOIN paper_reading p ON p.revision_id = r.id
       WHERE e.kind = 'paper' AND i.state <> 'deleted'
+        AND ($cutoff IS NULL OR EXISTS (SELECT 1 FROM daily_report_item item JOIN daily_report report ON report.id = item.report_id
+          WHERE item.revision_id = r.id AND report.time_zone = 'Asia/Shanghai' AND report.cutoff_utc = $cutoff))
         AND r.event_id GLOB 'arxiv:[0-9][0-9][0-9][0-9].[0-9][0-9][0-9][0-9]*'
-        AND (p.revision_id IS NULL OR p.retry_after_utc <= ?
+        AND (p.revision_id IS NULL OR p.retry_after_utc <= $now
           OR (p.retry_after_utc IS NULL AND json_type(p.evidence_json, '$.authorEvidence') IS NULL
             AND json_type(r.summary_json, '$.authorEvidence.notes[0]') IS NULL))
       ORDER BY r.rowid DESC
-    `).all(now.toISOString()).flatMap(row => {
+    `).all({ $now: now.toISOString(), $cutoff: cutoff }).flatMap(row => {
       const eventId = String(row.event_id);
       const links = paperLinks(eventId, String(row.revision_key));
       return links ? [{ revisionId: String(row.id), eventId, links, claimedUntil, creditsReady: Boolean(row.credits_ready),
@@ -162,7 +251,9 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   };
   const [meta, html] = await Promise.allSettled([metadata(), fullText()]);
   if (meta.status === 'fulfilled') cached.metadata = meta.value;
-  if (html.status === 'fulfilled') cached.html = html.value;
+  if (html.status === 'fulfilled') {
+    cached.html = html.value && reconcilePaperByline(html.value, cached.metadata?.authors ?? stored?.authors ?? []);
+  }
   const errors = [meta, html].flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []);
   const hour = 60 * 60_000;
   let retryCreditsAfter = 0;
@@ -191,10 +282,10 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry) };
 }
 
-export async function enrichPaperReadings(db: DatabaseSync, shouldContinue = () => true, maxBatches = Infinity) {
+export async function enrichPaperReadings(db: DatabaseSync, shouldContinue = () => true, maxBatches = Infinity, issue?: string) {
   const results = [];
   for (let batch = 0; batch < maxBatches && shouldContinue(); batch++) {
-    const jobs = takeJobs(db);
+    const jobs = takeJobs(db, issue);
     if (!jobs.length) break;
     results.push(...await Promise.all(jobs.map(job => enrichPaper(db, job))));
   }

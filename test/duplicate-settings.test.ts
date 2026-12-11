@@ -6,7 +6,7 @@ import test from 'node:test';
 import { readSetupDraft, saveSetupDraft, setupSelection, setupSnapshot } from '../src/app/collection-setup.js';
 import { seedDatabase } from '../src/app/config.js';
 import type { keywordHistory } from '../src/app/paper-backtest.js';
-import { loadPaperInterests, setupPaperTopic } from '../src/app/paper-interests.js';
+import { loadPaperInterests, matchPaperInterest, setupPaperTopic } from '../src/app/paper-interests.js';
 import { trackedRepositories } from '../src/app/repository-tracking.js';
 import { hash } from '../src/core/json.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -122,8 +122,8 @@ test('setup saves each scoped rule exactly and identifies it by both keywords an
     const agent = '内核开发 · 编程代理';
     const triton = '内核开发 · Triton';
     const terms = ['Ｋernel development ', 'multi-level kernel development'];
-    const withRule = (term: string, ruleTerms: string[], requiresAny: string[]) => ({ term,
-      rule: { terms: ruleTerms, requiresAny }, aliases: ['example retrieval hint'], verifiedAliases: ['out-of-scope alias'],
+    const withRule = (term: string, ruleTerms: string[], requiresAny: string[], artifact?: 'accelerator-kernel') => ({ term,
+      rule: { terms: ruleTerms, requiresAny, ...(artifact ? { artifact } : {}) }, aliases: ['example retrieval hint'], verifiedAliases: ['out-of-scope alias'],
       validated: true as const, independent: 3 });
     const draft = (id: string, keywords: ReturnType<typeof withRule>[]) => {
       const snapshot = setupSnapshot(db);
@@ -154,6 +154,15 @@ test('setup saves each scoped rule exactly and identifies it by both keywords an
     assert.equal((await save('papers', { id: agentRule.id, version: hash(agentRule), action: 'remove' })).status, 303);
     assert.equal((await apply('stale', agent)).status, 303);
     assert.deepEqual(rules(), [{ ...agentRule, enabled: false }, tritonRule]);
+
+    const kernelScope = 'Agent knowledge reuse for kernels';
+    draft('artifact', [withRule(kernelScope, ['knowledge reuse'], ['agent'], 'accelerator-kernel')]);
+    assert.equal((await apply('artifact', kernelScope)).status, 303);
+    const scopedRule = rules().at(-1)!;
+    assert.equal(scopedRule.artifact, 'accelerator-kernel');
+    const tracking = loadPaperInterests(db);
+    assert(matchPaperInterest({ title: 'Knowledge Reuse by GPU Kernel Agents', abstract: '' }, tracking).topics.includes(scopedRule.id));
+    assert(!matchPaperInterest({ title: 'Knowledge Reuse by Organizational Agents', abstract: '' }, tracking).topics.includes(scopedRule.id));
   });
 });
 

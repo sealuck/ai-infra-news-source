@@ -3,7 +3,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { openDatabase, transaction } from '../db/connection.js';
 import { beijingDate, issueWindow } from '../core/time.js';
 import { publicSourceUrl } from './public-feed.js';
-import { paperAwardsForEvidence, storedPaperAuthorEvidence, verifiedPaperAwards } from './paper-credits.js';
+import { paperAwardsForEvidence, paperAwardsFromByline, storedPaperAuthorEvidence, verifiedPaperAwards } from './paper-credits.js';
+import { readPaperReading } from './paper-reading.js';
+import { paperMetadata } from '../core/paper.js';
 
 export function publicSnapshot(path: string, from: string, through: string, { includeArchives = true, includeLabels }: {
   includeArchives?: boolean; includeLabels?: boolean;
@@ -46,14 +48,24 @@ export function publicSnapshot(path: string, from: string, through: string, { in
         primary_topic_id, title, summary_json, reason_to_read, published_json, public_date
         FROM event_revision WHERE id${inSet} ORDER BY rowid`, revisionIds, revisionIds);
       const readings = select('SELECT revision_id, evidence_json, NULL AS retry_after_utc, NULL AS last_error FROM paper_reading WHERE revision_id' + inSet, revisionIds);
-      const readingByRevision = new Map(readings.map(reading => [reading.revision_id, JSON.parse(String(reading.evidence_json)).authorEvidence]));
       const awards = verifiedPaperAwards(source);
       for (const revision of revisions) {
         if (!String(revision.event_id).startsWith('arxiv:')) continue;
         const summary = JSON.parse(String(revision.summary_json));
-        const evidence = storedPaperAuthorEvidence(summary.authorEvidence, readingByRevision.get(revision.id));
-        const authorAwards = paperAwardsForEvidence(evidence, awards);
-        if (authorAwards.length) revision.summary_json = JSON.stringify({ ...summary, authorAwards });
+        const eventId = String(revision.event_id);
+        const revisionId = String(revision.id);
+        const reading = readPaperReading(source, revisionId)?.evidence;
+        const evidence = storedPaperAuthorEvidence(summary.authorEvidence, reading?.authorEvidence);
+        const metadata = reading?.metadata;
+        const stored = metadata?.firstDate ? null : paperMetadata(source, eventId, revisionId);
+        const date = metadata?.firstDate ?? stored?.date;
+        const byline = reading?.html?.byline ?? [];
+        const authorAwards = [
+          ...paperAwardsForEvidence(evidence, awards),
+          ...(date && byline.length ? paperAwardsFromByline(eventId, date, metadata?.authors ?? stored?.authors ?? [], byline, evidence, awards) : []),
+        ];
+        if (authorAwards.length) revision.summary_json = JSON.stringify({ ...summary,
+          authorAwards: [...(Array.isArray(summary.authorAwards) ? summary.authorAwards : []), ...authorAwards] });
       }
       insertRows('event_revision', revisions);
       const review = snapshot.prepare('INSERT INTO review_item (id, revision_id) VALUES (?, ?)');

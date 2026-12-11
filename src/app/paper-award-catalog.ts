@@ -42,7 +42,8 @@ export function catalogAwardAuthors() {
       const index = byline.indexOf(author.name);
       const position = index >= 0 && index === byline.lastIndexOf(author.name) ? index + 1 : undefined;
       const awardInfo: PaperAwardInfo = { venue, year, name: award, position };
-      return [{ authorId: author.id, name: author.name, label, url, awardInfo, workIndex, announcedOn }];
+      return [{ authorId: author.id, name: author.name, label, url, awardInfo, workIndex, announcedOn,
+        arxivId: record.arxivId, coauthors: byline.filter(name => name !== author.name) }];
     });
   });
 }

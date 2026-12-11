@@ -3,9 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { validArxivCategory } from '../app/arxiv-categories.js';
 import { folded } from '../core/search.js';
 import { beijingDate } from '../core/time.js';
-import { arxivAuthorKeywords, decodeHtml, parsePaper, plainText, readHtml } from './arxiv.js';
+import { arxivAuthorKeywords, decodeHtml, parsePaper, plainText, readHtml, SourceHttpError } from './arxiv.js';
 import { arxivApiQuery as paperQuery, arxivAtomPage as atom, arxivSearchPhrases } from './arxiv-atom.js';
-import { paperRss } from './paper-search.js';
+import { paperRss, paperSearchPage } from './paper-search.js';
 
 const modernId = /^(\d{4}\.\d{4,5})(v[1-9]\d*)?$/;
 
@@ -18,7 +18,7 @@ function paperId(input: string) {
 }
 
 export type SetupPaper = { id: string; title: string; abstract: string; comment?: string; keywords?: string[]; citedTitles?: string[];
-  authors: string[]; categories: string[]; submitted: string | null };
+  projectUrls?: string[]; authors: string[]; categories: string[]; submitted: string | null };
 
 export function setupPaperUrl(paper: Pick<SetupPaper, 'id'>) {
   return (/^W\d+$/.test(paper.id) ? 'https://openalex.org/' : 'https://arxiv.org/abs/') + paper.id;
@@ -27,10 +27,10 @@ export function setupPaperUrl(paper: Pick<SetupPaper, 'id'>) {
 let arxivRequests = Promise.resolve();
 let lastArxivRequest = 0;
 
-function setupArxivRead(url: string, read: (url: string) => Promise<string>, budget?: AbortSignal) {
+function setupArxivRead(url: string, read: (url: string) => Promise<string>, budget?: AbortSignal, notBefore = 0) {
   if (read !== readHtml) return read(url);
   const pending = arxivRequests.then(async () => {
-    await delay(Math.max(0, lastArxivRequest + 3000 - Date.now()), undefined, { signal: budget });
+    await delay(Math.max(0, Math.max(notBefore, lastArxivRequest + 3000) - Date.now()), undefined, { signal: budget });
     lastArxivRequest = Date.now();
     return readHtml(url, budget);
   });
@@ -39,21 +39,65 @@ function setupArxivRead(url: string, read: (url: string) => Promise<string>, bud
 }
 
 type SetupArxivQuery = { term: string; terms: string[]; citedTitles: string[]; requiresAny?: string[] };
+type SetupArxivFailure = 'rate-limit' | 'timeout' | 'network' | 'response' | 'cancelled';
+type SetupArxivResult = { term: string; papers: SetupPaper[]; total: number | null; failed: boolean; failure?: SetupArxivFailure };
 
-export async function searchSetupArxiv(queries: SetupArxivQuery[], read: (url: string) => Promise<string>, filter?: string, budget?: AbortSignal):
-Promise<{ term: string; papers: SetupPaper[]; total: number | null; failed: boolean }[]> {
-  const results = [];
+function searchFailure(error: unknown, budget?: AbortSignal): SetupArxivFailure {
+  if (budget?.aborted) return 'cancelled';
+  if (error instanceof SourceHttpError) {
+    if (error.status === 429) return 'rate-limit';
+    if (error.status === 408) return 'timeout';
+    return error.status >= 500 ? 'network' : 'response';
+  }
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name)) return 'timeout';
+  return error instanceof TypeError ? 'network' : 'response';
+}
+
+export async function searchSetupArxiv(queries: SetupArxivQuery[], read: (url: string) => Promise<string>, filter?: string, budget?: AbortSignal) {
+  const results: SetupArxivResult[] = [];
+  let retryAt = 0;
   for (const { term, terms, citedTitles, requiresAny } of queries) {
+    const titles = citedTitles.map(title => 'ti:"' + title.replace(/["\\]/g, ' ') + '"');
+    const expression = '(' + [arxivSearchPhrases(terms), ...titles].join(' OR ') + ')';
+    const query = [filter, expression, requiresAny?.length ? arxivSearchPhrases(requiresAny) : undefined].filter(Boolean).join(' AND ');
+    const url = paperQuery({ search_query: query, max_results: '24', sortBy: 'relevance' });
     try {
       budget?.throwIfAborted();
-      const titles = citedTitles.map(title => 'ti:"' + title.replace(/["\\]/g, ' ') + '"');
-      const expression = '(' + [arxivSearchPhrases(terms), ...titles].join(' OR ') + ')';
-      const query = [filter, expression, requiresAny?.length ? arxivSearchPhrases(requiresAny) : undefined].filter(Boolean).join(' AND ');
-      const url = paperQuery({ search_query: query, max_results: '24', sortBy: 'relevance' });
-      const result = atom(await setupArxivRead(url, read, budget));
+      if (retryAt - Date.now() > 20_000) throw new SourceHttpError(429, url);
+      const result = atom(await setupArxivRead(url, read, budget, retryAt));
       results.push({ term, papers: result.papers, total: result.total, failed: false });
-    } catch {
-      results.push({ term, papers: [] as SetupPaper[], total: null, failed: true });
+    } catch (error) {
+      let failure = searchFailure(error, budget);
+      if (failure === 'rate-limit' && error instanceof SourceHttpError) {
+        retryAt = Math.max(retryAt, Date.now() + (error.retryAfterMs ?? 5000));
+      }
+      if (retryAt - Date.now() <= 20_000 && ['rate-limit', 'timeout', 'network'].includes(failure)) {
+        try {
+          if (filter) {
+            const result = atom(await setupArxivRead(url, read, budget, retryAt));
+            results.push({ term, papers: result.papers, total: result.total, failed: false });
+          } else {
+            const quoted = (values: string[]) => {
+              const phrases = values.map(value => '"' + value.replace(/["\\]/g, ' ') + '"');
+              return phrases.length > 1 ? '(' + phrases.join(' OR ') + ')' : (phrases[0] ?? '');
+            };
+            const webQuery = [quoted([...terms, ...citedTitles]), requiresAny?.length ? quoted(requiresAny) : ''].filter(Boolean).join(' AND ');
+            const address = 'https://arxiv.org/search/?' + new URLSearchParams({ query: webQuery,
+              searchtype: 'all', abstracts: 'show', size: '25', order: '-submitted_date' });
+            const page = paperSearchPage(await setupArxivRead(address, read, budget, retryAt));
+            assert(Number.isFinite(page.total) && page.rows.length === page.size, 'arXiv 网页检索结果不完整。');
+            results.push({ term, papers: page.rows.map(row => ({ ...row, submitted: null, categories: [] })),
+              total: page.total, failed: false });
+          }
+          continue;
+        } catch (fallbackError) {
+          failure = searchFailure(fallbackError, budget);
+          if (failure === 'rate-limit' && fallbackError instanceof SourceHttpError) {
+            retryAt = Math.max(retryAt, Date.now() + (fallbackError.retryAfterMs ?? 5000));
+          }
+        }
+      }
+      results.push({ term, papers: [], total: null, failed: true, failure });
     }
   }
   return results;
@@ -65,6 +109,23 @@ function bibliographyTitles(html: string) {
     const text = title ? plainText(title[1]).replace(/\.$/, '') : '';
     return text.length >= 12 && text.length <= 240 ? [text] : [];
   });
+}
+
+function declaredProjectUrls(paper: SetupPaper, html = '') {
+  const declaration = /\b(?:our (?:source )?code|our implementation|official (?:code|repository|implementation)|(?:code|implementation) (?:is|will be) (?:available|released))\b/i;
+  const body = html.split(/<(?:section|div)\b[^>]*class=["'][^"']*\bltx_bibliography\b/i, 1)[0];
+  const paragraphs = Array.from(body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi), ([, paragraph]) =>
+    plainText(paragraph.replace(/<a\b[^>]*\shref\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/a>/gi, '$1')));
+  const urls = new Map<string, string>();
+  for (const text of [paper.abstract, paper.comment ?? '', ...paragraphs]) {
+    for (const match of text.matchAll(/https:\/\/(?:github\.com|gitcode\.com)\/[a-z\d_.-]+\/[a-z\d_.-]+(?=$|[\/\s),.;!?\]#])/gi)) {
+      if (!declaration.test(text.slice(Math.max(0, match.index - 220), match.index))) continue;
+      const url = URL.parse(match[0].replace(/\.+$/, ''));
+      if (!url || !/^\/[a-z\d_-][\w.-]*\/[a-z\d_-][\w.-]*$/i.test(url.pathname)) continue;
+      urls.set(folded(url.href), url.href);
+    }
+  }
+  return [...urls.values()];
 }
 
 export function previousCalendarMonth(now: Date) {
@@ -144,6 +205,7 @@ export async function inspectArxivSetup(examples: string[],
     return { input: item, paper: verified.find(paper => id ? matchesId(paper, id) : folded(paper.title) === folded(item)) };
   });
   const references = [...new Set(checked.flatMap(item => item.paper ?? []))];
+  for (const paper of references) paper.projectUrls = declaredProjectUrls(paper);
   const metadataBudget = AbortSignal.timeout(6500);
   for (let start = 0; start < references.length && !metadataBudget.aborted; start += 4) {
     await Promise.allSettled(references.slice(start, start + 4).map(async paper => {
@@ -151,6 +213,7 @@ export async function inspectArxivSetup(examples: string[],
       const html = await (read === readHtml ? readHtml(url, metadataBudget) : read(url));
       paper.keywords = arxivAuthorKeywords(html);
       paper.citedTitles = bibliographyTitles(html);
+      paper.projectUrls = declaredProjectUrls(paper, html);
     }));
   }
   const verifiedCategories = [...new Set(checked.flatMap(item => item.paper?.categories ?? []))];

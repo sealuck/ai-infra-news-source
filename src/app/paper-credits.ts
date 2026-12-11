@@ -9,7 +9,7 @@ import { catalogAwardAuthors, type PaperAwardInfo } from './paper-award-catalog.
 import { publicSourceUrl } from './public-feed.js';
 
 export type PaperCredit = {
-  name: string; label: string; url: string; awardInfo?: PaperAwardInfo; workIndex?: string; forCurrentPaper?: boolean;
+  name: string; label: string; url: string; awardInfo?: PaperAwardInfo; workIndex?: string; forCurrentPaper?: boolean; authorId?: string;
 };
 export type ProjectOrganization = { name: string; url: string };
 export type PaperAuthorEvidence = {
@@ -17,15 +17,22 @@ export type PaperAuthorEvidence = {
   identities: IndexedPaperAuthor[];
   notes: (PaperCredit & { workIndex: string })[];
 };
-type Award = PaperCredit & { awardInfo: PaperAwardInfo; announcedOn?: string };
+export type SignedPaperAuthor = { name: string; emailHash?: string; orcid?: string; groupEmailHashes?: string[] };
+type Award = PaperCredit & { awardInfo: PaperAwardInfo; announcedOn?: string; arxivId?: string;
+  coauthors?: string[] };
 
 const highlights = readJson(join(root, 'config', 'paper-credit-highlights.json')) as {
   institutions: string[];
+  institutionDisplayNames?: Record<string, string>;
   authors: Record<string, PaperCredit[]>;
   repositoryOrganizations?: Record<string, ProjectOrganization>;
   authorIdentityCorrections?: { workIndex: string; indexedAuthorId: string; verifiedAuthorId: string }[];
+  authorBylines?: Record<string, { emailHash?: string; orcid?: string; paperNames?: string[]; sourceUrl: string;
+    collaboration?: { authors: string[]; sourceUrl: string } }>;
 };
 export const highlightedInstitutions = highlights.institutions;
+export const institutionDisplayNames = new Map(Object.entries(highlights.institutionDisplayNames ?? {})
+  .map(([name, display]) => [name.toLowerCase(), display]));
 const authorKey = (name: string) => arxivAuthorText(name).toLowerCase();
 const authorIdentityCorrections = new Map((highlights.authorIdentityCorrections ?? []).map(correction =>
   [correction.workIndex + '|' + correction.indexedAuthorId, correction.verifiedAuthorId]));
@@ -143,22 +150,78 @@ export function paperAwardsForEvidence(evidence: PaperAuthorEvidence[], awards: 
     const entries = awards.get(id) ?? [];
     const direct = entries.find(award => award.workIndex && evidence.some(item => item.identities.some(author =>
       author.paper === award.workIndex && verifiedAwardAuthorId(author.authorId, author.paper) === id)));
-    const previous = entries.filter(award => award.announcedOn ? award.announcedOn <= date : award.awardInfo.year < Number(date.slice(0, 4)))
-      .sort((a, b) => b.awardInfo.year - a.awardInfo.year)[0];
+    const previous = previousAward(entries, date);
     const award = direct ?? previous;
     return award ? [{ name, label: award.label, url: award.url, awardInfo: award.awardInfo,
       workIndex: award.workIndex, forCurrentPaper: direct ? true : undefined }] : [];
   });
 }
 
-export function paperAuthorNotes(eventId: string, evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>, exported: unknown) {
+function previousAward(entries: Award[], date: string) {
+  return entries.filter(award => award.announcedOn ? award.announcedOn <= date : award.awardInfo.year < Number(date.slice(0, 4)))
+    .sort((a, b) => b.awardInfo.year - a.awardInfo.year)[0];
+}
+
+export function paperAwardsFromByline(eventId: string, date: string, authors: string[], byline: SignedPaperAuthor[],
+  evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>): PaperCredit[] {
+  const uniqueNames = authors.map(authorKey).filter((key, _, all) => all.indexOf(key) === all.lastIndexOf(key));
+  const names = new Set(uniqueNames);
+  const indexed = new Set(evidence.flatMap(item => item.identities.map(author => authorKey(author.name))));
+  const candidates = new Map<string, Set<string>>();
+  const bylineByName = new Map(byline.filter(author => byline.filter(item => authorKey(item.name) === authorKey(author.name)).length === 1)
+    .map(author => [authorKey(author.name), author]));
+  const namesByOrcid = new Map<string, string[]>();
+  for (const [key, signature] of bylineByName) {
+    if (signature.orcid && names.has(key)) {
+      namesByOrcid.set(signature.orcid, [...(namesByOrcid.get(signature.orcid) ?? []), key]);
+    }
+  }
+  const sharesCoauthors = (coauthors: string[], key: string) =>
+    new Set(coauthors.map(authorKey).filter(name => name !== key && names.has(name))).size >= 3;
+  for (const [id, entries] of awards) for (const award of entries) {
+    const authorByline = highlights.authorBylines?.[id];
+    const verified = authorByline && publicSourceUrl(authorByline.sourceUrl) ? authorByline : undefined;
+    const collaboration = verified?.collaboration;
+    const signed = verified?.orcid ? namesByOrcid.get(verified.orcid) : undefined;
+    const verifiedAliases = new Set(verified?.paperNames?.map(authorKey));
+    const signedAlias = signed?.length === 1 && verifiedAliases.has(signed[0]) ? signed : [];
+    for (const key of new Set([authorKey(award.name), ...signedAlias])) {
+      if (!names.has(key) || indexed.has(key)) continue;
+      const signature = bylineByName.get(key);
+      if (signature?.orcid && verified?.orcid && signature.orcid !== verified.orcid) continue;
+      const fingerprintMatch = (signed?.length === 1 && signed[0] === key)
+        || (verified?.emailHash && (signature?.emailHash === verified.emailHash
+          || signature?.groupEmailHashes?.includes(verified.emailHash)));
+      if (!fingerprintMatch && !sharesCoauthors(award.coauthors ?? [], key)
+        && !(collaboration && publicSourceUrl(collaboration.sourceUrl) && sharesCoauthors(collaboration.authors, key))) continue;
+      const matches = candidates.get(key) ?? new Set<string>();
+      matches.add(id);
+      candidates.set(key, matches);
+    }
+  }
+  return authors.flatMap(name => {
+    const matches = candidates.get(authorKey(name));
+    if (matches?.size !== 1) return [];
+    const id = [...matches][0];
+    const award = previousAward((awards.get(id) ?? []).filter(item => 'arxiv:' + item.arxivId !== eventId), date);
+    return award ? [{ name, label: award.label, url: award.url, awardInfo: award.awardInfo, workIndex: award.workIndex, authorId: id }] : [];
+  });
+}
+
+export function paperAuthorNotes(eventId: string, evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>, exported: unknown,
+  unindexed?: { date: string; authors: string[]; byline: SignedPaperAuthor[] }) {
   const notes = new Map<string, PaperCredit>(evidence.flatMap(item => item.notes).map(note => [authorKey(note.name), note]));
   if (Array.isArray(exported)) for (const note of exported) {
     if (typeof note?.name === 'string' && typeof note.label === 'string' && typeof note.url === 'string' && publicSourceUrl(note.url)) {
-      notes.set(authorKey(note.name), note);
+      const key = authorKey(note.name);
+      const indexed = note.authorId && evidence.some(item => item.identities.some(author => authorKey(author.name) === key));
+      if (!indexed || note.authorId === identityFor(note.name, evidence)) notes.set(key, note);
     }
   }
   for (const note of paperAwardsForEvidence(evidence, awards)) notes.set(authorKey(note.name), note);
+  if (unindexed) for (const note of paperAwardsFromByline(eventId, unindexed.date, unindexed.authors, unindexed.byline, evidence, awards)) {
+    if (!notes.get(authorKey(note.name))?.awardInfo) notes.set(authorKey(note.name), note);
+  }
   for (const note of highlights.authors[eventId] ?? []) {
     const key = authorKey(note.name);
     if (note.awardInfo || !notes.get(key)?.awardInfo) notes.set(key, note);
@@ -175,6 +238,7 @@ const shortAwardNames = new Map([
   ['distinguished paper', '杰出论文'],
   ['distinguished student paper', '杰出学生论文'],
   ['test of time', '时间检验奖'],
+  ['gordon bell prize for climate modelling', '戈登贝尔气候建模奖'],
   ['best paper honorable mention', '最佳论文荣誉提名'],
   ['outstanding paper honorable mention', '杰出论文荣誉提名'],
   ['best paper runner-up', '最佳论文亚军'],

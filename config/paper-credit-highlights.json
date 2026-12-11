@@ -23,6 +23,20 @@
     "Huawei Technologies Co., Ltd.",
     "Huawei Research",
     "Huawei Hilbert Research Center",
+    "Google",
+    "Google Research",
+    "Google DeepMind",
+    "Google LLC",
+    "谷歌",
+    "Microsoft",
+    "Microsoft Research",
+    "Microsoft Research Asia",
+    "微软",
+    "微软研究院",
+    "微软亚洲研究院",
+    "IBM",
+    "IBM Research",
+    "International Business Machines",
     "OpenAI",
     "MiniMax",
     "Arm Ltd.",
@@ -30,6 +44,12 @@
     "Institute of Artificial Intelligence (TeleAI), China Telecom",
     "中国电信人工智能研究院"
   ],
+  "institutionDisplayNames": {
+    "ETH Zurich": "苏黎世联邦理工学院",
+    "ETH Zürich": "苏黎世联邦理工学院",
+    "ETH Zurich, Zurich, Switzerland": "苏黎世联邦理工学院",
+    "ETH Zürich, Zürich, Switzerland": "苏黎世联邦理工学院"
+  },
   "repositoryOrganizations": {
     "apache/tvm": { "name": "Apache Software Foundation", "url": "https://apache.org/foundation/board/minutes/TVM.html" },
     "ggml-org/llama.cpp": { "name": "Hugging Face", "url": "https://huggingface.co/blog/ggml-joins-hf" },
@@ -56,6 +76,48 @@
       ]
     }
   ],
+  "authorBylines": {
+    "https://openalex.org/A5026990786": {
+      "orcid": "0000-0002-1333-9797",
+      "sourceUrl": "https://dblp.org/pid/16/3869.html"
+    },
+    "https://openalex.org/A5016776689": {
+      "emailHash": "4be130704aa4a5b3b2452bdfd58ceab67182ed8a0e2f1fcc3a21967017a71894",
+      "orcid": "0000-0003-2887-6963",
+      "sourceUrl": "https://global.ucla.edu/apc/person/866"
+    },
+    "https://openalex.org/A5007048525": {
+      "emailHash": "2eb05097b54ec951d7a68a452dc69fbbf983d71c00ef89c001c5b5f0bf2e6a6d",
+      "orcid": "0000-0001-5052-9808",
+      "sourceUrl": "https://www.computerscience.uchicago.edu/people/kexin-pei/"
+    },
+    "https://openalex.org/A5044806450": {
+      "orcid": "0000-0001-9095-9108",
+      "sourceUrl": "https://orcid.org/0000-0001-9095-9108"
+    },
+    "https://openalex.org/A5120351181": {
+      "orcid": "0009-0008-7855-2290",
+      "paperNames": ["Yakup Koray Budanaz"],
+      "sourceUrl": "https://orcid.org/0009-0008-7855-2290"
+    },
+    "https://openalex.org/A5120400063": {
+      "orcid": "0009-0001-0896-3026",
+      "sourceUrl": "https://orcid.org/0009-0001-0896-3026"
+    },
+    "https://openalex.org/A5133164114": {
+      "emailHash": "9c9f5381f2dd5c1f578c85c556b3d9f42a79138f4ac5959a3e1116bc3b6b7c4b",
+      "orcid": "0000-0003-3900-7501",
+      "sourceUrl": "https://cs.pku.edu.cn/info/1087/6460.htm"
+    },
+    "https://openalex.org/A5043464306": {
+      "orcid": "0000-0001-9831-2202",
+      "sourceUrl": "https://seng.hkust.edu.hk/about/people/faculty/song-guo",
+      "collaboration": {
+        "sourceUrl": "https://researchportal.hkust.edu.hk/en/publications/kvdrive-a-holistic-multi-tier-kv-cache-management-system-for-long/",
+        "authors": ["Jian Lin", "Jiazhi Mi", "Zicong Hong", "Haodong Wang", "Qianli Liu", "Haoyue Zhang", "Peng Li"]
+      }
+    }
+  },
   "authors": {
     "arxiv:2612.08368": [
       { "name": "Jingbo Wang", "label": "合著论文获 PLDI 2023 杰出论文奖", "url": "https://pldi23.sigplan.org/track/pldi-2023-pldi", "awardInfo": { "venue": "PLDI", "year": 2023, "name": "Distinguished Paper Award", "position": 1 } }

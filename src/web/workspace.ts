@@ -10,6 +10,7 @@ import { folded } from '../core/search.js';
 import { hash } from '../core/json.js';
 import { newsTitle } from '../core/news-title.js';
 import { displayDigest, paperDigestParts } from '../core/news-digest.js';
+import { paperMetadata } from '../core/paper.js';
 import type { TimeEvidence } from '../core/time.js';
 import { esc, paperCredits, paragraphs, readingLinks, readingParagraphs, safeLink } from './views.js';
 import { displaySources, paperCardSources, stripPaperSourceNotes, trimSourceFooters } from './source-links.js';
@@ -78,12 +79,18 @@ function revisionCredits(db: DatabaseSync, event: Event, revision: Revision, dra
   const publishedAuthors = reading?.metadata?.authors ?? [];
   const authors = draft.entities?.author ?? (publishedAuthors.length ? publishedAuthors
     : reported.authors.length ? reported.authors : byline.length ? byline.map(author => author.name) : entities.author);
-  const affiliations = draft.entities?.organization ?? (byline.length ? byline.flatMap(author => author.affiliations)
+  const sourceAffiliations = [...byline.flatMap(author => author.affiliations), ...(reading?.html?.affiliations ?? [])];
+  const affiliations = draft.entities?.organization ?? (sourceAffiliations.length ? sourceAffiliations
     : reported.affiliations.length ? reported.affiliations : entities.organization);
   const revisionSummary = object(revision.summary);
   const evidence = storedPaperAuthorEvidence(revisionSummary.authorEvidence, reading?.authorEvidence);
+  const cachedDate = reading?.metadata?.firstDate ?? evidence[0]?.date;
+  const stored = event.kind === 'paper' && (!cachedDate || !publishedAuthors.length) ? paperMetadata(db, event.id, revision.id) : null;
+  const date = cachedDate ?? stored?.date;
+  const signedAuthors = publishedAuthors.length ? publishedAuthors : stored?.authors ?? [];
+  const unindexed = date && signedAuthors.length ? { date, authors: signedAuthors, byline } : undefined;
   return { authors: uniqueNames(authors), affiliations: uniqueNames(affiliations), reported,
-    authorNotes: paperAuthorNotes(event.id, evidence, awards, revisionSummary.authorAwards) };
+    authorNotes: paperAuthorNotes(event.id, evidence, awards, revisionSummary.authorAwards, unindexed) };
 }
 
 function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): EntryDraft {
@@ -113,6 +120,12 @@ function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): Ent
   for (const row of array(summary.researchLinks)) {
     const ref = object(row);
     if (typeof ref.url === 'string') sources.set(ref.url, plain(ref.label).trim() || plain(ref.title).trim() || sources.get(ref.url) || '');
+  }
+  for (const row of array(summary.socialSources)) {
+    const ref = object(row);
+    if (typeof ref.url === 'string' && typeof ref.label === 'string' && ref.label.trim()) {
+      sources.set(ref.url, ref.label);
+    }
   }
   if (db && event.kind === 'paper') for (const repo of revisionCodeRepositories(db, revision.id, summary)) {
     sources.set('https://github.com/' + repo, '配套代码 · ' + repo);
@@ -213,20 +226,14 @@ export function abstractPairs(english: string, chinese: string) {
 
 const abstractTitle = '原文摘要';
 
-function paperEvidence(db: DatabaseSync, event: Event, revision: Revision, originalId: string, readOnly: boolean) {
-  if (event.kind !== 'paper') return { byline: '', reading: '' };
+function paperAbstract(db: DatabaseSync, event: Event, revision: Revision, originalId: string, readOnly: boolean) {
+  if (event.kind !== 'paper') return '';
   const links = paperLinks(event.id, revision.revision_key);
   const saved = readPaperReading(db, revision.id);
-  const { html } = saved?.evidence ?? {};
   const metadata = readPaperMetadata(db, event.id, revision.id);
-  const linkedAuthors = html?.byline.filter(author => uniqueNames(author.affiliations).length) ?? [];
-  const byline = links && linkedAuthors.length ? '<details class="paper-byline"><summary>查看原文作者与机构对应</summary><dl>'
-    + linkedAuthors.map(author => '<div><dt>' + esc(author.name) + '</dt><dd>'
-      + esc(uniqueNames(author.affiliations).join('、')) + '</dd></div>').join('') + '</dl><p>'
-    + safeLink(links.html, revision.revision_key + ' 原文') + '</p></details>' : '';
   const summary = originalSummary(revision);
   const abstract = metadata?.abstract || plain(summary.originalAbstract);
-  if (!links && !abstract) return { byline: '', reading: '' };
+  if (!links && !abstract) return '';
   const state = saved?.delayed ? '<p class="muted">部分原文证据暂未取到，系统会自动重试。</p>'
     : !abstract && links ? (readOnly ? '<p>' + safeLink(links.abstract, '在 arXiv 阅读原文摘要') + '</p>'
       : '<p class="muted">正在补充本版本的论文题录与原文出处。</p>') : '';
@@ -240,11 +247,8 @@ function paperEvidence(db: DatabaseSync, event: Event, revision: Revision, origi
       + '</p><p lang="zh-CN">' + esc(pair.chinese) + '</p></div>').join('')
     : (abstract ? '<div class="section-text" lang="en">' + paragraphs(abstract) + '</div>' : '')
       + (translation ? '<h4>中文译文</h4><div class="section-text" lang="zh-CN">' + paragraphs(translation) + '</div>' : '');
-  const sections = links && html?.sections.length ? '<details class="paper-index"><summary>原文章节</summary><ul>'
-    + html.sections.map(section => '<li>' + safeLink(links.html + '#' + section.anchor, section.title) + '</li>').join('') + '</ul></details>' : '';
-  const reading = '<section class="entry-section paper-abstract"><h3 id="' + originalId + '">' + abstractTitle + '</h3>'
-    + state + original + body + sections + '</section>';
-  return { byline, reading };
+  return '<section class="entry-section paper-abstract"><h3 id="' + originalId + '">' + abstractTitle + '</h3>'
+    + state + original + body + '</section>';
 }
 
 function publicLinks(sources: EntryDraft['sources']) {
@@ -314,7 +318,7 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
   const state = states[revision.state] ?? revision.state;
   const idField = () => hidden('eventId', eventId) + hidden('revisionId', revision.id);
   const sectionId = (key: string) => 'section-' + esc(revision.id) + '-' + key;
-  const evidence = paperEvidence(db, event, revision, sectionId('original'), readOnly);
+  const abstractSection = paperAbstract(db, event, revision, sectionId('original'), readOnly);
   const credits = event.kind === 'paper' ? revisionCredits(db, event, revision, draft, verifiedPaperAwards(db)) : null;
   const paperMetadata = credits ? paperCredits(credits.authors, credits.affiliations, credits.authorNotes, 'detail') : '';
   // The unedited draft synthesizes these two lines from the same metadata shown with the background.
@@ -342,7 +346,7 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
   const reviewLinks = sections.filter(key => key !== 'reading').map(key => outlineLink(key, sectionTitle(key))).join('');
   const materialLinks = [
     sections.includes('reading') ? outlineLink('reading', sectionTitle('reading')) : '',
-    evidence.reading ? outlineLink('original', abstractTitle) : '',
+    abstractSection ? outlineLink('original', abstractTitle) : '',
     sources.length ? outlineLink('sources', sourceTitle) : '',
   ].join('');
   const outline = reviewLinks || materialLinks ? '<nav class="entry-outline" aria-label="本版本章节">'
@@ -350,7 +354,7 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
   const snapshot = object(revision.snapshot);
   const verification = snapshot.verification === 'queued' ? '<p class="muted">作者背景正在后台核验。</p>'
     : snapshot.verification === 'pending' ? '<p class="muted">部分作者背景有待核验。</p>' : '';
-  const attribution = paperMetadata + evidence.byline + verification;
+  const attribution = paperMetadata + verification;
   const backgroundHasAttribution = Boolean(credits && sections.includes('background'));
   const renderSection = (key: Section) =>
     '<section class="entry-section" data-section="' + key + '"><div class="section-heading"><h3 id="' + sectionId(key) + '">' + sectionTitle(key) + '</h3>'
@@ -406,7 +410,7 @@ export function revisionWorkspace(db: DatabaseSync, event: Event, revision: Revi
     + '<button type="button" class="secondary section-comment" data-section="entry" aria-expanded="false">评论</button></div>') + '</header>'
     + '<div class="revision-layout' + (outline ? ' has-outline' : '') + '">' + outline
     + '<div class="revision-content">' + introduction + parts
-    + evidence.reading + (snapshot.note ? '<p><strong>归档备注</strong> ' + esc(snapshot.note) + '</p>' : '')
+    + abstractSection + (snapshot.note ? '<p><strong>归档备注</strong> ' + esc(snapshot.note) + '</p>' : '')
     + (sources.length ? '<section class="entry-section' + (credits ? ' paper-resources' : '') + '"><h3 id="' + sectionId('sources') + '">' + sourceTitle + '</h3><ul>'
       + sources.map(source => '<li>' + safeLink(source.url, source.label) + '</li>').join('') + '</ul></section>' : '')
     + '</div></div>' + comments + '</article>';

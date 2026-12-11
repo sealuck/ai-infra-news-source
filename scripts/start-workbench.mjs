@@ -11,7 +11,7 @@ import { parseArgs } from 'node:util';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const release = join(root, 'workbench-release.json');
 const entry = join(root, 'dist', 'src', 'bin', 'news.js');
-const switches = new Set(['--open', '--choose-port', '--desktop-shortcut']);
+const switches = new Set(['--open', '--choose-port', '--desktop-shortcut', '--check']);
 const requested = process.argv.slice(2);
 const args = requested.filter(arg => !switches.has(arg));
 const { values } = parseArgs({ args, options: { port: { type: 'string' }, db: { type: 'string' } }, strict: false });
@@ -36,6 +36,26 @@ if (existsSync(release) && args.includes('--project-dev')) {
 }
 if (!existsSync(entry) || !existsSync(join(root, 'node_modules', '@earendil-works', 'pi-agent-core', 'package.json'))) {
   fail('工作台文件不完整。请重新解压安装包。使用源码时，先运行 npm ci 和 npm run build。');
+}
+
+const awardsFile = join(root, 'config', 'paper-awards.json');
+const highlightsFile = join(root, 'config', 'paper-credit-highlights.json');
+if (!existsSync(awardsFile) || !existsSync(highlightsFile)) {
+  fail('缺少 config/paper-awards.json 或 config/paper-credit-highlights.json。请重新解压完整安装包。');
+}
+if (requested.includes('--check')) {
+  try {
+    const { loadPaperAwardCatalog, catalogAwardAuthors } = await import('../dist/src/app/paper-award-catalog.js');
+    const { highlightedInstitutions } = await import('../dist/src/app/paper-credits.js');
+    const awards = loadPaperAwardCatalog();
+    if (!awards.length || !catalogAwardAuthors().length || !highlightedInstitutions.length) {
+      fail('奖项目录或机构高亮配置缺少有效记录。');
+    }
+    console.log('工作台文件检查通过。论文奖项 ' + awards.length + ' 条，机构高亮匹配名称 ' + highlightedInstitutions.length + ' 个。');
+  } catch (error) {
+    fail('无法读取论文奖项或机构高亮配置。' + error.message);
+  }
+  process.exit(0);
 }
 
 function validPort(value) {

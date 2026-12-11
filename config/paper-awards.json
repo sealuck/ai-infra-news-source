@@ -1,5 +1,22 @@
 [
   {
+    "venue": "ACM",
+    "year": 2025,
+    "award": "Gordon Bell Prize for Climate Modelling",
+    "title": "Computing the Full Earth System at 1 km Resolution",
+    "sourceUrl": "https://awards.acm.org/binaries/content/assets/press-releases/2025/november/gordon-bell-climate-2025.pdf",
+    "announcedOn": "2025-11-20",
+    "doi": "10.1145/3712285.3771789",
+    "arxivId": "2511.02021",
+    "workIndex": "https://openalex.org/W4416203782",
+    "matchedAuthors": [
+      { "name": "Alexandru Calotoiu", "id": "https://openalex.org/A5044806450" },
+      { "name": "Yakup Budanaz", "id": "https://openalex.org/A5120351181" },
+      { "name": "Pratyai Mazumder", "id": "https://openalex.org/A5120400063" },
+      { "name": "Torsten Hoefler", "id": "https://openalex.org/A5026990786" }
+    ]
+  },
+  {
     "venue": "AAAI",
     "year": 2026,
     "award": "Best Paper Award – AI Alignment Track",
@@ -32701,6 +32718,10 @@
     "workIndex": "https://openalex.org/W4379536306",
     "matchedAuthors": [
       {
+        "name": "Zhe Zhou",
+        "id": "https://openalex.org/A5133164114"
+      },
+      {
         "name": "Ashish Mishra",
         "id": "https://openalex.org/A5100660164"
       },
@@ -39962,6 +39983,28 @@
         "name": "Nachiket Kapre",
         "id": "https://openalex.org/A5015534628"
       }
+    ]
+  },
+  {
+    "venue": "IEEE TC",
+    "year": 2020,
+    "award": "Best Paper Award",
+    "title": "A Deep Reinforcement Learning Based Offloading Game in Edge Computing",
+    "sourceUrl": "https://www.polyu.edu.hk/comp/news-and-events/news/2022/0221_bestpaperaward_guo-song/?sc_lang=en",
+    "doi": "10.1109/TC.2020.2969148",
+    "paperUrl": "https://ieeexplore.ieee.org/document/8967118",
+    "authors": [
+      "Yufeng Zhan",
+      "Song Guo",
+      "Peng Li",
+      "Jiang Zhang"
+    ],
+    "workIndex": "https://openalex.org/W3002258616",
+    "matchedAuthors": [
+      { "name": "Yufeng Zhan", "id": "https://openalex.org/A5102978830" },
+      { "name": "Song Guo", "id": "https://openalex.org/A5043464306" },
+      { "name": "Peng Li", "id": "https://openalex.org/A5100432795" },
+      { "name": "Jiang Zhang", "id": "https://openalex.org/A5100422950" }
     ]
   }
 ]

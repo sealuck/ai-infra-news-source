@@ -14,6 +14,7 @@ export type SetupContribution = RepositoryChange & { clueId: string; keyword: st
 type Repository = { repository: string; project: string; source: string; excerpt: string; readme: string; stars?: number; forks?: number; terms: string[];
   documented?: boolean; changes?: RepositoryChange[] };
 export type SetupDiscoveryScope = { id: string; title: string; terms: string[]; context?: string[]; implementations?: string[]; paper?: SetupPaper;
+  acceleratorKernel?: boolean;
   changeSearch?: { term: string; repositories: string[] }; verifiedPapers?: SetupPaper[] };
 const github = 'https://api.github.com';
 const githubSearch = github + '/search/repositories';
@@ -90,24 +91,27 @@ export function setupGitHubSearchReader(read: ReadSource, onQuota: () => void) {
   };
 }
 
-async function repositoryResults(term: string, read: ReadSource, now: Date, descriptionOnly: boolean, context?: string): Promise<{ repositories: Repository[]; partial: boolean }> {
+async function repositoryResults(term: string, read: ReadSource, now: Date, descriptionOnly: boolean, context?: string,
+  exactName = false): Promise<{ repositories: Repository[]; partial: boolean }> {
   const words = term.match(/[a-z\d][a-z\d+.-]*/gi) ?? [];
   const significant = words.filter(word => !/^(?:a|an|and|for|in|of|the|to|with)$/i.test(word));
   const query = significant.length >= 3 ? significant.join(' ') : '"' + term + '"';
   const matches = (value: string) => setupTermMatch(value, term)
     || significant.length >= 2 && significant.every(word => setupTermMatch(value, word));
   const searches = context ? query + ' "' + context + '"' : query;
-  const fields = descriptionOnly ? 'name,description' : 'name,description,readme';
+  const fields = exactName ? 'name' : descriptionOnly ? 'name,description' : 'name,description,readme';
   const address = urlWith(githubSearch, { q: searches + ' in:' + fields + ' archived:false fork:false', per_page: '20' });
   const data = JSON.parse(await read(address)) as { items: GitHubItem[] };
-  const candidates = data.items.filter(item => availableRepository(item) && hasSetupRepositoryAdoption(repositoryAdoption(item))
+  const nameKey = (value: string) => folded(value).replace(/[-_\s]+/g, '');
+  const candidates = data.items.filter(item => (!exactName || nameKey(item.name ?? '') === nameKey(term))
+    && availableRepository(item) && hasSetupRepositoryAdoption(repositoryAdoption(item))
     && recentRepositoryActivity(Date.parse(item.pushed_at ?? ''), now));
   const found = await Promise.allSettled(candidates.slice(0, 10).map(async item => {
     const repository = githubRepository(item.full_name ?? '');
     if (!repository) return null;
     let source = 'https://github.com/' + repository;
     let excerpt = item.description ?? '';
-    const descriptionMatches = matches((item.name ?? '') + ' ' + excerpt);
+    const descriptionMatches = exactName || matches((item.name ?? '') + ' ' + excerpt);
     const raw = 'https://raw.githubusercontent.com/' + repository + '/HEAD/README.md';
     const readme = await read(raw).catch(async () => {
       if (descriptionMatches) return '';
@@ -122,8 +126,7 @@ async function repositoryResults(term: string, read: ReadSource, now: Date, desc
       excerpt = [excerpt, lines.slice(match, match + 2).join(' ').trim()].filter(Boolean).join(' · ');
       source += '#readme';
     }
-    const summary = plainText(excerpt).replace(/\*\*([^*]+)\*\*/g, '$1').slice(0, 680);
-    const nameKey = (value: string) => folded(value).replace(/[\s-]+/g, '');
+    const summary = plainText(excerpt || readme.slice(0, 2000)).replace(/\*\*([^*]+)\*\*/g, '$1').slice(0, 680);
     const nameMatches = nameKey(repository.split('/')[1]) === nameKey(term);
     const implementation = /\b(?:compiler|compiling|runtime|implementation|implements|framework|library)\b/i;
     const introduction = plainText(readme.slice(0, 5_000));
@@ -209,6 +212,23 @@ export async function searchSetupOpenAlex(terms: string[], read: ReadSource, req
       authors: work.authors.map(author => author.name), categories: [] } satisfies SetupPaper] : []);
 }
 
+function citedProjectNames(scope: SetupDiscoveryScope) {
+  const prefixes = (text: string) => [...new Set((folded(text).match(/[a-z\d]{4,}/g) ?? [])
+    .filter(word => !/^(?:with|from|using|based|system|framework|method)$/.test(word)).map(word => word.slice(0, 4)))];
+  const main = prefixes(scope.terms[0] ?? '');
+  const terms = prefixes([scope.terms[0], ...scope.implementations ?? []].filter(Boolean).join(' '));
+  if (!terms.length) return [];
+  const candidates = (scope.paper?.citedTitles ?? []).flatMap(title => {
+    const named = /^([a-z\d][a-z\d -]{2,32}):\s+(.+)$/i.exec(title);
+    if (!named) return [];
+    const tokens = prefixes(named[2]);
+    const score = terms.filter(term => tokens.includes(term)).length;
+    const mainHits = main.filter(term => tokens.includes(term)).length;
+    return score >= Math.min(2, terms.length) ? [{ name: named[1], score: score + mainHits }] : [];
+  });
+  return merge(candidates.sort((a, b) => b.score - a.score).map(item => item.name), folded).slice(0, 2);
+}
+
 export async function discoverSetupSources(scopes: SetupDiscoveryScope[], read: ReadSource, checkedPapers: SetupPaper[], now: Date, search: ReadSource = read) {
   const key = (term: string) => folded(term).replace(/[-\s]+/g, ' ');
   const scheduled = scopes.map(scope => merge(scope.terms, key).slice(0, 3));
@@ -240,15 +260,18 @@ export async function discoverSetupSources(scopes: SetupDiscoveryScope[], read: 
   return Promise.all(scopes.map(async (scope, index) => {
     const queried = scheduled[index];
     const pending = queried.flatMap(term => searches.get(key(term)) ?? []);
-    const [results, targeted, mergedChanges] = await Promise.all([Promise.all(pending), focused.get(scope.id), changes.get(scope.id)]);
+    const citedNames = citedProjectNames(scope);
+    const [results, targeted, mergedChanges, cited] = await Promise.all([Promise.all(pending), focused.get(scope.id), changes.get(scope.id),
+      Promise.allSettled(citedNames.map(name => repositoryResults(name, readOnce, now, true, undefined, true)))]);
     const validated = scope.verifiedPapers ?? checkedPapers.filter(paper => scope.terms.some(term => setupTermMatch(paper.title, term)
       || setupTermMatch(paper.abstract, term)));
     const validatedWorks = validated.map((paper): SetupWork => ({ title: paper.title, url: setupPaperUrl(paper),
-      abstract: paper.abstract.slice(0, 900), year: paper.submitted ? new Date(paper.submitted).getUTCFullYear() : undefined,
+      abstract: paper.abstract, year: paper.submitted ? new Date(paper.submitted).getUTCFullYear() : undefined,
       authors: paper.authors.map(name => ({ name })), paper }));
     const context = (text: string) => (scope.context ?? []).filter(term => setupTermMatch(text, term)).length;
     const repos = new Map<string, Repository>();
-    for (const batch of [targeted, ...results.flatMap(([result]) => result.status === 'fulfilled' ? [result.value] : []), mergedChanges]) {
+    for (const batch of [targeted, ...cited.flatMap(result => result.status === 'fulfilled' ? [result.value] : []),
+      ...results.flatMap(([result]) => result.status === 'fulfilled' ? [result.value] : []), mergedChanges]) {
       for (const repo of batch?.repositories ?? []) {
         const id = folded(repo.repository);
         const prior = repos.get(id);
@@ -263,16 +286,19 @@ export async function discoverSetupSources(scopes: SetupDiscoveryScope[], read: 
       || b.terms.length - a.terms.length);
     const byTerm = scope.terms.map(term => documents.filter(repo => repo.terms.some(value => key(value) === key(term))));
     const documented = scope.changeSearch ? byTerm[0]?.find(repo => repo.documented && setupTermMatch(repo.excerpt, scope.terms[0])) : undefined;
-    const shortlist = [...new Set([...(documented ? [documented] : []), ...documents.filter(repo => repo.changes?.length).slice(0, 3),
+    const citedRepos = documents.filter(repo => repo.terms.some(term => citedNames.some(name => key(name) === key(term))));
+    const shortlist = [...new Set([...(documented ? [documented] : []), ...citedRepos, ...documents.filter(repo => repo.changes?.length).slice(0, 3),
       ...byTerm.flatMap(matches => matches.slice(0, 2)), ...documents])].slice(0, 12);
     const papers = merge([...results.flatMap(([, result]) => result.status === 'fulfilled' ? result.value : []), ...validatedWorks], item => item.url);
-    return { ...scope, queried,
+    const repositoryIncomplete = cited.some(result => result.status === 'rejected' || result.value.partial)
+      || (focused.has(scope.id) && (!targeted || targeted.partial)) || (changes.has(scope.id) && (!mergedChanges || mergedChanges.partial))
+      || results.some(([repos]) => repos.status === 'rejected' || repos.value.partial);
+    const papersIncomplete = results.some(([, works]) => works.status === 'rejected');
+    return { ...scope, queried: merge([...queried, ...citedNames], key),
       repositories: shortlist, documented,
       works: papers.sort((a, b) => Number(Boolean(b.paper)) - Number(Boolean(a.paper))
         || context(b.title + ' ' + b.abstract) - context(a.title + ' ' + a.abstract)).slice(0, 16),
-      partial: (focused.has(scope.id) && (!targeted || targeted.partial)) || (changes.has(scope.id) && (!mergedChanges || mergedChanges.partial))
-        || results.some(([repos, works]) =>
-        repos.status === 'rejected' || repos.value.partial || works.status === 'rejected') };
+      repositoryIncomplete, papersIncomplete };
   }));
 }
 

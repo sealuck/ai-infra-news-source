@@ -25,6 +25,7 @@ import { decide, isReviewAction } from '../app/review.js';
 import { loadFixture } from '../collectors/replay.js';
 import { openDatabase, root } from '../db/connection.js';
 import { loadPaperInterests } from '../app/paper-interests.js';
+import { enqueueMissingWatchOrcids } from '../app/watch-enrichment.js';
 import { pendingPaperRepairs, applyPaperRepairs, repairPapersWithLlm } from '../app/paper-repair.js';
 import { prepareProjectAction } from '../app/project-actions.js';
 import { runProjectAgent } from '../app/project-agent.js';
@@ -142,7 +143,8 @@ async function main() {
   if (command === 'review-daily') {
     const db = existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
     let review;
-    try { review = reviewDaily(readJson(resolve(required('file'))), Number(option('limit') ?? 1000), option('project'), loadPaperInterests(db)); }
+    const limit = option('limit');
+    try { review = reviewDaily(readJson(resolve(required('file'))), limit === undefined ? null : Number(limit), option('project'), loadPaperInterests(db)); }
     finally { db?.close(); }
     const output = option('output');
     if (output) {
@@ -250,7 +252,7 @@ async function main() {
       case 'translate-abstract':
         result = saveAbstractTranslation(db, required('event'), required('revision'), readFileSync(resolve(required('file')), 'utf8')); break;
       case 'enrich-papers':
-        result = await enrichPaperReadings(db); break;
+        result = await enrichPaperReadings(db, undefined, undefined, option('issue')); break;
       case 'kimi-preview': {
         assert(values.paper?.length === 1, 'Expected --paper <versioned arXiv ID>');
         result = await previewKimi(db, values.paper[0]); break;
@@ -261,6 +263,7 @@ async function main() {
         assert(host === '127.0.0.1', 'The review server listens on 127.0.0.1');
         assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid port');
         seedDatabase(db);
+        enqueueMissingWatchOrcids(db);
         const development = values['project-dev'] === true;
         if (development) (await import('../app/project-sandbox.js')).checkProjectSandbox();
         const server = createReviewServer(db, port, { projectAgent: (task, run) => runProjectAgent(task, db, { ...run, development }) });

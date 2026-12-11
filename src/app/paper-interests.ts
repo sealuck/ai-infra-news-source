@@ -5,10 +5,10 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson } from '../core/json.js';
 import { folded } from '../core/search.js';
 import { root, transaction } from '../db/connection.js';
-import { paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
+import { hasAcceleratorKernelEvidence, paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
 import { arxivWatchEnabled, watchAuthorProfile, watchCatalog, type WatchCatalog } from './watch-settings.js';
 
-interface PaperTopic { id: string; enabled: boolean; terms: string[]; requiresAny?: string[] }
+interface PaperTopic { id: string; enabled: boolean; terms: string[]; requiresAny?: string[]; artifact?: 'accelerator-kernel' }
 export const setupPaperTopic = 'research-interests';
 
 export interface PaperInterests {
@@ -58,8 +58,8 @@ export function loadPaperInterests(db?: DatabaseSync): PaperInterests {
     const topics = new Map(value.topics.map(topic => [topic.id, topic]));
     for (const row of db.prepare('SELECT topic_id, rules_json FROM paper_topic_setting ORDER BY rowid').all()) {
       const id = String(row.topic_id);
-      const { enabled, terms, requiresAny } = JSON.parse(String(row.rules_json)) as Omit<PaperTopic, 'id'>;
-      topics.set(id, { id, enabled, terms, requiresAny });
+      const { enabled, terms, requiresAny, artifact } = JSON.parse(String(row.rules_json)) as Omit<PaperTopic, 'id'>;
+      topics.set(id, { id, enabled, terms, requiresAny, ...(artifact === 'accelerator-kernel' ? { artifact } : {}) });
     }
     value.topics = [...topics.values()];
     if (!value.topicRoots.includes(setupPaperTopic)
@@ -70,9 +70,9 @@ export function loadPaperInterests(db?: DatabaseSync): PaperInterests {
   return value;
 }
 
-export function paperTopicRuleKey({ terms, requiresAny = [] }: Pick<PaperTopic, 'terms' | 'requiresAny'>) {
+export function paperTopicRuleKey({ terms, requiresAny = [], artifact }: Pick<PaperTopic, 'terms' | 'requiresAny' | 'artifact'>) {
   const canonical = (words: string[]) => [...new Set(words.map(folded))].sort();
-  return JSON.stringify([canonical(terms), canonical(requiresAny)]);
+  return JSON.stringify([canonical(terms), canonical(requiresAny), ...(artifact ? [artifact] : [])]);
 }
 
 export function paperTopicRules(form: URLSearchParams) {
@@ -102,10 +102,10 @@ export function paperTopicChange(db: DatabaseSync, form: URLSearchParams, expect
   assert(action === null || action === 'save' || action === 'remove', '无效的论文方向操作。');
   if (action === 'remove') {
     assert(current, '请选择要删除的论文方向。');
-    return { interests, id: current.id, rules: { enabled: false, terms: current.terms, requiresAny: current.requiresAny }, checks: [] };
+    const { id: target, ...rules } = current;
+    return { interests, id: target, rules: { ...rules, enabled: false }, checks: [] };
   }
-  const rules = paperTopicRules(form);
-  const ruleKey = paperTopicRuleKey(rules);
+  const parsedRules = paperTopicRules(form);
   let newLabel: string | undefined;
   if (!id) {
     const label = form.get('label')?.trim();
@@ -121,6 +121,8 @@ export function paperTopicChange(db: DatabaseSync, form: URLSearchParams, expect
       newLabel = label;
     }
   }
+  const rules = { ...parsedRules, ...(current?.artifact ? { artifact: current.artifact } : {}) };
+  const ruleKey = paperTopicRuleKey(rules);
   if (!current?.enabled || paperTopicRuleKey(current) !== ruleKey) {
     assert(!interests.topics.some(topic => topic.enabled && topic.id !== id && paperTopicRuleKey(topic) === ruleKey),
       '已有使用相同关键词和语境词的方向。');
@@ -189,7 +191,9 @@ export function matchPaperInterest(paper: { title: string; abstract: string }, i
   const excluded = rankPaperTerms(paperTextEvidence({ title: paper.title, abstract: '' }), interests.excludeTerms).terms[0];
   if (excluded) return { ...unmatched, eligible: false, reason: '标题命中排除词：' + excluded };
   const evidence = paperTextEvidence(paper);
-  const ranked = interests.topics.filter(topic => topic.enabled).map(topic =>
+  const acceleratorKernel = interests.topics.some(topic => topic.enabled && topic.artifact)
+    && hasAcceleratorKernelEvidence(evidence);
+  const ranked = interests.topics.filter(topic => topic.enabled && (!topic.artifact || acceleratorKernel)).map(topic =>
     ({ id: topic.id, ...rankPaperTerms(evidence, topic.terms, topic.requiresAny, { requireTechnicalEvidence: true }) }));
   const matches = ranked.filter(match => match.score > 0);
   const best = matches.reduce<(typeof matches)[number] | undefined>((strongest, match) =>

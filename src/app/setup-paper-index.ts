@@ -16,7 +16,7 @@ function text(value: unknown) {
 export function setupPaperIndex(db: DatabaseSync) {
   const find = db.prepare(`SELECT p.* FROM setup_paper_search JOIN setup_paper_index p ON p.rowid = setup_paper_search.rowid
     WHERE setup_paper_search MATCH ? ORDER BY bm25(setup_paper_search, 4, 1), p.paper_id LIMIT 120`);
-  const previous = db.prepare('SELECT metadata_json FROM setup_paper_index WHERE paper_id = ?');
+  const previous = db.prepare('SELECT metadata_json, submitted FROM setup_paper_index WHERE paper_id = ?');
   const write = db.prepare(`INSERT INTO setup_paper_index (paper_id,title,abstract,submitted,metadata_json) VALUES (?,?,?,?,?)
     ON CONFLICT(paper_id) DO UPDATE SET title=excluded.title, abstract=excluded.abstract,
       submitted=excluded.submitted, metadata_json=excluded.metadata_json`);
@@ -52,7 +52,11 @@ export function setupPaperIndex(db: DatabaseSync) {
           if (!title || !abstract) continue;
           const key = setupPaperId(metadata.id);
           const current = previous.get(key);
-          if (current && revision((JSON.parse(String(current.metadata_json)) as { id: string }).id) > revision(metadata.id)) continue;
+          if (current) {
+            const prior = JSON.parse(String(current.metadata_json)) as { id: string };
+            if (revision(prior.id) > revision(metadata.id)
+              || (prior.id === metadata.id && current.submitted && !submitted)) continue;
+          }
           write.run(key, title, abstract, submitted, JSON.stringify(metadata));
         }
       });

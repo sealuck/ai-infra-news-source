@@ -38,7 +38,8 @@ export async function readHtml(url: string, budget?: AbortSignal) {
   const source = new URL(url);
   assert.equal(source.protocol, 'https:', 'Source URL must use HTTPS');
   const isPaperFeed = source.hostname === 'rss.arxiv.org' && source.pathname.startsWith('/rss/');
-  const timeout = AbortSignal.timeout(isPaperFeed ? 25_000 : 12_000);
+  const isPaperSearch = source.hostname === 'arxiv.org' && source.pathname === '/search/';
+  const timeout = AbortSignal.timeout(isPaperFeed ? 25_000 : isPaperSearch ? 20_000 : 12_000);
   const githubApi = source.origin === 'https://api.github.com'
     && (source.pathname === '/search/issues' || source.pathname === '/search/repositories' || /^\/(?:repos|users|orgs)\//.test(source.pathname));
   const token = githubApi ? process.env.GITHUB_TOKEN?.trim()

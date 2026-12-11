@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { importDigests } from '../src/app/import-digests.js';
 import { loadPaperAwardCatalog } from '../src/app/paper-award-catalog.js';
-import { compactPaperAward, paperAwardsForEvidence, verifiedPaperAwards, verifiedProjectOrganizations, type PaperCredit } from '../src/app/paper-credits.js';
-import { enrichPaperReadings, readPaperReading } from '../src/app/paper-reading.js';
+import { compactPaperAward, paperAwardsForEvidence, paperAwardsFromByline, verifiedPaperAwards, verifiedProjectOrganizations, type PaperCredit } from '../src/app/paper-credits.js';
+import { enrichPaperReadings, parsePaperHtml, readPaperReading } from '../src/app/paper-reading.js';
 import { publicSnapshot } from '../src/app/public-snapshot.js';
 import { getEvent, listItems } from '../src/app/queries.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -56,6 +56,7 @@ test('a shared paper award is shown once and keeps its specific award category',
   }]));
   const priorAward = paperCredits(authors, [], notes, 'card');
   assert.match(priorAward, /<mark class="paper-credit-award">First Author 曾以一作获 2026 ASPLOS 最佳论文荣誉提名<\/mark>/);
+  assert.doesNotMatch(priorAward, /<mark class="paper-credit-award">Later Author<\/mark>/);
   assert.doesNotMatch(priorAward, /第 2 作者|Full Paper Title/);
   for (const note of notes.values()) note.forCurrentPaper = true;
   const currentAward = paperCredits(authors, [], notes, 'card');
@@ -63,6 +64,69 @@ test('a shared paper award is shown once and keeps its specific award category',
   assert.match(currentAward, /<dt>奖项<\/dt>/);
   assert.doesNotMatch(currentAward, /曾获|曾以|Full Paper Title/);
   assert.equal(paperCredits(authors, [], notes, 'detail').match(/Full Paper Title/g)?.length, 2);
+});
+
+test('an unindexed paper can show prior awards with a signed identifier or a verified coauthor group', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const awards = verifiedPaperAwards(db);
+    const byline = parsePaperHtml(`<article class="ltx_document"><span class="ltx_creator">
+      <span class="ltx_personname">Zhe Zhou</span><span class="ltx_role_email">
+      <a href="mailto:zhouzhe956@pku.edu.cn">Contact</a></span></span></article>`).byline;
+    const find = (authors: string[], signature = byline, date = '2026-12-09') =>
+      paperAwardsFromByline('arxiv:2612.14413', date, authors, signature, [], awards);
+    const [zhou] = find(['Zhe Zhou', 'Zhuohang Bian']);
+    assert.equal(compactPaperAward(zhou.awardInfo!), '曾以一作获 2023 PLDI 杰出论文');
+    assert.deepEqual(find(['Zhe Zhou'], []), []);
+    assert.deepEqual(find(['Zhe Zhou', 'Zhe Zhou']), []);
+    assert.deepEqual(find(['Zhe Zhou'], byline, '2022-12-09'), []);
+    assert.deepEqual(find(['Zhe Zhou'], [{ ...byline[0], orcid: '0000-0001-9831-2202' }]), []);
+    const [guo] = find(['Jian Lin', 'Jiazhi Mi', 'Zicong Hong', 'Song Guo'], []);
+    assert.equal(compactPaperAward(guo.awardInfo!), '曾以第 2 作者获 2020 IEEE TC 最佳论文');
+    assert.deepEqual(find(['Jian Lin', 'Jiazhi Mi', 'Song Guo'], []), []);
+    assert.deepEqual(paperAwardsFromByline('arxiv:2612.14413', '2026-12-09', ['Zhe Zhou'], byline, [{
+      date: '2026-12-09', identities: [{ name: 'Zhe Zhou', authorId: 'https://openalex.org/A123', paper: 'https://openalex.org/W123' }], notes: [],
+    }], awards), []);
+  } finally { db.close(); }
+});
+
+test('numbered affiliations, plain-text contact addresses and ORCID aliases match catalogue awards', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const authors = ['Example Author', 'Jason Cong', 'Kexin Pei', 'Yakup Koray Budanaz'];
+    const { byline } = parsePaperHtml(`<article class="ltx_document">
+      <span class="ltx_creator"><span class="ltx_personname">Example Author<sup>1</sup>, and Jason Cong<sup>2</sup></span>
+        <span class="ltx_role_affiliation"><sup>1</sup>Microsoft Research<sup>2</sup>UCLA
+          <br>Email: example@microsoft.com, cong@cs.ucla.edu</span></span>
+      <span class="ltx_creator"><span class="ltx_personname">Kexin Pei</span>
+        <span class="ltx_role_affiliation">University of Chicago</span>
+        <span class="ltx_role_email"><a href="mailto:">kpei@uchicago.edu</a></span></span>
+      <span class="ltx_creator"><span class="ltx_personname">Yakup Koray Budanaz</span>
+        <span class="ltx_role_affiliation">ETH Zurich</span><a href="https://orcid.org/0009-0008-7855-2290">ORCID</a></span>
+    </article>`, authors);
+    assert.deepEqual(byline.map(author => [author.name, author.affiliations]), [
+      ['Example Author', ['Microsoft Research']], ['Jason Cong', ['UCLA']],
+      ['Kexin Pei', ['University of Chicago']], ['Yakup Koray Budanaz', ['ETH Zurich']],
+    ]);
+    const awards = paperAwardsFromByline('arxiv:2612.16421', '2026-12-11', authors, byline, [], verifiedPaperAwards(db));
+    assert.deepEqual(awards.map(author => [author.name, compactPaperAward(author.awardInfo!)]), [
+      ['Jason Cong', '曾以第 10 作者获 2022 FPGA 最佳论文'],
+      ['Kexin Pei', '曾以一作获 2017 SOSP 最佳论文'],
+      ['Yakup Koray Budanaz', '曾获 2025 ACM 戈登贝尔气候建模奖'],
+    ]);
+    const affiliations = ['Microsoft Research, Redmond', 'IBM', 'ETH Zurich, Zurich, Switzerland',
+      'Department of Computer Science, ETH Zürich',
+      'Zhejiang University', 'Allen Institute for AI'];
+    for (const presentation of ['card', 'detail'] as const) {
+      const credits = paperCredits(authors, affiliations, new Map(), presentation);
+      assert.match(credits, /<strong class="paper-credit-institution">Microsoft Research<\/strong>, Redmond/);
+      assert.match(credits, /<strong class="paper-credit-institution">IBM<\/strong>、苏黎世联邦理工学院、Department of Computer Science, 苏黎世联邦理工学院、Zhejiang University、Allen Institute for AI<\/dd>/);
+      assert.doesNotMatch(credits, /Zurich, Switzerland/);
+    }
+    assert.equal(paperAwardsFromByline('arxiv:2612.16421', '2026-12-11', ['Jason Cong'], [{
+      name: 'Jason Cong', groupEmailHashes: ['uncorroborated'],
+    }], [], verifiedPaperAwards(db)).length, 0);
+  } finally { db.close(); }
 });
 
 test('an independently verified OpenAlex correction applies only to the signed work', () => {

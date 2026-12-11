@@ -56,7 +56,7 @@ npm run preview:pages -- 2026-11-09 2026-12-02 4343 --include-archives --include
 | `AI_NEWS_LLM_API_KEY` | 通用 API 密钥 |
 | `AI_NEWS_LLM_API_KEY_ENV` | 可选。引用供应商环境变量，例如 `MY_PROVIDER_CODING_PLAN_KEY` |
 | `AI_NEWS_LLM_JSON_MODE` | 默认 `object`，服务不支持 `response_format` 时可用 `prompt` |
-| `AI_NEWS_LLM_MAX_CANDIDATES` | 单次发送的候选上限，默认 160，可设 1–160 |
+| `AI_NEWS_LLM_MAX_CANDIDATES` | 每批评估的目标候选数，默认 8，可设 1–160。同一事件的证据可超过该批目标，所有批次都会评估 |
 | `AI_NEWS_LLM_TIMEOUT_SECONDS` | 请求超时秒数，默认 120 |
 
 复制 `.env.example` 为 `.env`、填写你自己的值，然后从已有采集清单生成评估文件。
@@ -72,4 +72,4 @@ npm run news -- publish-daily --db var/review-preview/nov23.sqlite --file output
 
 本地「资讯助手」复用这些模型配置。普通模式可以检索、归档、关注作者、调整资讯标签和回测关键词，使用原有 Node 环境即可启动。后端会接收请求和工具返回的相关内容。启动时可用 `node --env-file-if-exists=.env dist/src/bin/news.js serve --db var/review-preview/nov23.sqlite` 读取 `.env`。改代码和测试使用 [可选开发模式](project-agent-tools.md#可选开发模式)。
 
-`.env`、`var/`、`outputs/` 和 `work/` 已被忽略。首次公开仓库前仍应核对 Git 已追踪的文件及历史，并为源代码选定许可证。
+`.env`、`var/`、`outputs/` 和 `work/` 已被忽略。首次公开源码仓库前仍应核对 Git 已追踪的文件及历史。源码采用 Apache-2.0 许可证。 [LICENSE](../LICENSE) · [NOTICE](../NOTICE)

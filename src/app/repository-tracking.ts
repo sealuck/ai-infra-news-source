@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson } from '../core/json.js';
 import { root, transaction } from '../db/connection.js';
-import { githubRepository, paperCodeRepositories } from '../core/paper-code.js';
+import { githubRepository, paperCodeRepositories, trackedRepository } from '../core/paper-code.js';
 import { submittedCategories } from './tracking-categories.js';
 
 type Repository = { repository: string; project: string; categories: string[]; enabled: boolean };
@@ -55,8 +55,9 @@ function pullRequestsSetting(form: URLSearchParams) {
 
 export function saveTrackedRepository(db: DatabaseSync, form: URLSearchParams) {
   const value = form.get('repository')?.trim() ?? '';
-  const repository = githubRepository(value);
-  assert(repository, '请填写 GitHub 仓库，例如 vllm-project/vllm。');
+  const target = trackedRepository(value);
+  assert(target, '请填写 GitHub 或 GitCode 仓库链接。');
+  const repository = target.key;
   const categories = submittedCategories(form);
   const note = repositoryNote(form);
   const pullRequests = pullRequestsSetting(form);
@@ -71,7 +72,7 @@ export function saveTrackedRepository(db: DatabaseSync, form: URLSearchParams) {
       ON CONFLICT(repository) DO UPDATE SET category = excluded.category, enabled = excluded.enabled,
         categories_json = excluded.categories_json, note = excluded.note, removed = 0,
         track_pull_requests = COALESCE(excluded.track_pull_requests, tracked_repository.track_pull_requests)`)
-      .run(identity, previous?.project ?? identity.split('/')[1], categories[0] ?? null,
+      .run(identity, previous?.project ?? target.fullName.split('/')[1], categories[0] ?? null,
         Number(form.has('enabled')), JSON.stringify(categories), note ?? previous?.note ?? '', pullRequests ?? null);
     return identity;
   });
@@ -79,7 +80,7 @@ export function saveTrackedRepository(db: DatabaseSync, form: URLSearchParams) {
 
 export function removeTrackedRepository(db: DatabaseSync, form: URLSearchParams) {
   transaction(db, () => {
-    const repository = githubRepository(form.get('repository')?.trim() ?? '')?.toLowerCase();
+    const repository = trackedRepository(form.get('repository')?.trim() ?? '')?.key.toLowerCase();
     const repo = trackedRepositories(db).find(item => item.repository.toLowerCase() === repository);
     assert(repo && repo.version === form.get('version'), '仓库设置已更新，请刷新后重试。');
     db.prepare('UPDATE tracked_repository SET enabled = 0, removed = 1 WHERE repository = ?').run(repo.repository);

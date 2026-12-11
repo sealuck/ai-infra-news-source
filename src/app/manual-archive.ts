@@ -170,7 +170,7 @@ export async function prepareManualArchive(db: DatabaseSync, form: URLSearchPara
       const [careerResult, bylineResult] = await Promise.allSettled([
         authors.length && firstDate && focus.payload.title ? career({ id: paper?.externalId, doi: text(focus.payload.doi, 300),
           title: String(focus.payload.title), authors, firstDate }, budget(12_000)) : undefined,
-        fullText ? read(fullText, budget(7_000)).then(html => parsePaperHtml(html).byline.filter(author =>
+        fullText ? read(fullText, budget(7_000)).then(html => parsePaperHtml(html, authors).byline.filter(author =>
           authors.some(name => name.normalize('NFKC').toLowerCase() === author.name.normalize('NFKC').toLowerCase()))) : undefined,
       ]);
       signal?.throwIfAborted();

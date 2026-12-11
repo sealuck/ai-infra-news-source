@@ -437,8 +437,14 @@
     {
       "targetId": "tianqi-chen",
       "namespace": "openalex-author",
-      "value": "A5101471083",
-      "sourceUrl": "https://arxiv.org/abs/1802.04799"
+      "value": "A5023529355",
+      "sourceUrl": "https://orcid.org/0000-0002-5744-3940"
+    },
+    {
+      "targetId": "tianqi-chen",
+      "namespace": "orcid",
+      "value": "0000-0002-5744-3940",
+      "sourceUrl": "https://csd.cmu.edu/people/faculty/tianqi-chen"
     },
     {
       "targetId": "tianqi-chen",

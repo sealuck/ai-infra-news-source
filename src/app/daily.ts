@@ -15,6 +15,8 @@ import { loadPaperInterests, matchPaperInterest, paperInterestHash, resolvePaper
 import { watchCatalog } from './watch-settings.js';
 import { trackedRepositories } from './repository-tracking.js';
 import { arxivCategories } from './arxiv-categories.js';
+import { trackedRepository } from '../core/paper-code.js';
+import { quotedSocialSources } from './social-sources.js';
 
 interface DailyManifest {
   schemaVersion: 1;
@@ -46,7 +48,10 @@ export function configuredSources(db?: DatabaseSync): Sources {
   const tracking = trackedRepositories(db, true);
   const pausedPages = new Set(watchCatalog().identifiers
     .filter(item => item.namespace !== 'github-repo' && !enabled.has(item.targetId)).map(item => item.sourceUrl.replace(/\/$/, '')));
-  for (const item of tracking) if (!item.enabled) pausedPages.add('https://github.com/' + item.repository);
+  for (const item of tracking) {
+    const repo = trackedRepository(item.repository);
+    if (repo && !item.enabled) pausedPages.add(repo.url);
+  }
   // Keep the configured policy snapshot intact for publication hash checks.
   const paperTracking = resolvePaperTracking(interests, seed);
   paperTracking.pages = interests.channels.links.pages.filter(page => !pausedPages.has(page.replace(/\/$/, '')));
@@ -54,22 +59,28 @@ export function configuredSources(db?: DatabaseSync): Sources {
   for (const item of base.filter(item => added.has(item.targetId))) {
     if (item.namespace === 'x') paperTracking.linkScopes.push({ source: 'x', scope: item.value.toLowerCase() });
   }
-  const activeRepositories = tracking.filter(item => item.enabled);
+  const activeRepositories = tracking.flatMap(item => {
+    const repo = trackedRepository(item.repository);
+    return item.enabled && repo ? [{ ...repo, trackPullRequests: item.trackPullRequests }] : [];
+  });
+  const github = activeRepositories.filter(repo => repo.provider === 'github');
+  const gitcode = activeRepositories.filter(repo => repo.provider === 'gitcode');
   const relatedTargets = new Set([...added, ...interests.channels.links.targetIds, ...interests.channels.authors.targetIds]);
   const previousTargets = new Map(seed.identifiers.filter(item => item.namespace === 'github-repo')
     .map(item => [item.value.toLowerCase(), item.targetId]));
   paperTracking.linkScopes = paperTracking.linkScopes.filter(scope => scope.source !== 'github-pr' && scope.source !== 'github-release');
   for (const item of activeRepositories) {
-    const scope = item.repository.toLowerCase();
+    const scope = item.key.toLowerCase();
     const target = previousTargets.get(scope);
     if (!target || relatedTargets.has(target)) {
-      paperTracking.linkScopes.push({ source: 'github-release', scope });
-      if (item.trackPullRequests) paperTracking.linkScopes.push({ source: 'github-pr', scope });
+      paperTracking.linkScopes.push({ source: item.provider + '-release', scope });
+      if (item.trackPullRequests) paperTracking.linkScopes.push({ source: item.provider + '-pr', scope });
     }
   }
   return { mirrors: queries.daily.mirrors, feeds: queries.daily.feeds,
-    repositories: activeRepositories.filter(item => item.trackPullRequests).map(item => item.repository),
-    releaseRepositories: activeRepositories.map(item => item.repository),
+    repositories: github.filter(item => item.trackPullRequests).map(item => item.key),
+    releaseRepositories: github.map(item => item.key),
+    ...(gitcode.length ? { gitcodeRepositories: gitcode.map(item => ({ repository: item.key, trackPullRequests: item.trackPullRequests })) } : {}),
     paperCategories: arxivCategories(db), accounts: identities('x'),
     paperAuthors: [], categories: [], paperTracking };
 }
@@ -108,7 +119,7 @@ export async function collectDaily(issue: string, output: string, limit: number,
   await rename(temp, output);
   const reviewOutput = join(dirname(output), 'daily-review-' + issue + '.json');
   const reviewTemp = reviewOutput + '.' + randomUUID() + '.tmp';
-  await writeFile(reviewTemp, JSON.stringify(reviewDaily(data, 1000, undefined, sources.paperTracking?.interests), null, 2) + '\n', { flag: 'wx' });
+  await writeFile(reviewTemp, JSON.stringify(reviewDaily(data, null, undefined, sources.paperTracking?.interests), null, 2) + '\n', { flag: 'wx' });
   await rename(reviewTemp, reviewOutput);
   return { output, reviewOutput, policy: newsPolicy, manifestHash: data.manifestHash, issue, records: data.collection.records.length,
     metrics: data.collection.metrics, notices: reviewDailyNotices(data.collection),
@@ -218,8 +229,8 @@ function editorialIndex<T extends { scope: string; signals: number; reply: boole
   })) };
 }
 
-export function reviewDaily(value: unknown, limit: number, scope?: string, paperInterests = loadPaperInterests()) {
-  assert(Number.isInteger(limit) && limit > 0 && limit <= 1000, 'Expected 1–1000 candidates per source');
+export function reviewDaily(value: unknown, limit: number | null, scope?: string, paperInterests = loadPaperInterests()) {
+  assert(limit === null || (Number.isInteger(limit) && limit > 0 && limit <= 1000), 'Expected 1–1000 candidates per source');
   const { manifestHash, window, collection } = readManifest(value);
   const filtered: { alias: string; title: string; rule: string; reason: string }[] = [];
   const eligible: Collection['records'] = [];
@@ -247,7 +258,7 @@ export function reviewDaily(value: unknown, limit: number, scope?: string, paper
     gaps: collection.coverage.filter(scope => scope.status !== 'complete'),
     notices: reviewDailyNotices(collection),
     sources: Object.fromEntries([...sources.entries()].sort(([a], [b]) => a.localeCompare(b))
-      .map(([source, rows]) => [source, editorialIndex(rows, limit, source === 'github-pr' || source === 'x')])) };
+      .map(([source, rows]) => [source, editorialIndex(rows, limit ?? rows.length, source === 'github-pr' || source === 'gitcode-pr' || source === 'x')])) };
 }
 
 export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisions: unknown) {
@@ -317,6 +328,9 @@ export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisi
     const title = newsTitle(entry.title);
     assertChineseNews(title, entry.summary.digest);
     const summary = { ...entry.summary };
+    const socialSources = quotedSocialSources([primary, ...references], summary.researchLinks);
+    if (socialSources.length) summary.socialSources = socialSources;
+    else delete summary.socialSources;
     if (entry.eventKind === 'paper') {
       summary.reviewDepth ??= 'brief';
       assert(summary.reviewDepth === 'brief' || summary.reviewDepth === 'full', 'Invalid paper reading depth');

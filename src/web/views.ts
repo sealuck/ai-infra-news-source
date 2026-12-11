@@ -3,7 +3,7 @@ import { newsTitle } from '../core/news-title.js';
 import { beijingDate, type TimeEvidence } from '../core/time.js';
 import { exactPublication } from '../core/news-digest.js';
 import { folded } from '../core/search.js';
-import { compactPaperAward, highlightedInstitutions, type PaperCredit, type ProjectOrganization } from '../app/paper-credits.js';
+import { compactPaperAward, highlightedInstitutions, institutionDisplayNames, type PaperCredit, type ProjectOrganization } from '../app/paper-credits.js';
 import { arxivAuthorText } from '../collectors/paper-author-sources.js';
 
 type PageItem = {
@@ -165,19 +165,25 @@ function creditList(credits: { label: string; names: string[]; render?: (name: s
     + credit.names.map(credit.render ?? esc).join('、') + '</dd></div>').join('') + '</dl>' : '';
 }
 
-const institutionPattern = new RegExp([...highlightedInstitutions].sort((a, b) => b.length - a.length).map(name => {
+const highlightedInstitutionNames = new Set(highlightedInstitutions.map(name => name.toLowerCase()));
+const institutionNames = [...new Set([...highlightedInstitutionNames, ...institutionDisplayNames.keys()])];
+const institutionPattern = new RegExp(institutionNames.sort((a, b) => b.length - a.length).map(name => {
   const escaped = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
   return /[a-z]/i.test(name) ? '(?<![\\p{Script=Latin}\\p{N}])' + escaped + '(?![\\p{Script=Latin}\\p{N}])' : escaped;
 }).join('|'), 'giu');
 
 function institutionCredit(name: string) {
+  const display = institutionDisplayNames.get(name.trim().toLowerCase()) ?? name;
   let html = '';
   let cursor = 0;
-  for (const match of name.matchAll(institutionPattern)) {
-    html += esc(name.slice(cursor, match.index)) + '<strong class="paper-credit-institution">' + esc(match[0]) + '</strong>';
+  for (const match of display.matchAll(institutionPattern)) {
+    const key = match[0].toLowerCase();
+    const institution = esc(institutionDisplayNames.get(key) ?? match[0]);
+    html += esc(display.slice(cursor, match.index));
+    html += highlightedInstitutionNames.has(key) ? '<strong class="paper-credit-institution">' + institution + '</strong>' : institution;
     cursor = match.index + match[0].length;
   }
-  return html + esc(name.slice(cursor));
+  return html + esc(display.slice(cursor));
 }
 
 const paperAuthorKey = (name: string) => arxivAuthorText(name).toLowerCase();

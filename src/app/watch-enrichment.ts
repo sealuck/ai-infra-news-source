@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fetchPaper, readHtml } from '../collectors/arxiv.js';
-import { arxivAuthorText, openAlexAuthorsPage, openAlexAuthorUrl, openAlexSignedByline } from '../collectors/paper-author-sources.js';
+import { arxivAuthorText, arxivWorkId, openAlexAuthorsPage, openAlexAuthorUrl, openAlexBylineName, openAlexSignedByline } from '../collectors/paper-author-sources.js';
+import { publicationDoi, publisherOrcid, type PublicationAnchor } from '../collectors/publisher-author.js';
 import { hash, readJson } from '../core/json.js';
 import { root, transaction } from '../db/connection.js';
 import { searchAssistantWeb } from './assistant-web-search.js';
@@ -43,8 +44,7 @@ function watchInput(db: DatabaseSync, targetId: string) {
     WHERE target_id = ? AND namespace IN ('arxiv-author', 'openalex-author', 'orcid', 'x', 'website') ORDER BY namespace, value`).all(targetId);
   const value = (namespace: string) => String(identities.find(identity => identity.namespace === namespace)?.value ?? '');
   const legacyByline = identities.find(identity => identity.namespace === 'arxiv-author');
-  const legacyPaper = /^https:\/\/(?:www\.)?arxiv\.org\/abs\/(\d{4}\.\d{4,5})(?:v[1-9]\d*)?\/?$/i
-    .exec(String(legacyByline?.source_url ?? ''))?.[1];
+  const legacyPaper = arxivWorkId({ locations: [{ landing_page_url: String(legacyByline?.source_url ?? '') }] });
   const paper = arxivId.exec(String(target.arxiv_paper_id ?? legacyPaper ?? ''))?.[1];
   const name = arxivAuthorText(String(target.arxiv_name ?? legacyByline?.value ?? target.name));
   const orcid = orcidId(value('orcid'));
@@ -63,7 +63,7 @@ function watchInput(db: DatabaseSync, targetId: string) {
   if (!name || (!needsOrganization && !needsAcademic && !needsX && !needsWebsite)) return;
   return { name, names, paper, orcid, alex, x, needsOrganization, needsAcademic, needsX, needsWebsite,
     mayEnableX: target.arxiv_enabled === 1 && target.tracking_enabled === 0 && !x,
-    key: hash([target.name, name, paper, aliases, identities]) };
+    key: hash([target.name, name, paper, aliases, identities, paper && !orcid ? 'publisher-orcid' : undefined]) };
 }
 
 export function enqueueWatchEnrichment(db: DatabaseSync, targetId: string, options?: { mayEnableX?: boolean }) {
@@ -76,12 +76,28 @@ export function enqueueWatchEnrichment(db: DatabaseSync, targetId: string, optio
     .run(targetId, selected.key, Number(options?.mayEnableX === true && selected.mayEnableX), Date.now());
 }
 
-function officialByline(db: DatabaseSync, paperId: string): string[] {
+export function enqueueMissingWatchOrcids(db: DatabaseSync) {
+  const targets = db.prepare(`SELECT t.id FROM watch_target t LEFT JOIN watch_target_setting s ON s.target_id = t.id
+    WHERE t.kind = 'person' AND COALESCE(s.removed, 0) = 0 AND (t.tracking_enabled = 1 OR s.arxiv_enabled = 1)
+      AND NOT EXISTS (SELECT 1 FROM watch_identifier i WHERE i.target_id = t.id AND i.namespace = 'orcid')`).all();
+  transaction(db, () => {
+    for (const target of targets) {
+      const id = String(target.id);
+      if (watchInput(db, id)?.paper) enqueueWatchEnrichment(db, id);
+    }
+  });
+}
+
+function officialPublication(db: DatabaseSync, paperId: string): PublicationAnchor | undefined {
   const local = db.prepare(`SELECT payload_json FROM source_record
     WHERE source = 'arxiv' AND external_id = ? AND json_valid(payload_json)
       AND json_type(payload_json, '$.authors') = 'array' ORDER BY rowid DESC LIMIT 1`).get(paperId);
-  const authors = local && (JSON.parse(String(local.payload_json)) as { authors: unknown[] }).authors;
-  return (authors || []).filter((name): name is string => typeof name === 'string' && Boolean(name.trim()));
+  if (!local) return;
+  const { title, authors, doi } = JSON.parse(String(local.payload_json)) as { title?: string; authors: unknown[]; doi?: string };
+  if (title && authors.length && authors.every(name => typeof name === 'string' && name.trim())) {
+    return { title, authors: authors as string[], doi };
+  }
+  return undefined;
 }
 
 function authorBinding(paper: string, names: string[], name: string, works: Work[]) {
@@ -104,7 +120,7 @@ function authorBinding(paper: string, names: string[], name: string, works: Work
     affiliations: [...new Set(bindings.flatMap(binding => binding.affiliations))] };
 }
 
-async function enrichAuthor(input: NonNullable<ReturnType<typeof watchInput>>, localNames: string[], read: ReadSource,
+async function enrichAuthor(input: NonNullable<ReturnType<typeof watchInput>>, localPaper: PublicationAnchor | undefined, read: ReadSource,
   web: typeof searchAssistantWeb, mirrors: string[], signal: AbortSignal): Promise<Enrichment> {
   const identities: Identifier[] = [];
   const requests = new Map<string, Promise<string>>();
@@ -120,14 +136,27 @@ async function enrichAuthor(input: NonNullable<ReturnType<typeof watchInput>>, l
   let affiliations: string[] = [];
   if (input.paper && (input.needsAcademic || input.needsOrganization || input.needsX || input.needsWebsite && !orcid)) {
     try {
-      const names = localNames.length ? localNames : (await fetchPaper(input.paper, undefined, readOnce)).payload.authors;
+      const anchor = localPaper ?? (await fetchPaper(input.paper, undefined, readOnce)).payload;
+      const readPublisher = (url: string) => read(url, AbortSignal.any([signal, AbortSignal.timeout(4500)]));
+      const published = orcid ? undefined : await publisherOrcid(anchor, input.names, readPublisher).catch(() => undefined);
+      const conflicting = Boolean(published && 'conflicting' in published);
+      if (published && 'value' in published) {
+        orcid = published.value;
+        identities.push({ namespace: 'orcid', ...published });
+      }
       const url = openAlexAuthorUrl('doi:https://doi.org/10.48550/arxiv.' + input.paper, 0, 5);
-      const works = openAlexAuthorsPage(await readOnce(url)).works;
-      const identified = authorBinding(input.paper, names, input.name, works);
-      if (identified && (!input.alex || input.alex === identified.id) && (!input.orcid || !identified.orcid || input.orcid === identified.orcid)) {
+      const works = await readOnce(url).then(body => openAlexAuthorsPage(body).works).catch(() => []);
+      const identified = authorBinding(input.paper, anchor.authors, input.name, works);
+      const related = orcid || conflicting ? undefined : await relatedPublisherOrcid(anchor, input.names, input.alex ?? identified?.id,
+        readOnce, readPublisher).catch(() => undefined);
+      if (related?.signature) {
+        orcid = related.signature.value;
+        identities.push({ namespace: 'orcid', ...related.signature });
+      }
+      if (identified && (!input.alex || input.alex === identified.id) && (!orcid || !identified.orcid || orcid === identified.orcid)) {
         affiliations = identified.affiliations;
         if (!input.alex) identities.push({ namespace: 'openalex-author', value: identified.id, source: identified.source });
-        if (!input.orcid && identified.orcid) {
+        if (!orcid && identified.orcid && !conflicting && !related?.conflicting) {
           orcid = identified.orcid;
           identities.push({ namespace: 'orcid', value: identified.orcid, source: identified.source });
         }
@@ -150,6 +179,30 @@ async function enrichAuthor(input: NonNullable<ReturnType<typeof watchInput>>, l
   const organizations = input.needsOrganization ? affiliations.filter(name => name.length <= 180) : [];
   const organization = organizations.join(' · ');
   return { identities, organization: organization.length > 180 ? organizations[0] : organization || undefined };
+}
+
+async function relatedPublisherOrcid(anchor: PublicationAnchor, aliases: Set<string>, alex: string | undefined,
+  read: (url: string) => Promise<string>, readPublisher: (url: string) => Promise<string>) {
+  if (!alex) return;
+  const names = new Set([...aliases].map(openAlexBylineName));
+  const coauthors = new Set(anchor.authors.map(openAlexBylineName).filter(name => !names.has(name)));
+  if (coauthors.size < 2) return;
+  const works = openAlexAuthorsPage(await read(openAlexAuthorUrl('author.id:' + alex + ',has_doi:true', 0, 16))).works;
+  const publications = works.flatMap(work => {
+    const doi = publicationDoi(work.doi);
+    if (!doi || doi === publicationDoi(anchor.doi) || !work.title || !work.authorships) return [];
+    const authors = work.authorships.map(signature => signature.raw_author_name || signature.author?.display_name || '');
+    const byline = authors.map(openAlexBylineName);
+    const matches = byline.flatMap((name, index) => names.has(name) ? [index] : []);
+    const shared = new Set(byline.filter(name => coauthors.has(name)));
+    if (matches.length !== 1 || shared.size < 2 || openAlexId(work.authorships[matches[0]].author?.id) !== alex) return [];
+    return [{ doi, title: work.title, authors }];
+  });
+  const unique = [...new Map(publications.map(work => [work.doi, work])).values()].slice(0, 3);
+  const findings = await Promise.allSettled(unique.map(work => publisherOrcid(work, aliases, readPublisher)));
+  const signatures = findings.flatMap(found => found.status === 'fulfilled' && found.value && 'value' in found.value ? [found.value] : []);
+  const count = new Set(signatures.map(signature => signature.value)).size;
+  return { signature: count === 1 ? signatures[0] : undefined, conflicting: count > 1 };
 }
 
 function homepage(value: unknown) {
@@ -230,7 +283,7 @@ function finishJob(db: DatabaseSync, job: NonNullable<ReturnType<typeof claimJob
       }
     }
     const current = unchanged && watchInput(db, job.targetId);
-    const delay = retryHours[job.attempts];
+    const delay = retryHours[job.attempts] ?? (current && current.paper && !current.orcid ? 30 * 24 : undefined);
     // Organization writes trigger the same setting hook as user edits. Preserve a still-valid prior intent after our own write.
     const enableX = Number(Boolean(current && current.mayEnableX && lease.enable_x === 1));
     db.prepare(`UPDATE watch_author_enrichment SET input_key = ?, due_at = ?, attempts = attempts + 1, enable_x = ?,
@@ -253,9 +306,9 @@ export function createWatchEnrichment(db: DatabaseSync, options: { read?: ReadSo
       if (!job) return;
       const input = watchInput(db, job.targetId);
       if (!input || input.key !== job.key) { finishJob(db, job); continue; }
-      const names = input.paper ? officialByline(db, input.paper) : [];
+      const anchor = input.paper ? officialPublication(db, input.paper) : undefined;
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(workMs)]);
-      const enrichment = await enrichAuthor(input, names, read, web, mirrors, signal);
+      const enrichment = await enrichAuthor(input, anchor, read, web, mirrors, signal);
       if (!stop.signal.aborted) finishJob(db, job, enrichment);
     }
   }

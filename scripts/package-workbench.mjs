@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,24 +78,41 @@ try {
   }
   includeFiles('src/db/migrations', '.sql');
   includeFiles('prompts', '.md');
-  include('install.cmd');
-  include('install.sh');
-  include('scripts/start-workbench.mjs');
-  include('scripts/import-paper-awards.mjs');
+  includeFiles('docs', '.md');
+  for (const file of ['README.md', 'LICENSE', 'NOTICE', '.env.example', 'install.cmd', 'install.sh', 'scripts/start-workbench.mjs',
+    'scripts/import-paper-awards.mjs', 'scripts/paper-award-matching.mjs']) include(file);
   include('docs/install.md', 'INSTALL.md');
   include('docs/dependencies.md', 'DEPENDENCIES.md');
   writeFileSync(join(stage, 'package.json'), JSON.stringify({
-    name: pkg.name, version: pkg.version, private: true, type: pkg.type,
+    name: pkg.name, version: pkg.version, private: true, license: pkg.license, type: pkg.type,
     engines: { node: '>=24.14.1 <25' }, dependencies: pkg.dependencies,
   }, null, 2) + '\n');
-  writeFileSync(join(stage, 'workbench-release.json'), JSON.stringify({ version: pkg.version, dependencies }, null, 2) + '\n');
+  const dataFiles = ['config/paper-awards.json', 'config/paper-credit-highlights.json'];
+  const catalogue = readJson(join(stage, dataFiles[0]));
+  assert(Array.isArray(catalogue) && catalogue.length > 0 && catalogue.every(row =>
+    Number.isInteger(row.year) && row.venue && row.title && row.award && URL.parse(row.sourceUrl)?.protocol === 'https:'),
+  '论文奖项目录为空或缺少有效来源。');
+  const paperAwards = {
+    records: catalogue.length,
+    years: [...new Set(catalogue.map(row => row.year))].sort((a, b) => a - b),
+    venues: [...new Set(catalogue.map(row => row.venue))].sort(),
+    recordsWithMatchedAuthors: catalogue.filter(row => row.matchedAuthors?.length).length,
+  };
+  const data = Object.fromEntries(dataFiles.map(path => [path, {
+    sha256: createHash('sha256').update(readFileSync(join(stage, path))).digest('hex'),
+  }]));
+  writeFileSync(join(stage, 'workbench-release.json'),
+    JSON.stringify({ version: pkg.version, dependencies, paperAwards, data }, null, 2) + '\n');
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/start-workbench.mjs', '--check'],
+    { cwd: stage, stdio: 'inherit' });
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-    'await import("./dist/src/web/server.js"); await import("./dist/src/app/project-agent.js");'], { cwd: stage, stdio: 'inherit' });
+    'await import("./dist/src/web/server.js"); await import("./dist/src/app/project-agent.js"); await import("./scripts/paper-award-matching.mjs");'],
+    { cwd: stage, stdio: 'inherit' });
 
   let uncompressed = 0;
   files(stage, (path, size) => {
     const parts = relative(stage, path).split(sep);
-    if (parts[0] !== 'node_modules') {
+    if (parts[0] !== 'node_modules' && relative(stage, path) !== '.env.example') {
       assert(!parts.some(part => /^\.env(?:\.|$)|\.(?:sqlite3?|db|pfx|pem|key)(?:-|$)|\.model-settings\.json$/i.test(part)),
         '安装包包含本机数据：' + relative(stage, path));
     }

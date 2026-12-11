@@ -183,6 +183,7 @@ export function editableWatchTargets(db: DatabaseSync) {
     const organization = String(setting?.organization ?? (established.length ? [...new Set(established)].join(' · ') : curated?.organization ?? ''));
     const result = { ...target, identities, source, note, categories, organization, website, originLink,
       arxivEnabled: arxivWatchEnabled(target), arxivName: profile?.name, arxivAliases: profile?.aliases ?? [],
+      orcid: profile?.orcid?.replace(/^https:\/\/orcid\.org\//i, ''),
       arxivPaper: profile?.anchorPaper, arxivTitle: profile?.anchorPaper === arxivId ? arxivTitle
         : profile?.anchorPaper ? newsTitle(String(paperTitle.get(profile.anchorPaper)?.title ?? ''), 'paper') : '', openAlexId: profile?.openAlexId };
     return [{ ...result, version: hash(result) }];
