@@ -8,6 +8,7 @@ import { issueWindow, sectionFor } from '../core/time.js';
 import { root, transaction } from '../db/connection.js';
 import { scanDaily, type Sources } from '../collectors/daily.js';
 import { importDigests } from './import-digests.js';
+import { recordEditionCoverage } from './edition-coverage.js';
 import { recordId, type Collection, type RevisionDecision, type SourceRecord } from './publication.js';
 import { assertChineseNews, eventLink, groupNews, newsPolicy, screenNews } from './news-policy.js';
 import { newsTitle } from '../core/news-title.js';
@@ -17,6 +18,7 @@ import { trackedRepositories } from './repository-tracking.js';
 import { arxivCategories } from './arxiv-categories.js';
 import { trackedRepository } from '../core/paper-code.js';
 import { quotedSocialSources } from './social-sources.js';
+import { createPaperEvidenceValidator } from './paper-evidence.js';
 
 interface DailyManifest {
   schemaVersion: 1;
@@ -172,6 +174,7 @@ export function registerDailyCandidates(db: DatabaseSync, value: unknown) {
     const row = db.prepare('SELECT COALESCE(MAX(version), 0) AS version FROM evidence_manifest WHERE run_id = ?').get(run);
     const saved = db.prepare('INSERT INTO evidence_manifest VALUES (?, ?, ?, ?) ON CONFLICT(run_id, manifest_hash) DO NOTHING')
       .run(run, Number(row?.version) + 1, manifestHash, JSON.stringify(manifest));
+    recordEditionCoverage(db, { issue: window.issue, manifestHash, collection });
     return { issue: window.issue, candidates: collection.records.length, added: Number(saved.changes) };
   });
 }
@@ -262,7 +265,11 @@ export function reviewDaily(value: unknown, limit: number | null, scope?: string
 }
 
 export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisions: unknown) {
-  const { manifestHash, window, collection } = readManifest(value);
+  return publicationEntries(db, readManifest(value), decisions);
+}
+
+function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readManifest>, decisions: unknown) {
+  const { manifestHash, window, collection } = manifest;
   const assessment = decisions as { schemaVersion: number; manifestHash: string; policyHash?: string; paperPolicyHash?: string; entries: Selection[] };
   assert([1, 2].includes(assessment?.schemaVersion) && assessment.manifestHash === manifestHash && Array.isArray(assessment.entries),
     'Assessment must cite the current daily manifest');
@@ -270,6 +277,7 @@ export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisi
   const paperInterests = loadPaperInterests(db);
   assert(!assessment.paperPolicyHash || assessment.paperPolicyHash === paperInterestHash(paperInterests), 'Paper interests changed; rerun review-daily');
   const records = new Map(collection.records.map(item => [item.alias, item.record]));
+  const validatePaper = createPaperEvidenceValidator(records.values());
   const primaryRecords = assessment.entries.map(entry => {
     const record = records.get(entry.primary);
     assert(record, 'Unknown or repeated primary evidence');
@@ -365,6 +373,7 @@ export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisi
         summary.background = { ...background, authors: primary.payload.authors };
         summary.abstractTranslation = { originalHash: hash(original), text: translation.trim() };
       }
+      validatePaper(primary, summary.researchLinks, assessment.schemaVersion === 2);
     }
     if (typeof summary.authorBackground === 'string') summary.background = { ...(summary.background as object), notes: summary.authorBackground };
     return { eventId, eventKind: entry.eventKind, revisionKey, topicId: entry.topicId, title,
@@ -375,8 +384,13 @@ export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisi
 }
 
 export function publishDaily(db: DatabaseSync, value: unknown, decisions: unknown) {
-  const entries = prepareDailyPublication(db, value, decisions);
-  assert(entries.length > 0, 'No selected entries to publish');
-  return importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries });
+  const manifest = readManifest(value);
+  const entries = publicationEntries(db, manifest, decisions);
+  const coverage = { issue: manifest.window.issue, manifestHash: manifest.manifestHash, collection: manifest.collection };
+  if (!entries.length) {
+    transaction(db, () => recordEditionCoverage(db, { ...coverage, unselected: true }));
+    return { issues: [], entriesInSource: 0, created: 0, linked: 0 };
+  }
+  return importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries }, coverage);
 }
 

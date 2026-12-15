@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
+import { realpathSync } from 'node:fs';
 import type { AssistantUpdate } from '../app/project-agent.js';
 import type { AssistantProposal, ProjectAssistantResult } from '../app/project-agent-tools.js';
 import { transaction } from '../db/connection.js';
@@ -24,7 +25,40 @@ export type AssistantTurn = {
 export const assistantRequestId = (value: unknown): string | undefined => typeof value === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value.toLowerCase() : undefined;
 
+const liveMemoryStores = new WeakSet<DatabaseSync>();
+
+// An exclusive SQLite lock on a separate, empty file protects the in-memory
+// callbacks without blocking imports or CLI reads. The OS releases it on exit.
+function acquireWorkbench(db: DatabaseSync) {
+  const location = db.location();
+  const busy = '此数据库已有工作台正在运行，请使用已打开的工作台，或关闭后重新启动。';
+  if (!location) {
+    if (liveMemoryStores.has(db)) throw new Error(busy);
+    liveMemoryStores.add(db);
+    return () => liveMemoryStores.delete(db);
+  }
+  const lock = new DatabaseSync(realpathSync(location) + '.workbench.lock');
+  try {
+    lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE');
+  } catch (error) {
+    lock.close();
+    if ((error as { errcode?: number }).errcode === 5) throw new Error(busy);
+    throw error;
+  }
+  return () => { if (lock.isOpen) lock.close(); };
+}
+
 export function assistantTurnStore(db: DatabaseSync) {
+  const release = acquireWorkbench(db);
+  try {
+    return openTurnStore(db, release);
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+function openTurnStore(db: DatabaseSync, release: () => void) {
   let version = randomUUID();
   const put = db.prepare('UPDATE assistant_turn SET payload = ?, running = ? WHERE id = ?');
   const add = db.prepare('INSERT INTO assistant_turn (id, payload, running) VALUES (?, ?, ?)');
@@ -55,6 +89,7 @@ export function assistantTurnStore(db: DatabaseSync) {
     }
   });
   return {
+    close: release,
     get version() { return version; },
     touch,
     save,

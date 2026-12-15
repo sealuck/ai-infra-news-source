@@ -62,7 +62,7 @@ export function exportArchive(db: DatabaseSync, output: string) {
     'FROM archive_entry a JOIN review_item i ON a.review_item_id = i.id ' +
     "JOIN event_revision e ON i.revision_id = e.id WHERE i.state = 'archived' ORDER BY a.archived_at_utc, e.revision_key",
   ).all();
-  const topics = new Map(listTopics(db).map(row => [String(row.id), row.parent_id ? String(row.parent_id) : null]));
+  const topics = new Map(listTopics(db, true).map(row => [String(row.id), row.parent_id ? String(row.parent_id) : null]));
   function rootTopic(id: string): string {
     const parent = topics.get(id);
     return parent ? rootTopic(parent) : id;

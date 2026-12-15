@@ -1,8 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -11,14 +10,14 @@ import { parseArgs } from 'node:util';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const release = join(root, 'workbench-release.json');
 const entry = join(root, 'dist', 'src', 'bin', 'news.js');
-const switches = new Set(['--open', '--choose-port', '--desktop-shortcut', '--check']);
+const switches = new Set(['--open', '--background', '--check-port', '--choose-port', '--desktop-shortcut', '--check']);
 const requested = process.argv.slice(2);
 const args = requested.filter(arg => !switches.has(arg));
 const { values } = parseArgs({ args, options: { port: { type: 'string' }, db: { type: 'string' } }, strict: false });
 const open = requested.includes('--open');
+const background = open || requested.includes('--background');
 const choosePort = requested.includes('--choose-port');
 const desktopShortcut = requested.includes('--desktop-shortcut');
-const preferences = join(root, 'var', 'workbench-launch.json');
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
 const address = port => 'http://127.0.0.1:' + port;
 
@@ -62,14 +61,13 @@ function validPort(value) {
   return /^\d{1,5}$/.test(String(value)) && Number(value) >= 1 && Number(value) <= 65535;
 }
 
-let saved = {};
-if (existsSync(preferences)) {
-  try { saved = JSON.parse(readFileSync(preferences, 'utf8')) ?? {}; }
-  catch { fail('无法读取启动配置 ' + preferences); }
-}
-const database = resolve(root, values.db ?? saved.database ?? 'var/news.sqlite');
-const normalizedDatabase = process.platform === 'win32' ? database.replaceAll('\\', '/').toLowerCase() : database;
-const requestHeaders = { 'X-Workbench-Database': createHash('sha256').update(normalizedDatabase).digest('hex') };
+const { workbenchLocation, launchFile } = await import('../dist/src/core/workbench-location.js');
+const { writeJsonFile } = await import('../dist/src/core/json.js');
+let location;
+try { location = workbenchLocation(root, values); }
+catch (error) { fail(error.message); }
+const { database, databaseId } = location;
+const requestHeaders = { 'X-Workbench-Database': databaseId };
 
 async function runningWorkbench(port) {
   try {
@@ -121,11 +119,10 @@ function createShortcut() {
   });
 }
 
-let port = values.port ?? saved.port;
+let port = location.port;
 let reuse = validPort(port) && await runningWorkbench(port);
 let occupied = validPort(port) && !reuse && !await freePort(Number(port));
 let remember = desktopShortcut;
-if (values.port !== undefined && !validPort(values.port)) fail('端口必须是 1 到 65535 之间的整数。');
 if (values.port === undefined && (choosePort || !validPort(port) || occupied)) {
   if (!interactive) fail('请用 --port 指定可用端口，或在终端中运行安装脚本。');
   if (occupied) console.log('端口 ' + port + ' 已被占用。请输入新的端口。');
@@ -152,6 +149,7 @@ if (values.port === undefined && (choosePort || !validPort(port) || occupied)) {
   remember = true;
 }
 if (occupied) fail('端口 ' + port + ' 已被占用。请关闭占用程序或用 --port 指定其他端口。');
+if (requested.includes('--check-port')) process.exit(0);
 
 const envFile = join(root, '.env');
 const nodeOptions = existsSync(envFile) ? ['--env-file=' + envFile] : [];
@@ -159,26 +157,25 @@ if (!reuse) {
   const child = spawn(process.execPath, [...nodeOptions, entry, 'serve', ...args,
     ...(values.port === undefined ? ['--port', String(port)] : []),
     ...(values.db === undefined ? ['--db', database] : [])], {
-    cwd: root, detached: open, stdio: open ? 'ignore' : 'inherit', windowsHide: open,
+    cwd: root, detached: background, stdio: background ? 'ignore' : 'inherit', windowsHide: background,
   });
   child.once('error', error => fail('工作台启动失败。' + error.message));
   child.once('exit', (code, signal) => { process.exitCode = signal === 'SIGINT' ? 0 : code ?? 1; });
-  if (open || remember) {
+  if (background || remember) {
     for (let attempt = 0; attempt < 48 && !reuse && child.exitCode === null; attempt++) {
       reuse = await runningWorkbench(port);
       if (!reuse) await delay(250);
     }
     if (!reuse) fail('无法在端口 ' + port + ' 启动工作台。请检查端口占用和数据库。');
   }
-  if (open) child.unref();
+  if (background) child.unref();
 } else {
   console.log('工作台已启动 ' + address(port) + (args.includes('--setup') ? '/configure?tab=setup' : '/inbox'));
 }
 
 if (remember) {
-  mkdirSync(join(root, 'var'), { recursive: true });
   const localPath = relative(root, database);
-  writeFileSync(preferences, JSON.stringify({ port: Number(port), database: isAbsolute(localPath) || localPath.startsWith('..') ? database : localPath }) + '\n');
+  writeJsonFile(launchFile(root), { port: Number(port), database: isAbsolute(localPath) || localPath.startsWith('..') ? database : localPath });
   if (process.platform === 'win32') {
     try { createShortcut(); }
     catch { console.error('未能创建桌面快捷方式。可运行 install.cmd --open 打开工作台。'); }

@@ -1,22 +1,5 @@
 [
   {
-    "venue": "ACM",
-    "year": 2025,
-    "award": "Gordon Bell Prize for Climate Modelling",
-    "title": "Computing the Full Earth System at 1 km Resolution",
-    "sourceUrl": "https://awards.acm.org/binaries/content/assets/press-releases/2025/november/gordon-bell-climate-2025.pdf",
-    "announcedOn": "2025-11-20",
-    "doi": "10.1145/3712285.3771789",
-    "arxivId": "2511.02021",
-    "workIndex": "https://openalex.org/W4416203782",
-    "matchedAuthors": [
-      { "name": "Alexandru Calotoiu", "id": "https://openalex.org/A5044806450" },
-      { "name": "Yakup Budanaz", "id": "https://openalex.org/A5120351181" },
-      { "name": "Pratyai Mazumder", "id": "https://openalex.org/A5120400063" },
-      { "name": "Torsten Hoefler", "id": "https://openalex.org/A5026990786" }
-    ]
-  },
-  {
     "venue": "AAAI",
     "year": 2026,
     "award": "Best Paper Award – AI Alignment Track",
@@ -2139,6 +2122,33 @@
   {
     "venue": "ACL",
     "year": 2026,
+    "award": "Best Demonstration Paper",
+    "title": "The olmOCR Project: Building Fully Open OCR using VLMs",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Jake Poznanski",
+      "Kyle Lo",
+      "Luca Soldaini"
+    ],
+    "workIndex": "https://openalex.org/W7166834452",
+    "matchedAuthors": [
+      {
+        "name": "Jake Poznanski",
+        "id": "https://openalex.org/A5056152673"
+      },
+      {
+        "name": "Kyle Lo",
+        "id": "https://openalex.org/A5066588555"
+      },
+      {
+        "name": "Luca Soldaini",
+        "id": "https://openalex.org/A5060844217"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
     "award": "Best Paper Award",
     "title": "Characterizing the Expressivity of Local Attention in Transformers",
     "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
@@ -2211,6 +2221,1196 @@
         "name": "Yusuke Miyao",
         "id": "https://openalex.org/A5004444958"
       }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Resource Paper",
+    "title": "Audio MultiChallenge: A Multi-Turn Evaluation of Spoken Dialogue Systems on Natural Human Interaction",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Advait Gosai",
+      "Tyler Vuong",
+      "Utkarsh Tyagi",
+      "Steven Li",
+      "Wenjia You",
+      "Miheer Bavare",
+      "Arda Ucar",
+      "Zhongwang Fang",
+      "Brian Jang",
+      "Bing Liu",
+      "Yunzhong He"
+    ],
+    "workIndex": "https://openalex.org/W7166882168",
+    "matchedAuthors": [
+      {
+        "name": "Advait Gosai",
+        "id": "https://openalex.org/A5138512476"
+      },
+      {
+        "name": "Tyler Vuong",
+        "id": "https://openalex.org/A5109404932"
+      },
+      {
+        "name": "Utkarsh Tyagi",
+        "id": "https://openalex.org/A5065689216"
+      },
+      {
+        "name": "Steven Li",
+        "id": "https://openalex.org/A5139805456"
+      },
+      {
+        "name": "Wenjia You",
+        "id": "https://openalex.org/A5026297347"
+      },
+      {
+        "name": "Miheer Bavare",
+        "id": "https://openalex.org/A5139734131"
+      },
+      {
+        "name": "Arda Ucar",
+        "id": "https://openalex.org/A5139780682"
+      },
+      {
+        "name": "Zhongwang Fang",
+        "id": "https://openalex.org/A5062558833"
+      },
+      {
+        "name": "Brian Jang",
+        "id": "https://openalex.org/A5139814255"
+      },
+      {
+        "name": "Bing Liu",
+        "id": "https://openalex.org/A5139845138"
+      },
+      {
+        "name": "Yunzhong He",
+        "id": "https://openalex.org/A5079019876"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Resource Paper",
+    "title": "HSCodeComp: A Realistic and Expert-level Agent Benchmark for Hierarchical Rule Application",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Tian Lan",
+      "Yiqian Yang",
+      "Qianghuai Jia",
+      "Li Zhu",
+      "Hui Jiang",
+      "Hang Zhu",
+      "Weihua Luo",
+      "Longyue Wang"
+    ],
+    "workIndex": "https://openalex.org/W7166849390",
+    "matchedAuthors": [
+      {
+        "name": "Tian Lan",
+        "id": "https://openalex.org/A5139739529"
+      },
+      {
+        "name": "Yiqian Yang",
+        "id": "https://openalex.org/A5139747745"
+      },
+      {
+        "name": "Qianghuai Jia",
+        "id": "https://openalex.org/A5079516733"
+      },
+      {
+        "name": "Li Zhu",
+        "id": "https://openalex.org/A5139758697"
+      },
+      {
+        "name": "Hui Jiang",
+        "id": "https://openalex.org/A5139770974"
+      },
+      {
+        "name": "Hang Zhu",
+        "id": "https://openalex.org/A5139716782"
+      },
+      {
+        "name": "Weihua Luo",
+        "id": "https://openalex.org/A5085736941"
+      },
+      {
+        "name": "Longyue Wang",
+        "id": "https://openalex.org/A5088191810"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Resource Paper",
+    "title": "ImplicitMemBench: Measuring Unconscious Behavioral Adaptation in Large Language Models",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Chonghan Qin",
+      "Xiachong Feng",
+      "Weitao Ma",
+      "Xiaocheng Feng",
+      "Lingpeng Kong"
+    ],
+    "workIndex": "https://openalex.org/W7166817630",
+    "matchedAuthors": [
+      {
+        "name": "Chonghan Qin",
+        "id": "https://openalex.org/A5123458127"
+      },
+      {
+        "name": "Xiachong Feng",
+        "id": "https://openalex.org/A5139790627"
+      },
+      {
+        "name": "Weitao Ma",
+        "id": "https://openalex.org/A5111073904"
+      },
+      {
+        "name": "Xiaocheng Feng",
+        "id": "https://openalex.org/A5073213620"
+      },
+      {
+        "name": "Lingpeng Kong",
+        "id": "https://openalex.org/A5139724515"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Resource Paper",
+    "title": "VeriTaS: The First Dynamic Benchmark for Multimodal Automated Fact-Checking",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Mark Rothermel",
+      "Marcus Kornmann",
+      "Marcus Rohrbach",
+      "Anna Rohrbach"
+    ],
+    "workIndex": "https://openalex.org/W7166812227",
+    "matchedAuthors": [
+      {
+        "name": "Mark Rothermel",
+        "id": "https://openalex.org/A5074890834"
+      },
+      {
+        "name": "Marcus Kornmann",
+        "id": "https://openalex.org/A5123030197"
+      },
+      {
+        "name": "Marcus Rohrbach",
+        "id": "https://openalex.org/A5024481540"
+      },
+      {
+        "name": "Anna Rohrbach",
+        "id": "https://openalex.org/A5037747070"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Social Impact Paper",
+    "title": "Afri-MCQA: Multimodal Cultural Question Answering for African Languages",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Atnafu Lambebo Tonja",
+      "Srija Anand",
+      "Emilio Villa-Cueva",
+      "Israel Abebe Azime",
+      "Jesujoba Oluwadara Alabi",
+      "Muhidin A Mohamed",
+      "Debela Desalegn Yadeta",
+      "Negasi Haile Abadi",
+      "Abigail Oppong",
+      "Nnaemeka Casmir Obiefuna",
+      "Idris Abdulmumin",
+      "Naome A Etori",
+      "Eric Peter Wairagala",
+      "Kanda Patrick Tshinu",
+      "Imanigirimbabazi Emmanuel",
+      "Gabofetswe Malema",
+      "Alham Fikri Aji",
+      "David Ifeoluwa Adelani",
+      "Thamar Solorio"
+    ],
+    "workIndex": "https://openalex.org/W7166874890",
+    "matchedAuthors": [
+      {
+        "name": "Atnafu Lambebo Tonja",
+        "id": "https://openalex.org/A5069871289"
+      },
+      {
+        "name": "Srija Anand",
+        "id": "https://openalex.org/A5106912740"
+      },
+      {
+        "name": "Emilio Villa-Cueva",
+        "id": "https://openalex.org/A5095084148"
+      },
+      {
+        "name": "Israel Abebe Azime",
+        "id": "https://openalex.org/A5013873474"
+      },
+      {
+        "name": "Jesujoba Oluwadara Alabi",
+        "id": "https://openalex.org/A5055769964"
+      },
+      {
+        "name": "Muhidin A Mohamed",
+        "id": "https://openalex.org/A5076232395"
+      },
+      {
+        "name": "Debela Desalegn Yadeta",
+        "id": "https://openalex.org/A5114653388"
+      },
+      {
+        "name": "Negasi Haile Abadi",
+        "id": "https://openalex.org/A5019910195"
+      },
+      {
+        "name": "Abigail Oppong",
+        "id": "https://openalex.org/A5032216931"
+      },
+      {
+        "name": "Nnaemeka Casmir Obiefuna",
+        "id": "https://openalex.org/A5122766779"
+      },
+      {
+        "name": "Idris Abdulmumin",
+        "id": "https://openalex.org/A5054346112"
+      },
+      {
+        "name": "Naome A Etori",
+        "id": "https://openalex.org/A5084495633"
+      },
+      {
+        "name": "Eric Peter Wairagala",
+        "id": "https://openalex.org/A5001287329"
+      },
+      {
+        "name": "Kanda Patrick Tshinu",
+        "id": "https://openalex.org/A5042386980"
+      },
+      {
+        "name": "Imanigirimbabazi Emmanuel",
+        "id": "https://openalex.org/A5122751200"
+      },
+      {
+        "name": "Gabofetswe Malema",
+        "id": "https://openalex.org/A5122778054"
+      },
+      {
+        "name": "Alham Fikri Aji",
+        "id": "https://openalex.org/A5112924039"
+      },
+      {
+        "name": "David Ifeoluwa Adelani",
+        "id": "https://openalex.org/A5088658365"
+      },
+      {
+        "name": "Thamar Solorio",
+        "id": "https://openalex.org/A5047351656"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Social Impact Paper",
+    "title": "DIA-HARM: Dialectal Disparities in Harmful Content Detection Across 50 English Dialects",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Jason S Lucas",
+      "Matt Murtagh White",
+      "Ali Al-Lawati",
+      "Uchendu Uchendu",
+      "Adaku Uchendu",
+      "Dongwon Lee"
+    ],
+    "workIndex": "https://openalex.org/W7166796716",
+    "matchedAuthors": [
+      {
+        "name": "Jason S Lucas",
+        "id": "https://openalex.org/A5060378653"
+      },
+      {
+        "name": "Matt Murtagh White",
+        "id": "https://openalex.org/A5024465108"
+      },
+      {
+        "name": "Ali Al-Lawati",
+        "id": "https://openalex.org/A5113178973"
+      },
+      {
+        "name": "Uchendu Uchendu",
+        "id": "https://openalex.org/A5133155965"
+      },
+      {
+        "name": "Adaku Uchendu",
+        "id": "https://openalex.org/A5075543864"
+      },
+      {
+        "name": "Dongwon Lee",
+        "id": "https://openalex.org/A5100405086"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Social Impact Paper",
+    "title": "Your Students Don’t Use LLMs Like You Wish They Did",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Sebastian Kobler",
+      "Matthew Clemson",
+      "Angela Sun",
+      "Jonathan K. Kummerfeld"
+    ],
+    "workIndex": "https://openalex.org/W7166833051",
+    "matchedAuthors": [
+      {
+        "name": "Sebastian Kobler",
+        "id": "https://openalex.org/A5134798828"
+      },
+      {
+        "name": "Matthew Clemson",
+        "id": "https://openalex.org/A5011233005"
+      },
+      {
+        "name": "Angela Sun",
+        "id": "https://openalex.org/A5114583284"
+      },
+      {
+        "name": "Jonathan K. Kummerfeld",
+        "id": "https://openalex.org/A5057970781"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Theme Paper",
+    "title": "CoSToM: Causal-oriented Steering for Intrinsic Theory-of-Mind Alignment in Large Language Models",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Mengfan Li",
+      "Xuanhua Shi",
+      "Yang Deng"
+    ],
+    "workIndex": "https://openalex.org/W7166804008",
+    "matchedAuthors": [
+      {
+        "name": "Mengfan Li",
+        "id": "https://openalex.org/A5125697938"
+      },
+      {
+        "name": "Xuanhua Shi",
+        "id": "https://openalex.org/A5125732129"
+      },
+      {
+        "name": "Yang Deng",
+        "id": "https://openalex.org/A5139781002"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Best Theme Paper",
+    "title": "Mapping the Circumplex of Affect: Geometric Analysis of Emotion Representations via Hyperspherical Contrastive Learning",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Yusuke Yamauchi",
+      "Akiko Aizawa"
+    ],
+    "workIndex": "https://openalex.org/W7166809595",
+    "matchedAuthors": [
+      {
+        "name": "Yusuke Yamauchi",
+        "id": "https://openalex.org/A5122957679"
+      },
+      {
+        "name": "Akiko Aizawa",
+        "id": "https://openalex.org/A5139721917"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Beyond the Final Actor: Modeling the Dual Roles of Creator and Editor for Fine-Grained LLM-Generated Text Detection",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Yang Li",
+      "Qiang Sheng",
+      "Zhengjia Wang",
+      "Yehan Yang",
+      "Danding Wang",
+      "Juan Cao"
+    ],
+    "workIndex": "https://openalex.org/W7166860189",
+    "matchedAuthors": [
+      {
+        "name": "Yang Li",
+        "id": "https://openalex.org/A5139744315"
+      },
+      {
+        "name": "Qiang Sheng",
+        "id": "https://openalex.org/A5060945576"
+      },
+      {
+        "name": "Zhengjia Wang",
+        "id": "https://openalex.org/A5139732835"
+      },
+      {
+        "name": "Yehan Yang",
+        "id": "https://openalex.org/A5133070872"
+      },
+      {
+        "name": "Danding Wang",
+        "id": "https://openalex.org/A5139836775"
+      },
+      {
+        "name": "Juan Cao",
+        "id": "https://openalex.org/A5139734249"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "CAR-bench: Evaluating the Consistency and Limit-Awareness of LLM Agents under Real-World Uncertainty",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Johannes Kirmayr",
+      "Lukas Stappen",
+      "Elisabeth Andre"
+    ],
+    "workIndex": "https://openalex.org/W7166877460",
+    "matchedAuthors": [
+      {
+        "name": "Johannes Kirmayr",
+        "id": "https://openalex.org/A5115926624"
+      },
+      {
+        "name": "Lukas Stappen",
+        "id": "https://openalex.org/A5023099133"
+      },
+      {
+        "name": "Elisabeth Andre",
+        "id": "https://openalex.org/A5139600242"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "CIG: Measuring Conversational Information Gain in Deliberative Dialogues with Semantic Memory Dynamics",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Ming-Bin Chen",
+      "Jey Han Lau",
+      "Lea Frermann"
+    ],
+    "workIndex": "https://openalex.org/W7166891406",
+    "matchedAuthors": [
+      {
+        "name": "Ming-Bin Chen",
+        "id": "https://openalex.org/A5045411261"
+      },
+      {
+        "name": "Jey Han Lau",
+        "id": "https://openalex.org/A5032767467"
+      },
+      {
+        "name": "Lea Frermann",
+        "id": "https://openalex.org/A5025156794"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "CURE: Critique-Driven Unified Reinforcement Learning for Test-Time Self-Improvement",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Guirong Chen",
+      "Shuqi Ye",
+      "Wenkai Yang",
+      "Shiqi Shen",
+      "Guangyao Shen",
+      "Yankai Lin"
+    ],
+    "workIndex": "https://openalex.org/W7166856391",
+    "matchedAuthors": [
+      {
+        "name": "Guirong Chen",
+        "id": "https://openalex.org/A5047761999"
+      },
+      {
+        "name": "Shuqi Ye",
+        "id": "https://openalex.org/A5139765339"
+      },
+      {
+        "name": "Wenkai Yang",
+        "id": "https://openalex.org/A5139719226"
+      },
+      {
+        "name": "Shiqi Shen",
+        "id": "https://openalex.org/A5138325895"
+      },
+      {
+        "name": "Guangyao Shen",
+        "id": "https://openalex.org/A5000900477"
+      },
+      {
+        "name": "Yankai Lin",
+        "id": "https://openalex.org/A5139774595"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "CxMP: A Linguistic Minimal-Pair Benchmark for Evaluating Constructional Understanding in Language Models",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Miyu Oba",
+      "Saku Sugawara"
+    ],
+    "workIndex": "https://openalex.org/W7166855009",
+    "matchedAuthors": [
+      {
+        "name": "Miyu Oba",
+        "id": "https://openalex.org/A5104152387"
+      },
+      {
+        "name": "Saku Sugawara",
+        "id": "https://openalex.org/A5139842671"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Evolutionary Guided Decoding: Iterative Value Refinement for LLMs",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Zhenhua Liu",
+      "Lijun Li",
+      "Ruizhe Chen",
+      "Yuxian Jiang",
+      "Tong Zhu",
+      "Zhaochen Su",
+      "Wenliang Chen",
+      "Jing Shao"
+    ],
+    "workIndex": "https://openalex.org/W4416371361",
+    "matchedAuthors": [
+      {
+        "name": "Zhenhua Liu",
+        "id": "https://openalex.org/A5100420212"
+      },
+      {
+        "name": "Lijun Li",
+        "id": "https://openalex.org/A5091235586"
+      },
+      {
+        "name": "Ruizhe Chen",
+        "id": "https://openalex.org/A5113429326"
+      },
+      {
+        "name": "Wenliang Chen",
+        "id": "https://openalex.org/A5101847965"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "From Local to Global: Revisiting Structured Pruning Paradigms for Large Language Models",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Ziyan Wang",
+      "Enmao Diao",
+      "Qi Le",
+      "Pu Wang",
+      "Minwoo Lee",
+      "Shu-ping Yeh",
+      "Evgeny Stupachenko",
+      "Hao Feng",
+      "Li Yang"
+    ],
+    "workIndex": "https://openalex.org/W4416054962",
+    "matchedAuthors": [
+      {
+        "name": "Ziyan Wang",
+        "id": "https://openalex.org/A5100653669"
+      },
+      {
+        "name": "Enmao Diao",
+        "id": "https://openalex.org/A5044413037"
+      },
+      {
+        "name": "Minwoo Lee",
+        "id": "https://openalex.org/A5100359267"
+      },
+      {
+        "name": "Shu-ping Yeh",
+        "id": "https://openalex.org/A5032337158"
+      },
+      {
+        "name": "Evgeny Stupachenko",
+        "id": "https://openalex.org/A5023465146"
+      },
+      {
+        "name": "Hao Feng",
+        "id": "https://openalex.org/A5005177314"
+      },
+      {
+        "name": "Li Yang",
+        "id": "https://openalex.org/A5101551276"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "GeoRA: Geometry-Aware Low-Rank Adaptation for RLVR",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Jiaying Zhang",
+      "Lei Shi",
+      "Jiguo Li",
+      "Jun Xu",
+      "Jiuchong Gao",
+      "Jinghua Hao",
+      "Renqing He"
+    ],
+    "workIndex": "https://openalex.org/W7166815373",
+    "matchedAuthors": [
+      {
+        "name": "Jiaying Zhang",
+        "id": "https://openalex.org/A5123058179"
+      },
+      {
+        "name": "Lei Shi",
+        "id": "https://openalex.org/A5138278379"
+      },
+      {
+        "name": "Jiguo Li",
+        "id": "https://openalex.org/A5123074877"
+      },
+      {
+        "name": "Jun Xu",
+        "id": "https://openalex.org/A5139763963"
+      },
+      {
+        "name": "Jiuchong Gao",
+        "id": "https://openalex.org/A5123019324"
+      },
+      {
+        "name": "Jinghua Hao",
+        "id": "https://openalex.org/A5139832225"
+      },
+      {
+        "name": "Renqing He",
+        "id": "https://openalex.org/A5028060197"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Hierarchical Acoustic-Semantic Modeling: Modality Separation and Semantic Coherence for Full-Duplex SLMs",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Zhenyu Liu",
+      "Xuanyu Zhang",
+      "Yunxin Li",
+      "Qixun Teng",
+      "Shenyuan Jiang",
+      "Haolan Chen",
+      "Minjun Zhao",
+      "Fanbo Meng",
+      "Yu Xu",
+      "Yancheng He",
+      "Baotian Hu",
+      "Haizhou Li",
+      "Min Zhang"
+    ],
+    "workIndex": "https://openalex.org/W7167705073",
+    "matchedAuthors": [
+      {
+        "name": "Zhenyu Liu",
+        "id": "https://openalex.org/A5140897603"
+      },
+      {
+        "name": "Xuanyu Zhang",
+        "id": "https://openalex.org/A5140945342"
+      },
+      {
+        "name": "Yunxin Li",
+        "id": "https://openalex.org/A5140292209"
+      },
+      {
+        "name": "Qixun Teng",
+        "id": "https://openalex.org/A5124817352"
+      },
+      {
+        "name": "Shenyuan Jiang",
+        "id": "https://openalex.org/A5100593772"
+      },
+      {
+        "name": "Haolan Chen",
+        "id": "https://openalex.org/A5062624991"
+      },
+      {
+        "name": "Minjun Zhao",
+        "id": "https://openalex.org/A5047508537"
+      },
+      {
+        "name": "Fanbo Meng",
+        "id": "https://openalex.org/A5139811766"
+      },
+      {
+        "name": "Yu Xu",
+        "id": "https://openalex.org/A5110759375"
+      },
+      {
+        "name": "Yancheng He",
+        "id": "https://openalex.org/A5121999607"
+      },
+      {
+        "name": "Baotian Hu",
+        "id": "https://openalex.org/A5083079672"
+      },
+      {
+        "name": "Haizhou Li",
+        "id": "https://openalex.org/A5140243763"
+      },
+      {
+        "name": "Min Zhang",
+        "id": "https://openalex.org/A5140289358"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Lying with Truths: Open-Channel Multi-Agent Collusion for Belief Manipulation via Generative Montage",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Jinwei Hu",
+      "Xinmiao Huang",
+      "Youcheng Sun",
+      "Yi Dong",
+      "Xiaowei Huang"
+    ],
+    "workIndex": "https://openalex.org/W7166811983",
+    "matchedAuthors": [
+      {
+        "name": "Jinwei Hu",
+        "id": "https://openalex.org/A5129644555"
+      },
+      {
+        "name": "Xinmiao Huang",
+        "id": "https://openalex.org/A5122197600"
+      },
+      {
+        "name": "Youcheng Sun",
+        "id": "https://openalex.org/A5060663223"
+      },
+      {
+        "name": "Yi Dong",
+        "id": "https://openalex.org/A5100650289"
+      },
+      {
+        "name": "Xiaowei Huang",
+        "id": "https://openalex.org/A5127968230"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Massively Multilingual Joint Segmentation and Glossing",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Michael Ginn",
+      "Lindia Tjuatja",
+      "Enora Rice",
+      "Ali Marashian",
+      "Maria Valentini",
+      "Jasmine Xu",
+      "Graham Neubig",
+      "Alexis Palmer"
+    ],
+    "workIndex": "https://openalex.org/W7166821305",
+    "matchedAuthors": [
+      {
+        "name": "Michael Ginn",
+        "id": "https://openalex.org/A5037363867"
+      },
+      {
+        "name": "Lindia Tjuatja",
+        "id": "https://openalex.org/A5092050382"
+      },
+      {
+        "name": "Enora Rice",
+        "id": "https://openalex.org/A5114139663"
+      },
+      {
+        "name": "Ali Marashian",
+        "id": "https://openalex.org/A5094246373"
+      },
+      {
+        "name": "Maria Valentini",
+        "id": "https://openalex.org/A5139846617"
+      },
+      {
+        "name": "Jasmine Xu",
+        "id": "https://openalex.org/A5123323688"
+      },
+      {
+        "name": "Graham Neubig",
+        "id": "https://openalex.org/A5068811427"
+      },
+      {
+        "name": "Alexis Palmer",
+        "id": "https://openalex.org/A5139782060"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "MauBERT: Universal Phonetic Inductive Biases for Few-Shot Acoustic Units Discovery",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Angelo Ortiz Tandazo",
+      "Manel Khentout",
+      "Youssef Benchekroun",
+      "Thomas Hueber",
+      "Emmanuel Dupoux"
+    ],
+    "workIndex": "https://openalex.org/W7166890855",
+    "matchedAuthors": [
+      {
+        "name": "Angelo Ortiz Tandazo",
+        "id": "https://openalex.org/A5106912550"
+      },
+      {
+        "name": "Manel Khentout",
+        "id": "https://openalex.org/A5121186908"
+      },
+      {
+        "name": "Youssef Benchekroun",
+        "id": "https://openalex.org/A5121300174"
+      },
+      {
+        "name": "Thomas Hueber",
+        "id": "https://openalex.org/A5060372031"
+      },
+      {
+        "name": "Emmanuel Dupoux",
+        "id": "https://openalex.org/A5007620149"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Maximizing Local Entropy Where It Matters: Prefix-Aware Localized LLM Unlearning",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Naixin Zhai",
+      "Pengyang Shao",
+      "Binbin Zheng",
+      "Yonghui Yang",
+      "Fei Shen",
+      "Long Bai",
+      "Xun Yang"
+    ],
+    "workIndex": "https://openalex.org/W7166820582",
+    "matchedAuthors": [
+      {
+        "name": "Naixin Zhai",
+        "id": "https://openalex.org/A5106247119"
+      },
+      {
+        "name": "Pengyang Shao",
+        "id": "https://openalex.org/A5018509620"
+      },
+      {
+        "name": "Binbin Zheng",
+        "id": "https://openalex.org/A5122040323"
+      },
+      {
+        "name": "Yonghui Yang",
+        "id": "https://openalex.org/A5125513765"
+      },
+      {
+        "name": "Fei Shen",
+        "id": "https://openalex.org/A5129733298"
+      },
+      {
+        "name": "Long Bai",
+        "id": "https://openalex.org/A5122956932"
+      },
+      {
+        "name": "Xun Yang",
+        "id": "https://openalex.org/A5034737032"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "MediEval: A Unified Medical Benchmark for Patient-Contextual and Knowledge-Grounded Reasoning in LLMs",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Zhan Qu",
+      "Michael Farber"
+    ],
+    "workIndex": "https://openalex.org/W7166801843",
+    "matchedAuthors": [
+      {
+        "name": "Zhan Qu",
+        "id": "https://openalex.org/A5102044538"
+      },
+      {
+        "name": "Michael Farber",
+        "id": "https://openalex.org/A5031600582"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Mind the (DH) Gap! A Contrast in Risky Choices Between Reasoning and Conversational LLMs",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Luise Ge",
+      "Yongyan Zhang",
+      "Yevgeniy Vorobeychik"
+    ],
+    "workIndex": "https://openalex.org/W7166859357",
+    "matchedAuthors": [
+      {
+        "name": "Luise Ge",
+        "id": "https://openalex.org/A5114157991"
+      },
+      {
+        "name": "Yongyan Zhang",
+        "id": "https://openalex.org/A5126342917"
+      },
+      {
+        "name": "Yevgeniy Vorobeychik",
+        "id": "https://openalex.org/A5038669899"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Rethinking Entropy Interventions in RLVR: An Entropy Change Perspective",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Zhezheng Hao",
+      "Hong Wang",
+      "Haoyang Liu",
+      "Jian Luo",
+      "Jiarui Yu",
+      "Hande Dong",
+      "Qiang Lin",
+      "Can Wang",
+      "Jiawei Chen"
+    ],
+    "workIndex": "https://openalex.org/W7166849104",
+    "matchedAuthors": [
+      {
+        "name": "Zhezheng Hao",
+        "id": "https://openalex.org/A5139718832"
+      },
+      {
+        "name": "Hong Wang",
+        "id": "https://openalex.org/A5139800959"
+      },
+      {
+        "name": "Haoyang Liu",
+        "id": "https://openalex.org/A5145687387"
+      },
+      {
+        "name": "Jian Luo",
+        "id": "https://openalex.org/A5139788042"
+      },
+      {
+        "name": "Jiarui Yu",
+        "id": "https://openalex.org/A5102548773"
+      },
+      {
+        "name": "Hande Dong",
+        "id": "https://openalex.org/A5007017628"
+      },
+      {
+        "name": "Qiang Lin",
+        "id": "https://openalex.org/A5139817756"
+      },
+      {
+        "name": "Can Wang",
+        "id": "https://openalex.org/A5033018369"
+      },
+      {
+        "name": "Jiawei Chen",
+        "id": "https://openalex.org/A5139756132"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Systematicity between Forms and Meanings across Languages Supports Efficient Communication",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Doreen Osmelak",
+      "Yang Xu",
+      "Michael Hahn",
+      "Kate McCurdy"
+    ],
+    "workIndex": "https://openalex.org/W7166848910",
+    "matchedAuthors": [
+      {
+        "name": "Doreen Osmelak",
+        "id": "https://openalex.org/A5092720800"
+      },
+      {
+        "name": "Yang Xu",
+        "id": "https://openalex.org/A5139784402"
+      },
+      {
+        "name": "Michael Hahn",
+        "id": "https://openalex.org/A5007794565"
+      },
+      {
+        "name": "Kate McCurdy",
+        "id": "https://openalex.org/A5070523131"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "ViLL-E: Video LLM Embeddings for Retrieval",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Rohit Gupta",
+      "Jayakrishnan Unnikrishnan",
+      "Fan Fei",
+      "Sheng Liu",
+      "Son Tran",
+      "Mubarak Shah"
+    ],
+    "workIndex": "https://openalex.org/W7166806775",
+    "matchedAuthors": [
+      {
+        "name": "Rohit Gupta",
+        "id": "https://openalex.org/A5133639457"
+      },
+      {
+        "name": "Jayakrishnan Unnikrishnan",
+        "id": "https://openalex.org/A5039592314"
+      },
+      {
+        "name": "Fan Fei",
+        "id": "https://openalex.org/A5133690510"
+      },
+      {
+        "name": "Sheng Liu",
+        "id": "https://openalex.org/A5139799496"
+      },
+      {
+        "name": "Son Tran",
+        "id": "https://openalex.org/A5133628322"
+      },
+      {
+        "name": "Mubarak Shah",
+        "id": "https://openalex.org/A5139846349"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Student Research Workshop Best Paper",
+    "title": "BanglaSocialBench: A Benchmark for Evaluating Sociopragmatic and Cultural Alignment of LLMs in Bangladeshi Social Interaction",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Tanvir Ahmed Sijan",
+      "S. M Golam Rifat",
+      "Pankaj Chowdhury Partha",
+      "Md. Tanjeed Islam",
+      "Md. Musfique Anwar"
+    ],
+    "workIndex": "https://openalex.org/W7166832683",
+    "matchedAuthors": [
+      {
+        "name": "Tanvir Ahmed Sijan",
+        "id": "https://openalex.org/A5130116657"
+      },
+      {
+        "name": "S. M Golam Rifat",
+        "id": "https://openalex.org/A5129931698"
+      },
+      {
+        "name": "Pankaj Chowdhury Partha",
+        "id": "https://openalex.org/A5129763259"
+      },
+      {
+        "name": "Md. Tanjeed Islam",
+        "id": "https://openalex.org/A5129889375"
+      },
+      {
+        "name": "Md. Musfique Anwar",
+        "id": "https://openalex.org/A5141004058"
+      }
+    ]
+  },
+  {
+    "venue": "ACL",
+    "year": 2026,
+    "award": "Student Research Workshop Best Paper",
+    "title": "Evaluation of Multilingual Ability to Use Spatial Deictic Expressions in Vision-Language Models",
+    "sourceUrl": "https://2026.aclweb.org/program/best_papers/",
+    "authors": [
+      "Kaito Watanabe",
+      "Taisei Yamamoto",
+      "Tomoki Doi",
+      "Hitomi Yanaka"
     ]
   },
   {
@@ -3423,6 +4623,76 @@
     ]
   },
   {
+    "venue": "ACM",
+    "year": 2026,
+    "award": "Gordon Bell Prize",
+    "title": "Closing the FeMo-Cofactor “Quantum-Advantage” Gap with Exascale Supercomputers",
+    "sourceUrl": "https://sc26.supercomputing.org/program/awards/",
+    "authors": [
+      "Honghui Shang",
+      "Zhiyu Xiao",
+      "Zhuozhao Xia",
+      "Hao Wu",
+      "Huan Ma",
+      "Yongqing Chen",
+      "Bin Li",
+      "Zhenyu Li",
+      "Yutong Lu",
+      "Jinlong Yang"
+    ]
+  },
+  {
+    "venue": "ACM",
+    "year": 2026,
+    "award": "Gordon Bell Prize for Climate Modelling",
+    "title": "Global Attention with Linear Complexity for Exascale Generative Data Assimilation in Earth System Prediction",
+    "sourceUrl": "https://sc26.supercomputing.org/program/awards/",
+    "authors": [
+      "Xiao Wang",
+      "Zezhong Zhang",
+      "Isaac Lyngaas",
+      "Hong-Jun Yoon",
+      "Jong-Youl Choi",
+      "Siming Liang",
+      "Janet Wang",
+      "Hristo G. Chipilski",
+      "Ashwin M. Aji",
+      "Feng Bao",
+      "Peter Jan van Leeuwen",
+      "Dan Lu",
+      "Guannan Zhang"
+    ]
+  },
+  {
+    "venue": "ACM",
+    "year": 2025,
+    "award": "Gordon Bell Prize for Climate Modelling",
+    "title": "Computing the Full Earth System at 1 km Resolution",
+    "sourceUrl": "https://awards.acm.org/binaries/content/assets/press-releases/2025/november/gordon-bell-climate-2025.pdf",
+    "announcedOn": "2025-11-20",
+    "doi": "10.1145/3712285.3771789",
+    "arxivId": "2511.02021",
+    "workIndex": "https://openalex.org/W4416203782",
+    "matchedAuthors": [
+      {
+        "name": "Alexandru Calotoiu",
+        "id": "https://openalex.org/A5044806450"
+      },
+      {
+        "name": "Yakup Budanaz",
+        "id": "https://openalex.org/A5120351181"
+      },
+      {
+        "name": "Pratyai Mazumder",
+        "id": "https://openalex.org/A5120400063"
+      },
+      {
+        "name": "Torsten Hoefler",
+        "id": "https://openalex.org/A5026990786"
+      }
+    ]
+  },
+  {
     "venue": "ASPLOS",
     "year": 2026,
     "award": "ASPLOS Influential Paper Award",
@@ -3697,7 +4967,48 @@
         "name": "Vijay Janapa Reddi",
         "id": "https://openalex.org/A5000635267"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Shvetank Prakash",
+        "Andrew Cheng",
+        "Olof Kindgren",
+        "Ashiq Ahamed",
+        "Graham Knight",
+        "Jed Kufel",
+        "Francisco Rodriguez",
+        "Arya Tschand",
+        "David Kong",
+        "Mariam Elgamal",
+        "Jerry Huang",
+        "Emma Chen",
+        "Gage Hills",
+        "Richard Price",
+        "Emre Ozer",
+        "Vijay Janapa Reddi"
+      ],
+      "published": [
+        "Shvetank Prakash",
+        "Andrew Cheng",
+        "Olof Kindgren",
+        "Ashiq Ahamed",
+        "Graham Knight",
+        "Jedrzej Kufel",
+        "Francisco Rodriguez",
+        "Arya Tschand",
+        "David Kong",
+        "Mariam Elgamal",
+        "Jerry Huang",
+        "Emma Chen",
+        "Gage Hills",
+        "Richard Price",
+        "Emre Ozer",
+        "Vijay Janapa Reddi"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/3779212.3790182",
+      "announcementUrl": "https://www.asplos-conference.org/asplos2026/awards/index.html",
+      "note": "第 6 位作者在公告中用 Jed Kufel，论文用 Jedrzej Kufel。"
+    }
   },
   {
     "venue": "ASPLOS",
@@ -4009,7 +5320,38 @@
         "name": "Zahi Moudallal",
         "id": "https://openalex.org/A5020073296"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Keren Zhou",
+        "Mario Lezcano",
+        "Adam Goucher",
+        "Akhmed Rakhmati",
+        "Jeff Niu",
+        "Justin Lebar",
+        "Pawel Szczerbuk",
+        "Peter Bell",
+        "Phil Tillet",
+        "Thomas Raoux",
+        "Zahi Moudallal"
+      ],
+      "published": [
+        "Keren Zhou",
+        "Mario Lezcano-Casado",
+        "Adam P. Goucher",
+        "Akhmed Rakhmati",
+        "Jeff Niu",
+        "Justin Lebar",
+        "Pawel Szczerbuk",
+        "Peter Bell",
+        "Phil Tillet",
+        "Thomas Raoux",
+        "Zahi Moudallal"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/3760250.3762221",
+      "announcementUrl": "https://www.asplos-conference.org/asplos2026/awards/index.html",
+      "note": "会议日程缩写了 Mario Lezcano-Casado 和 Adam P. Goucher。"
+    }
   },
   {
     "venue": "ASPLOS",
@@ -8077,7 +9419,44 @@
         "name": "Huimin Cui",
         "id": "https://openalex.org/A5086633294"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Shuaijiang Li",
+        "Jiacheng Zhao",
+        "Ying Liu",
+        "Shuoming Zhang",
+        "Lei Chen",
+        "Yijin Li",
+        "Yangyu Zhang",
+        "lizhicheng",
+        "Runyu Zhou",
+        "Xiyu Shi",
+        "Chunwei Xia",
+        "Yuan Wen",
+        "Xiaobing Feng",
+        "Huimin Cui"
+      ],
+      "published": [
+        "Shuaijiang Li",
+        "Jiacheng Zhao",
+        "Ying Liu",
+        "Shuoming Zhang",
+        "Lei Chen",
+        "Yijin Li",
+        "Yangyu Zhang",
+        "Zhicheng Li",
+        "Runyu Zhou",
+        "Xiyu Shi",
+        "Chunwei Xia",
+        "Yuan Wen",
+        "Xiaobing Feng",
+        "Huimin Cui"
+      ],
+      "publicationUrl": "https://doi.org/10.1109/cgo68049.2026.11395190",
+      "announcementUrl": "https://github.com/cgo-conference/public/wiki/Distinguished-Paper-Awards",
+      "note": "CGO 清单中第 8 位写作 lizhicheng，IEEE 出版记录为 Zhicheng Li。"
+    }
   },
   {
     "venue": "CGO",
@@ -8153,7 +9532,28 @@
         "name": "William S. Moses",
         "id": "https://openalex.org/A5071127035"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Siyuan Brant Qian",
+        "Vimarsh Sathia",
+        "Ivan Ivanov",
+        "Jan Hueckelheim",
+        "Paul Hovland",
+        "William S. Moses"
+      ],
+      "published": [
+        "Siyuan Brant Qian",
+        "Vimarsh Sathia",
+        "Ivan R. Ivanov",
+        "Jan Hückelheim",
+        "Paul Hovland",
+        "William S. Moses"
+      ],
+      "publicationUrl": "https://doi.org/10.1109/cgo68049.2026.11395228",
+      "announcementUrl": "https://github.com/cgo-conference/public/wiki/Distinguished-Paper-Awards",
+      "note": "论文使用 Ivan R. Ivanov 和 Jan Hückelheim，公告省略中间名并转写变音符。"
+    }
   },
   {
     "venue": "CGO",
@@ -8803,6 +10203,119 @@
   {
     "venue": "CVPR",
     "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "NitroGen: An Open Foundation Model for Generalist Gaming Agents",
+    "sourceUrl": "https://cvpr.thecvf.com/Conferences/2026/News/Best_Papers",
+    "authors": [
+      "Loïc Magne",
+      "Anas Awadalla",
+      "Guanzhi Wang",
+      "Yinzhen Xu",
+      "Joshua Belofsky",
+      "Fengyuan Hu",
+      "Joohwan Kim",
+      "Ludwig Schmidt",
+      "Georgia Gkioxari",
+      "Jan Kautz",
+      "Yisong Yue",
+      "Yejin Choi",
+      "Yuke Zhu",
+      "Linxi Fan"
+    ],
+    "workIndex": "https://openalex.org/W7118801689",
+    "matchedAuthors": [
+      {
+        "name": "Loïc Magne",
+        "id": "https://openalex.org/A5052741504"
+      },
+      {
+        "name": "Anas Awadalla",
+        "id": "https://openalex.org/A5050095135"
+      },
+      {
+        "name": "Guanzhi Wang",
+        "id": "https://openalex.org/A5126405010"
+      },
+      {
+        "name": "Yinzhen Xu",
+        "id": "https://openalex.org/A5114062388"
+      },
+      {
+        "name": "Joshua Belofsky",
+        "id": "https://openalex.org/A5093314055"
+      },
+      {
+        "name": "Fengyuan Hu",
+        "id": "https://openalex.org/A5025364445"
+      },
+      {
+        "name": "Joohwan Kim",
+        "id": "https://openalex.org/A5101771767"
+      },
+      {
+        "name": "Ludwig Schmidt",
+        "id": "https://openalex.org/A5110578233"
+      },
+      {
+        "name": "Georgia Gkioxari",
+        "id": "https://openalex.org/A5014407395"
+      },
+      {
+        "name": "Jan Kautz",
+        "id": "https://openalex.org/A5056503617"
+      },
+      {
+        "name": "Yisong Yue",
+        "id": "https://openalex.org/A5085826758"
+      },
+      {
+        "name": "Yejin Choi",
+        "id": "https://openalex.org/A5102992157"
+      },
+      {
+        "name": "Yuke Zhu",
+        "id": "https://openalex.org/A5030826237"
+      },
+      {
+        "name": "Linxi Fan",
+        "id": "https://openalex.org/A5054905472"
+      }
+    ]
+  },
+  {
+    "venue": "CVPR",
+    "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "SAM 3D: 3Dfy Anything in Images",
+    "sourceUrl": "https://cvpr.thecvf.com/Conferences/2026/News/Best_Papers",
+    "authors": [
+      "Xingyu Chen",
+      "FU-JEN CHU",
+      "Pierre Gleize",
+      "Kevin J Liang",
+      "Alexander Sax",
+      "Hao Tang",
+      "Weiyao Wang",
+      "Michelle Guo",
+      "Thibaut Hardin",
+      "Xiang Li",
+      "Aohan Lin",
+      "Jia-Wei Liu",
+      "Ziqi Ma",
+      "Anushka Sagar",
+      "Bowen Song",
+      "Xiaodong Wang",
+      "Jianing Yang",
+      "Bowen Zhang",
+      "Piotr Dollár",
+      "Georgia Gkioxari",
+      "Matt Feiszli",
+      "Jitendra Malik"
+    ]
+  },
+  {
+    "venue": "CVPR",
+    "year": 2026,
     "award": "Best Student Paper Award",
     "title": "Native and Compact Structured Latents for 3D Generation",
     "sourceUrl": "https://cvpr.thecvf.com/Conferences/2026/News/Best_Papers",
@@ -8858,6 +10371,48 @@
       {
         "name": "Jiaolong Yang",
         "id": "https://openalex.org/A5076804411"
+      }
+    ]
+  },
+  {
+    "venue": "CVPR",
+    "year": 2026,
+    "award": "Best Student Paper Honorable Mention",
+    "title": "ChordEdit: One-Step Low-Energy Transport for Image Editing",
+    "sourceUrl": "https://cvpr.thecvf.com/Conferences/2026/News/Best_Papers",
+    "authors": [
+      "Liangsi Lu",
+      "Xuhang Chen",
+      "Minzhe Guo",
+      "Shichu Li",
+      "Jingchao Wang",
+      "Yang Shi"
+    ],
+    "workIndex": "https://openalex.org/W7131392431",
+    "matchedAuthors": [
+      {
+        "name": "Liangsi Lu",
+        "id": "https://openalex.org/A5122386733"
+      },
+      {
+        "name": "Xuhang Chen",
+        "id": "https://openalex.org/A5036370695"
+      },
+      {
+        "name": "Minzhe Guo",
+        "id": "https://openalex.org/A5101453137"
+      },
+      {
+        "name": "Shichu Li",
+        "id": "https://openalex.org/A5126694688"
+      },
+      {
+        "name": "Jingchao Wang",
+        "id": "https://openalex.org/A5123467633"
+      },
+      {
+        "name": "Yang Shi",
+        "id": "https://openalex.org/A5136585475"
       }
     ]
   },
@@ -9849,6 +11404,33 @@
   },
   {
     "venue": "ECCV",
+    "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "LSRM: High-Fidelity Object-Centric Reconstruction via Scaled Context Windows",
+    "sourceUrl": "https://eccv.ecva.net/virtual/2026/awards_detail",
+    "authors": [
+      "Zhengqin Li",
+      "Cheng Zhang",
+      "Jakob Engel",
+      "Dong Zhao"
+    ]
+  },
+  {
+    "venue": "ECCV",
+    "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "Poppy: Polarization-Based Plug-and-Play Guidance for Enhancing Surface Normal Estimation",
+    "sourceUrl": "https://eccv.ecva.net/virtual/2026/awards_detail",
+    "authors": [
+      "Irene Kim",
+      "Sai Tanmay Reddy Chakkera",
+      "Alexandros Graikos",
+      "Dimitris Samaras",
+      "Akshat Dave"
+    ]
+  },
+  {
+    "venue": "ECCV",
     "year": 2024,
     "award": "Best Paper",
     "title": "Minimalist Vision with Freeform Pixels",
@@ -9971,6 +11553,80 @@
   {
     "venue": "EMNLP",
     "year": 2026,
+    "award": "Best Demo Paper",
+    "title": "WonderEcon: An Interactive LLM-Agent System for Simulating Economies",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jing Qian",
+      "Boyu Liu",
+      "Wenyuan Gu",
+      "Hang Ruan",
+      "Cheng Huo",
+      "Junjie Yang",
+      "Mingyu Deng",
+      "Jiale Han",
+      "Benyou Wang"
+    ],
+    "workIndex": "https://openalex.org/W7224286928",
+    "matchedAuthors": [
+      {
+        "name": "Jing Qian",
+        "id": "https://openalex.org/A5126510879"
+      },
+      {
+        "name": "Boyu Liu",
+        "id": "https://openalex.org/A5160101141"
+      },
+      {
+        "name": "Wenyuan Gu",
+        "id": "https://openalex.org/A5133870799"
+      },
+      {
+        "name": "Hang Ruan",
+        "id": "https://openalex.org/A5160143732"
+      },
+      {
+        "name": "Cheng Huo",
+        "id": "https://openalex.org/A5160078639"
+      },
+      {
+        "name": "Junjie Yang",
+        "id": "https://openalex.org/A5160142982"
+      },
+      {
+        "name": "Mingyu Deng",
+        "id": "https://openalex.org/A5160140489"
+      },
+      {
+        "name": "Jiale Han",
+        "id": "https://openalex.org/A5160138912"
+      },
+      {
+        "name": "Benyou Wang",
+        "id": "https://openalex.org/A5160114057"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Best Demo Paper Runner-Up",
+    "title": "CoDA: A Human-LM Collaborative Codebook Development Assistant for Domain-Specific Text Annotation",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jaspreet Ranjit",
+      "Swaminathan Chellappa",
+      "Augusto Rivas Costante",
+      "Chandan Manjunath",
+      "Laura Onasch-Vera",
+      "Hailey Winetrobe Nadel",
+      "Eric Rice",
+      "Swabha Swayamptipa"
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
     "award": "Best Paper",
     "title": "DiscoTrace: Representing and Comparing Answering Strategies of Humans and LLMs in Information-Seeking Question Answering",
     "sourceUrl": "https://2026.emnlp.org/program/awards/",
@@ -10028,6 +11684,1213 @@
       {
         "name": "Anh Tuan Luu",
         "id": "https://openalex.org/A5050386762"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Best Resource Paper",
+    "title": "XYBench: Can LLMs Respond Pragmatically to Queries with Misconceptions?",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Akhila Yerukola",
+      "Jena D. Hwang",
+      "Mingqian Zheng",
+      "Jenna Godsey",
+      "Hyunwoo Kim",
+      "Valentina Pyatkin",
+      "Jennifer Hu",
+      "Maarten Sap"
+    ],
+    "workIndex": "https://openalex.org/W7212001705",
+    "matchedAuthors": [
+      {
+        "name": "Akhila Yerukola",
+        "id": "https://openalex.org/A5034284314"
+      },
+      {
+        "name": "Jena D. Hwang",
+        "id": "https://openalex.org/A5151054840"
+      },
+      {
+        "name": "Mingqian Zheng",
+        "id": "https://openalex.org/A5024099895"
+      },
+      {
+        "name": "Jenna Godsey",
+        "id": "https://openalex.org/A5151077484"
+      },
+      {
+        "name": "Hyunwoo Kim",
+        "id": "https://openalex.org/A5151011695"
+      },
+      {
+        "name": "Valentina Pyatkin",
+        "id": "https://openalex.org/A5034624275"
+      },
+      {
+        "name": "Jennifer Hu",
+        "id": "https://openalex.org/A5151011684"
+      },
+      {
+        "name": "Maarten Sap",
+        "id": "https://openalex.org/A5015128745"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Best Special Theme Paper",
+    "title": "Beyond “To whom it may concern”: Tailoring Machine Translation to Audience and Intent",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Raphaël Merx",
+      "Ekaterina Vylomova",
+      "Trevor Cohn"
+    ],
+    "workIndex": "https://openalex.org/W7163381182",
+    "matchedAuthors": [
+      {
+        "name": "Raphaël Merx",
+        "id": "https://openalex.org/A5095762190"
+      },
+      {
+        "name": "Ekaterina Vylomova",
+        "id": "https://openalex.org/A5055467011"
+      },
+      {
+        "name": "Trevor Cohn",
+        "id": "https://openalex.org/A5078530959"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Accelerating Constrained Decoding with Token Space Compression",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Michael Sullivan",
+      "Alexander Koller"
+    ],
+    "workIndex": "https://openalex.org/W7162790465",
+    "matchedAuthors": [
+      {
+        "name": "Michael Sullivan",
+        "id": "https://openalex.org/A5109222389"
+      },
+      {
+        "name": "Alexander Koller",
+        "id": "https://openalex.org/A5088112892"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Accountable AI with Grounded, Faithful, Consistent, Actionable Rationales: A Case Study in Clinical Trial Matching with VERDICT",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Zikai Zhou",
+      "Yufei Jin",
+      "Yilin Xu",
+      "Yu-Chiang Wang",
+      "Chieh-Ju Chao",
+      "Monica Lam"
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Aligned but Not Partner-Specific: How Multimodal LLM Agents Succeed in Reference Games Without Forming Conceptual Pacts",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Po-Ya Angela Wang",
+      "Chinmaya Mishra",
+      "Asli Ozyurek",
+      "Paula Rubio-Fernandez",
+      "Esam Ghaleb"
+    ],
+    "workIndex": "https://openalex.org/W7164008159",
+    "matchedAuthors": [
+      {
+        "name": "Po-Ya Angela Wang",
+        "id": "https://openalex.org/A5021214493"
+      },
+      {
+        "name": "Chinmaya Mishra",
+        "id": "https://openalex.org/A5102028323"
+      },
+      {
+        "name": "Asli Ozyurek",
+        "id": "https://openalex.org/A5081049776"
+      },
+      {
+        "name": "Paula Rubio-Fernandez",
+        "id": "https://openalex.org/A5037349109"
+      },
+      {
+        "name": "Esam Ghaleb",
+        "id": "https://openalex.org/A5046627420"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Can MLLMs Perceive and Describe Medical Image Quality Beyond Scores?",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jiyao Liu",
+      "Jinjie Wei",
+      "Wanying Qu",
+      "Chenglong Ma",
+      "Junzhi Ning",
+      "Yunheng Li",
+      "Ying Chen",
+      "Jiafan Zhang",
+      "Pengcheng Chen",
+      "Xin Gao",
+      "Ming Hu",
+      "Xin Wang",
+      "Shujian Gao",
+      "Dingkang Yang",
+      "Zhongying Deng",
+      "Jin Ye",
+      "Lihao Liu",
+      "Junjun He",
+      "Ningsheng Xu"
+    ],
+    "workIndex": "https://openalex.org/W7224362615",
+    "matchedAuthors": [
+      {
+        "name": "Jiyao Liu",
+        "id": "https://openalex.org/A5160067310"
+      },
+      {
+        "name": "Jinjie Wei",
+        "id": "https://openalex.org/A5100586103"
+      },
+      {
+        "name": "Wanying Qu",
+        "id": "https://openalex.org/A5078398555"
+      },
+      {
+        "name": "Chenglong Ma",
+        "id": "https://openalex.org/A5160085754"
+      },
+      {
+        "name": "Junzhi Ning",
+        "id": "https://openalex.org/A5101263879"
+      },
+      {
+        "name": "Yunheng Li",
+        "id": "https://openalex.org/A5160144868"
+      },
+      {
+        "name": "Ying Chen",
+        "id": "https://openalex.org/A5100383139"
+      },
+      {
+        "name": "Jiafan Zhang",
+        "id": "https://openalex.org/A5160096795"
+      },
+      {
+        "name": "Pengcheng Chen",
+        "id": "https://openalex.org/A5160099884"
+      },
+      {
+        "name": "Xin Gao",
+        "id": "https://openalex.org/A5160118913"
+      },
+      {
+        "name": "Ming Hu",
+        "id": "https://openalex.org/A5160084007"
+      },
+      {
+        "name": "Xin Wang",
+        "id": "https://openalex.org/A5160124939"
+      },
+      {
+        "name": "Shujian Gao",
+        "id": "https://openalex.org/A5160115470"
+      },
+      {
+        "name": "Dingkang Yang",
+        "id": "https://openalex.org/A5064280715"
+      },
+      {
+        "name": "Zhongying Deng",
+        "id": "https://openalex.org/A5034056522"
+      },
+      {
+        "name": "Jin Ye",
+        "id": "https://openalex.org/A5160106488"
+      },
+      {
+        "name": "Lihao Liu",
+        "id": "https://openalex.org/A5085801450"
+      },
+      {
+        "name": "Junjun He",
+        "id": "https://openalex.org/A5160123786"
+      },
+      {
+        "name": "Ningsheng Xu",
+        "id": "https://openalex.org/A5128689564"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Conformal Certification of Reasoning Trace Prefixes",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Matt Y. Cheung",
+      "Ashok Veeraraghavan",
+      "Hanjie Chen",
+      "Guha Balakrishnan"
+    ],
+    "workIndex": "https://openalex.org/W7162786983",
+    "matchedAuthors": [
+      {
+        "name": "Matt Y. Cheung",
+        "id": "https://openalex.org/A5059261901"
+      },
+      {
+        "name": "Ashok Veeraraghavan",
+        "id": "https://openalex.org/A5073971393"
+      },
+      {
+        "name": "Hanjie Chen",
+        "id": "https://openalex.org/A5137324602"
+      },
+      {
+        "name": "Guha Balakrishnan",
+        "id": "https://openalex.org/A5081710525"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Counterfactual Constraint-Conditioned On-Policy Distillation for Multi-Constraint Instruction Following",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Yanzhao Zheng",
+      "Yuanqiang Yu",
+      "Tianze Xu",
+      "Chao Ma",
+      "Zhentao Zhang",
+      "Jihuai Zhu",
+      "Baohua Dong",
+      "Hangcheng Zhu",
+      "Ruohui Huang"
+    ],
+    "workIndex": "https://openalex.org/W7214174524",
+    "matchedAuthors": [
+      {
+        "name": "Yanzhao Zheng",
+        "id": "https://openalex.org/A5130556371"
+      },
+      {
+        "name": "Yuanqiang Yu",
+        "id": "https://openalex.org/A5129539807"
+      },
+      {
+        "name": "Tianze Xu",
+        "id": "https://openalex.org/A5146628491"
+      },
+      {
+        "name": "Chao Ma",
+        "id": "https://openalex.org/A5152739535"
+      },
+      {
+        "name": "Zhentao Zhang",
+        "id": "https://openalex.org/A5152742403"
+      },
+      {
+        "name": "Jihuai Zhu",
+        "id": "https://openalex.org/A5152729152"
+      },
+      {
+        "name": "Baohua Dong",
+        "id": "https://openalex.org/A5152648322"
+      },
+      {
+        "name": "Hangcheng Zhu",
+        "id": "https://openalex.org/A5128261626"
+      },
+      {
+        "name": "Ruohui Huang",
+        "id": "https://openalex.org/A5129573700"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "D3-Gym: Constructing Real-World Verifiable Environments for Data-Driven Discovery",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Hanane Nour Moussa",
+      "Yifei Li",
+      "Zhuoyang Li",
+      "Yankai Yang",
+      "Cheng Tang",
+      "Tianshu Zhang",
+      "Nesreen K. Ahmed",
+      "Ali Payani",
+      "Ziru Chen",
+      "Huan Sun"
+    ],
+    "workIndex": "https://openalex.org/W7159585813",
+    "matchedAuthors": [
+      {
+        "name": "Hanane Nour Moussa",
+        "id": "https://openalex.org/A5119999891"
+      },
+      {
+        "name": "Yifei Li",
+        "id": "https://openalex.org/A5134936321"
+      },
+      {
+        "name": "Zhuoyang Li",
+        "id": "https://openalex.org/A5134942623"
+      },
+      {
+        "name": "Yankai Yang",
+        "id": "https://openalex.org/A5134993633"
+      },
+      {
+        "name": "Cheng Tang",
+        "id": "https://openalex.org/A5134968645"
+      },
+      {
+        "name": "Tianshu Zhang",
+        "id": "https://openalex.org/A5134875625"
+      },
+      {
+        "name": "Nesreen K. Ahmed",
+        "id": "https://openalex.org/A5059294839"
+      },
+      {
+        "name": "Ali Payani",
+        "id": "https://openalex.org/A5120230673"
+      },
+      {
+        "name": "Ziru Chen",
+        "id": "https://openalex.org/A5134945834"
+      },
+      {
+        "name": "Huan Sun",
+        "id": "https://openalex.org/A5134946928"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Diffusion Large Language Models for Visual Speech Recognition",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jeong Hun Yeo",
+      "Chae Won Kim",
+      "Hyeongseop Rha",
+      "Yong Man Ro"
+    ],
+    "workIndex": "https://openalex.org/W7162690847",
+    "matchedAuthors": [
+      {
+        "name": "Jeong Hun Yeo",
+        "id": "https://openalex.org/A5089479205"
+      },
+      {
+        "name": "Chae Won Kim",
+        "id": "https://openalex.org/A5098920876"
+      },
+      {
+        "name": "Hyeongseop Rha",
+        "id": "https://openalex.org/A5036329402"
+      },
+      {
+        "name": "Yong Man Ro",
+        "id": "https://openalex.org/A5098920878"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Do Benchmarks Measure the Same Thing? Evaluation-Free Benchmark Redundancy Analysis with SAE",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Yaoning Wang",
+      "Jiahao Ying",
+      "Yubo Ma",
+      "Yu Wan",
+      "Dayiheng Liu",
+      "Yixin Cao",
+      "Yu-Gang Jiang"
+    ],
+    "workIndex": "https://openalex.org/W7224517290",
+    "matchedAuthors": [
+      {
+        "name": "Yaoning Wang",
+        "id": "https://openalex.org/A5053690143"
+      },
+      {
+        "name": "Jiahao Ying",
+        "id": "https://openalex.org/A5101210903"
+      },
+      {
+        "name": "Yubo Ma",
+        "id": "https://openalex.org/A5039903743"
+      },
+      {
+        "name": "Yu Wan",
+        "id": "https://openalex.org/A5124690376"
+      },
+      {
+        "name": "Dayiheng Liu",
+        "id": "https://openalex.org/A5062188134"
+      },
+      {
+        "name": "Yixin Cao",
+        "id": "https://openalex.org/A5101488072"
+      },
+      {
+        "name": "Yu-Gang Jiang",
+        "id": "https://openalex.org/A5160127729"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Double Trouble: Bilingual Pretraining Leaves Language-Conditioned Effects in Shared-Language Representations",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Anjishnu Mukherjee",
+      "Ziwei Zhu",
+      "Antonios Anastasopoulos"
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Format as Nuisance: Intervention-Inspired Cross-Format Distillation for Knowledge Conflicts",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Yue Yu",
+      "Wang Luo",
+      "Shenghao Ye",
+      "Zepeng Bao",
+      "Jiacheng Liu",
+      "Yongqi Li",
+      "Wenxin Tang",
+      "Tieyun Qian"
+    ],
+    "workIndex": "https://openalex.org/W7224451354",
+    "matchedAuthors": [
+      {
+        "name": "Yue Yu",
+        "id": "https://openalex.org/A5160081882"
+      },
+      {
+        "name": "Wang Luo",
+        "id": "https://openalex.org/A5160135964"
+      },
+      {
+        "name": "Shenghao Ye",
+        "id": "https://openalex.org/A5122381872"
+      },
+      {
+        "name": "Zepeng Bao",
+        "id": "https://openalex.org/A5119181445"
+      },
+      {
+        "name": "Jiacheng Liu",
+        "id": "https://openalex.org/A5100656309"
+      },
+      {
+        "name": "Yongqi Li",
+        "id": "https://openalex.org/A5101599249"
+      },
+      {
+        "name": "Wenxin Tang",
+        "id": "https://openalex.org/A5160136029"
+      },
+      {
+        "name": "Tieyun Qian",
+        "id": "https://openalex.org/A5040759280"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "From Token Probabilities to Semantic Constraints: Towards Declarative Probabilistic Evaluation of Language Models",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Kyle Richardson",
+      "Cullen Anderson",
+      "Pranav Balakrishnan",
+      "Takuto Ban",
+      "Daksha Ladia",
+      "Ankita Gupta",
+      "Marisa Hudspeth"
+    ],
+    "workIndex": "https://openalex.org/W7213351230",
+    "matchedAuthors": [
+      {
+        "name": "Kyle Richardson",
+        "id": "https://openalex.org/A5136502110"
+      },
+      {
+        "name": "Cullen Anderson",
+        "id": "https://openalex.org/A5128068807"
+      },
+      {
+        "name": "Pranav Balakrishnan",
+        "id": "https://openalex.org/A5151751412"
+      },
+      {
+        "name": "Takuto Ban",
+        "id": "https://openalex.org/A5151801424"
+      },
+      {
+        "name": "Daksha Ladia",
+        "id": "https://openalex.org/A5120022172"
+      },
+      {
+        "name": "Ankita Gupta",
+        "id": "https://openalex.org/A5151811039"
+      },
+      {
+        "name": "Marisa Hudspeth",
+        "id": "https://openalex.org/A5049699586"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "In-Place Feedback: Reliable Refinement for Multi-Turn Expert-LLM Collaboration",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Youngbin Choi",
+      "Minjong Lee",
+      "Saemi Moon",
+      "Seunghyuk Cho",
+      "Chaehyeon Chung",
+      "MoonJeong Park",
+      "Dongwoo Kim"
+    ],
+    "workIndex": "https://openalex.org/W4414809123",
+    "matchedAuthors": [
+      {
+        "name": "Saemi Moon",
+        "id": "https://openalex.org/A5055902588"
+      },
+      {
+        "name": "Chaehyeon Chung",
+        "id": "https://openalex.org/A5119840835"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Language Identification for Non-Standard Varieties: Language Varieties as Geolects on a Geodesic Grid",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Sina Ahmadi",
+      "Rico Sennrich"
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Omnilingual MT: Machine Translation for 1,600 Languages",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Belen Alastruey",
+      "Niyati Bafna",
+      "Andrea Caciolai",
+      "Kevin Heffernan",
+      "Artyom Kozhevnikov",
+      "Christophe Ropers",
+      "Eduardo Sánchez",
+      "Charles-Éric Saint-James",
+      "Ioannis Tsiamas",
+      "Xiang Tony Cao",
+      "Chierh Cheng",
+      "Joe Chuang",
+      "Paul-Ambroise Duquenne",
+      "Mark Duppenthaler",
+      "Cynthia Gao",
+      "Pere-Lluís Huguet Cabot",
+      "João Maria Janeiro",
+      "Jean Maillard",
+      "Gabriel Eduardo Mejia-Gonzalez",
+      "Holger Schwenk",
+      "Edan Toledo",
+      "Arina Turkatenko",
+      "Albert Ventayol-Boada",
+      "Ravi Arikapudi",
+      "Nathanial Paul Ekberg",
+      "Rashel Moritz",
+      "Alexandre Mourachko",
+      "Surya Parimi",
+      "Mary Williamson",
+      "Shireen Yates",
+      "David Dale",
+      "Marta R. Costa-jussà"
+    ],
+    "workIndex": "https://openalex.org/W7139111083",
+    "matchedAuthors": [
+      {
+        "name": "Belen Alastruey",
+        "id": "https://openalex.org/A5000617123"
+      },
+      {
+        "name": "Niyati Bafna",
+        "id": "https://openalex.org/A5071986193"
+      },
+      {
+        "name": "Andrea Caciolai",
+        "id": "https://openalex.org/A5092596262"
+      },
+      {
+        "name": "Kevin Heffernan",
+        "id": "https://openalex.org/A5160292765"
+      },
+      {
+        "name": "Artyom Kozhevnikov",
+        "id": "https://openalex.org/A5112988007"
+      },
+      {
+        "name": "Christophe Ropers",
+        "id": "https://openalex.org/A5030185276"
+      },
+      {
+        "name": "Eduardo Sánchez",
+        "id": "https://openalex.org/A5160289847"
+      },
+      {
+        "name": "Charles-Éric Saint-James",
+        "id": "https://openalex.org/A5119911821"
+      },
+      {
+        "name": "Ioannis Tsiamas",
+        "id": "https://openalex.org/A5076257265"
+      },
+      {
+        "name": "Xiang Tony Cao",
+        "id": "https://openalex.org/A5160072991"
+      },
+      {
+        "name": "Chierh Cheng",
+        "id": "https://openalex.org/A5160111461"
+      },
+      {
+        "name": "Joe Chuang",
+        "id": "https://openalex.org/A5060903736"
+      },
+      {
+        "name": "Paul-Ambroise Duquenne",
+        "id": "https://openalex.org/A5059582849"
+      },
+      {
+        "name": "Mark Duppenthaler",
+        "id": "https://openalex.org/A5006247267"
+      },
+      {
+        "name": "Cynthia Gao",
+        "id": "https://openalex.org/A5160315173"
+      },
+      {
+        "name": "Pere-Lluís Huguet Cabot",
+        "id": "https://openalex.org/A5075199715"
+      },
+      {
+        "name": "João Maria Janeiro",
+        "id": "https://openalex.org/A5037739770"
+      },
+      {
+        "name": "Jean Maillard",
+        "id": "https://openalex.org/A5104441926"
+      },
+      {
+        "name": "Gabriel Eduardo Mejia-Gonzalez",
+        "id": "https://openalex.org/A5160076570"
+      },
+      {
+        "name": "Holger Schwenk",
+        "id": "https://openalex.org/A5003657265"
+      },
+      {
+        "name": "Edan Toledo",
+        "id": "https://openalex.org/A5129980960"
+      },
+      {
+        "name": "Arina Turkatenko",
+        "id": "https://openalex.org/A5115405368"
+      },
+      {
+        "name": "Albert Ventayol-Boada",
+        "id": "https://openalex.org/A5092833932"
+      },
+      {
+        "name": "Ravi Arikapudi",
+        "id": "https://openalex.org/A5160093808"
+      },
+      {
+        "name": "Nathanial Paul Ekberg",
+        "id": "https://openalex.org/A5120308893"
+      },
+      {
+        "name": "Rashel Moritz",
+        "id": "https://openalex.org/A5083546712"
+      },
+      {
+        "name": "Alexandre Mourachko",
+        "id": "https://openalex.org/A5010669494"
+      },
+      {
+        "name": "Surya Parimi",
+        "id": "https://openalex.org/A5129974231"
+      },
+      {
+        "name": "Mary Williamson",
+        "id": "https://openalex.org/A5130138813"
+      },
+      {
+        "name": "Shireen Yates",
+        "id": "https://openalex.org/A5035521827"
+      },
+      {
+        "name": "David Dale",
+        "id": "https://openalex.org/A5020407806"
+      },
+      {
+        "name": "Marta R. Costa-jussà",
+        "id": "https://openalex.org/A5074210163"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "OptiMer: Optimal Distribution Vector Merging Is Better than Data Mixing for Continual Pre-Training",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Haiyue Song",
+      "Huy Hien Vu",
+      "Masao Utiyama"
+    ],
+    "workIndex": "https://openalex.org/W7147197557",
+    "matchedAuthors": [
+      {
+        "name": "Haiyue Song",
+        "id": "https://openalex.org/A5132591200"
+      },
+      {
+        "name": "Huy Hien Vu",
+        "id": "https://openalex.org/A5101347536"
+      },
+      {
+        "name": "Masao Utiyama",
+        "id": "https://openalex.org/A5021667085"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Race in the Record: Measuring Racial Signal and Model Inference in Police Arrest Narratives",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Arka Dutta",
+      "Ted Forsyth",
+      "O. Nicholas Robertson",
+      "Ashiqur R. KhudaBukhsh"
+    ],
+    "workIndex": "https://openalex.org/W7224358116",
+    "matchedAuthors": [
+      {
+        "name": "Arka Dutta",
+        "id": "https://openalex.org/A5160113465"
+      },
+      {
+        "name": "Ted Forsyth",
+        "id": "https://openalex.org/A5093863845"
+      },
+      {
+        "name": "O. Nicholas Robertson",
+        "id": "https://openalex.org/A5160079327"
+      },
+      {
+        "name": "Ashiqur R. KhudaBukhsh",
+        "id": "https://openalex.org/A5035198055"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "Rethinking the Evaluation of Efficiency Methods for Multi-Agent Systems",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jiamu Zhang",
+      "Lingxi Zhang",
+      "Pengjun Lu",
+      "Qiyue Zhang",
+      "Yu-Neng Chuang",
+      "Zhengchen Li",
+      "Shuai Xu",
+      "Vipin Chaudhary",
+      "Hanjie Chen"
+    ],
+    "workIndex": "https://openalex.org/W7212065019",
+    "matchedAuthors": [
+      {
+        "name": "Jiamu Zhang",
+        "id": "https://openalex.org/A5121387758"
+      },
+      {
+        "name": "Lingxi Zhang",
+        "id": "https://openalex.org/A5150940216"
+      },
+      {
+        "name": "Pengjun Lu",
+        "id": "https://openalex.org/A5056132732"
+      },
+      {
+        "name": "Qiyue Zhang",
+        "id": "https://openalex.org/A5150926624"
+      },
+      {
+        "name": "Yu-Neng Chuang",
+        "id": "https://openalex.org/A5123977311"
+      },
+      {
+        "name": "Zhengchen Li",
+        "id": "https://openalex.org/A5150914029"
+      },
+      {
+        "name": "Shuai Xu",
+        "id": "https://openalex.org/A5150907213"
+      },
+      {
+        "name": "Vipin Chaudhary",
+        "id": "https://openalex.org/A5122962151"
+      },
+      {
+        "name": "Hanjie Chen",
+        "id": "https://openalex.org/A5125517827"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "SkillHarm: Lifecycle-Aware Skill-Based Attacks via Automated Construction",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Yuting Ning",
+      "Zhehao Zhang",
+      "Yash Kumar Lal",
+      "Boyu Gou",
+      "Junyi Li",
+      "Weitong Ruan",
+      "Chentao Ye",
+      "Rahul Gupta",
+      "Diyi Yang",
+      "Yu Su",
+      "Huan Sun"
+    ],
+    "workIndex": "https://openalex.org/W7163202500",
+    "matchedAuthors": [
+      {
+        "name": "Yuting Ning",
+        "id": "https://openalex.org/A5125524046"
+      },
+      {
+        "name": "Zhehao Zhang",
+        "id": "https://openalex.org/A5125503992"
+      },
+      {
+        "name": "Yash Kumar Lal",
+        "id": "https://openalex.org/A5064437096"
+      },
+      {
+        "name": "Boyu Gou",
+        "id": "https://openalex.org/A5109022962"
+      },
+      {
+        "name": "Junyi Li",
+        "id": "https://openalex.org/A5133312868"
+      },
+      {
+        "name": "Weitong Ruan",
+        "id": "https://openalex.org/A5088482938"
+      },
+      {
+        "name": "Chentao Ye",
+        "id": "https://openalex.org/A5026854409"
+      },
+      {
+        "name": "Rahul Gupta",
+        "id": "https://openalex.org/A5137683787"
+      },
+      {
+        "name": "Diyi Yang",
+        "id": "https://openalex.org/A5089413311"
+      },
+      {
+        "name": "Yu Su",
+        "id": "https://openalex.org/A5137677833"
+      },
+      {
+        "name": "Huan Sun",
+        "id": "https://openalex.org/A5100828597"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "The Cost of Sounding Different: Accent Bias in Audio Language Models",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Aruna Srivastava",
+      "Orevaoghene Ahia",
+      "Li Lucy",
+      "Ashley Christendat",
+      "Sameep Chattopadhyay",
+      "Farhan Samir",
+      "Tejumade Afonja",
+      "Valentin Hofmann",
+      "Sachin Kumar",
+      "Noah A. Smith",
+      "Yulia Tsvetkov"
+    ],
+    "workIndex": "https://openalex.org/W7224349301",
+    "matchedAuthors": [
+      {
+        "name": "Aruna Srivastava",
+        "id": "https://openalex.org/A5158746313"
+      },
+      {
+        "name": "Orevaoghene Ahia",
+        "id": "https://openalex.org/A5045507345"
+      },
+      {
+        "name": "Li Lucy",
+        "id": "https://openalex.org/A5072860546"
+      },
+      {
+        "name": "Ashley Christendat",
+        "id": "https://openalex.org/A5114380757"
+      },
+      {
+        "name": "Sameep Chattopadhyay",
+        "id": "https://openalex.org/A5101227395"
+      },
+      {
+        "name": "Farhan Samir",
+        "id": "https://openalex.org/A5086887575"
+      },
+      {
+        "name": "Tejumade Afonja",
+        "id": "https://openalex.org/A5077949475"
+      },
+      {
+        "name": "Valentin Hofmann",
+        "id": "https://openalex.org/A5014923355"
+      },
+      {
+        "name": "Sachin Kumar",
+        "id": "https://openalex.org/A5102123110"
+      },
+      {
+        "name": "Noah A. Smith",
+        "id": "https://openalex.org/A5088517824"
+      },
+      {
+        "name": "Yulia Tsvetkov",
+        "id": "https://openalex.org/A5062910836"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "UReason: Benchmarking Reasoning-to-Generation Alignment in Unified Multimodal Models",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Cheng Yang",
+      "Chufan Shi",
+      "Bo Shui",
+      "Yaokang Wu",
+      "Muzi Tao",
+      "Huijuan Wang",
+      "Ivan Yee Lee",
+      "Yong Liu",
+      "Xuezhe Ma",
+      "Taylor Berg-Kirkpatrick"
+    ],
+    "workIndex": "https://openalex.org/W7128535782",
+    "matchedAuthors": [
+      {
+        "name": "Cheng Yang",
+        "id": "https://openalex.org/A5125529962"
+      },
+      {
+        "name": "Chufan Shi",
+        "id": "https://openalex.org/A5113041245"
+      },
+      {
+        "name": "Bo Shui",
+        "id": "https://openalex.org/A5021300018"
+      },
+      {
+        "name": "Yaokang Wu",
+        "id": "https://openalex.org/A5125478434"
+      },
+      {
+        "name": "Muzi Tao",
+        "id": "https://openalex.org/A5125539220"
+      },
+      {
+        "name": "Huijuan Wang",
+        "id": "https://openalex.org/A5125525454"
+      },
+      {
+        "name": "Ivan Yee Lee",
+        "id": "https://openalex.org/A5125574066"
+      },
+      {
+        "name": "Yong Liu",
+        "id": "https://openalex.org/A5125506150"
+      },
+      {
+        "name": "Xuezhe Ma",
+        "id": "https://openalex.org/A5122942733"
+      },
+      {
+        "name": "Taylor Berg-Kirkpatrick",
+        "id": "https://openalex.org/A5017455302"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Outstanding Paper Award",
+    "title": "When Must Faithful Chain-of-Thought Fail? An Information-Theoretic Bound and Its Empirical Limits",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Jikun Wu",
+      "Dongxin Guo",
+      "SM Yiu"
+    ],
+    "workIndex": "https://openalex.org/W7224516320",
+    "matchedAuthors": [
+      {
+        "name": "Jikun Wu",
+        "id": "https://openalex.org/A5160146796"
+      },
+      {
+        "name": "Dongxin Guo",
+        "id": "https://openalex.org/A5160114730"
+      },
+      {
+        "name": "SM Yiu",
+        "id": "https://openalex.org/A5160127709"
+      }
+    ]
+  },
+  {
+    "venue": "EMNLP",
+    "year": 2026,
+    "award": "Social Impact Award",
+    "title": "Clinically Grounded Privacy Evaluation of Medical LMs",
+    "sourceUrl": "https://2026.emnlp.org/program/awards/",
+    "authors": [
+      "Sasha Ronaghi",
+      "Sana Tonekaboni",
+      "Lena Stempfle",
+      "Vivian Utti",
+      "Jordan Li Cahoon",
+      "Nathaniel Hendrix",
+      "Ayin Vala",
+      "Marzyeh Ghassemi",
+      "Emily Alsentzer"
+    ],
+    "workIndex": "https://openalex.org/W7164037600",
+    "matchedAuthors": [
+      {
+        "name": "Sasha Ronaghi",
+        "id": "https://openalex.org/A5122389528"
+      },
+      {
+        "name": "Sana Tonekaboni",
+        "id": "https://openalex.org/A5063733068"
+      },
+      {
+        "name": "Lena Stempfle",
+        "id": "https://openalex.org/A5033155672"
+      },
+      {
+        "name": "Vivian Utti",
+        "id": "https://openalex.org/A5022681129"
+      },
+      {
+        "name": "Jordan Li Cahoon",
+        "id": "https://openalex.org/A5030613059"
+      },
+      {
+        "name": "Nathaniel Hendrix",
+        "id": "https://openalex.org/A5041075056"
+      },
+      {
+        "name": "Ayin Vala",
+        "id": "https://openalex.org/A5090808471"
+      },
+      {
+        "name": "Marzyeh Ghassemi",
+        "id": "https://openalex.org/A5070063054"
+      },
+      {
+        "name": "Emily Alsentzer",
+        "id": "https://openalex.org/A5039868033"
       }
     ]
   },
@@ -13970,7 +16833,8 @@
         "name": "Robert M. Gower",
         "id": "https://openalex.org/A5008334471"
       }
-    ]
+    ],
+    "announcedOn": "2026-04-23"
   },
   {
     "venue": "ICLR",
@@ -14004,7 +16868,8 @@
         "name": "Jennifer Neville",
         "id": "https://openalex.org/A5064439579"
       }
-    ]
+    ],
+    "announcedOn": "2026-04-23"
   },
   {
     "venue": "ICLR",
@@ -14033,7 +16898,8 @@
         "name": "Anthony Widjaja Lin",
         "id": "https://openalex.org/A5034129725"
       }
-    ]
+    ],
+    "announcedOn": "2026-04-23"
   },
   {
     "venue": "ICLR",
@@ -16372,7 +19238,8 @@
         "name": "Alexander Rakhlin",
         "id": "https://openalex.org/A5076656836"
       }
-    ]
+    ],
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16441,7 +19308,8 @@
         "name": "Gao Huang",
         "id": "https://openalex.org/A5123601822"
       }
-    ]
+    ],
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16471,7 +19339,8 @@
         "name": "Cengiz Pehlevan",
         "id": "https://openalex.org/A5023195984"
       }
-    ]
+    ],
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16486,10 +19355,72 @@
       "Chuan Guo",
       "Narine Kokhlikyan",
       "G. Edward Suh",
-      "Alexander M. Rush",
+      "Alexander M Rush",
       "Kamalika Chaudhuri",
       "Saeed Mahloujifar"
-    ]
+    ],
+    "arxivId": "2505.24832",
+    "paperTitle": "How much do language models memorize?",
+    "workIndex": "https://openalex.org/W4415332740",
+    "matchedAuthors": [
+      {
+        "name": "John Xavier Morris",
+        "id": "https://openalex.org/A5113290359"
+      },
+      {
+        "name": "Chawin Sitawarin",
+        "id": "https://openalex.org/A5040461332"
+      },
+      {
+        "name": "Chuan Guo",
+        "id": "https://openalex.org/A5104257054"
+      },
+      {
+        "name": "Narine Kokhlikyan",
+        "id": "https://openalex.org/A5079382555"
+      },
+      {
+        "name": "G. Edward Suh",
+        "id": "https://openalex.org/A5024329178"
+      },
+      {
+        "name": "Alexander M Rush",
+        "id": "https://openalex.org/A5062546146"
+      },
+      {
+        "name": "Kamalika Chaudhuri",
+        "id": "https://openalex.org/A5010790447"
+      },
+      {
+        "name": "Saeed Mahloujifar",
+        "id": "https://openalex.org/A5049153799"
+      }
+    ],
+    "bylineReview": {
+      "announced": [
+        "John Xavier Morris",
+        "Chawin Sitawarin",
+        "Narine Kokhlikyan",
+        "Chuan Guo",
+        "G. Edward Suh",
+        "Alexander M Rush",
+        "Kamalika Chaudhuri",
+        "Saeed Mahloujifar"
+      ],
+      "published": [
+        "John Xavier Morris",
+        "Chawin Sitawarin",
+        "Chuan Guo",
+        "Narine Kokhlikyan",
+        "G. Edward Suh",
+        "Alexander M Rush",
+        "Kamalika Chaudhuri",
+        "Saeed Mahloujifar"
+      ],
+      "publicationUrl": "https://proceedings.mlr.press/v306/morris26a.html",
+      "announcementUrl": "https://blog.icml.cc/2026/07/05/announcing-the-icml-2026-awards/",
+      "note": "正式论文集和预印本均为 Chuan Guo 第 3、Narine Kokhlikyan 第 4，大会博客相反。"
+    }
   },
   {
     "venue": "ICML",
@@ -16542,7 +19473,9 @@
         "name": "Jonathan Lorraine",
         "id": "https://openalex.org/A5030776397"
       }
-    ]
+    ],
+    "paperUrl": "https://icml.cc/virtual/2026/oral/71049",
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16575,7 +19508,9 @@
         "name": "Chris Cundy",
         "id": "https://openalex.org/A5034127198"
       }
-    ]
+    ],
+    "paperUrl": "https://icml.cc/virtual/2026/oral/71065",
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16603,7 +19538,9 @@
         "name": "Itay Safran",
         "id": "https://openalex.org/A5003730402"
       }
-    ]
+    ],
+    "paperUrl": "https://icml.cc/virtual/2026/oral/71134",
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16627,7 +19564,8 @@
         "name": "Phil Hackemann",
         "id": "https://openalex.org/A5119806458"
       }
-    ]
+    ],
+    "announcedOn": "2026-07-05"
   },
   {
     "venue": "ICML",
@@ -16637,7 +19575,7 @@
     "sourceUrl": "https://blog.icml.cc/2026/07/05/announcing-the-icml-2026-awards/",
     "arxivId": "2607.18263",
     "authors": [
-      "Qiwei Li",
+      "Li Qiwei",
       "Wells Lucas Santo",
       "Sarita Schoenebeck",
       "Eric Gilbert"
@@ -16645,7 +19583,7 @@
     "workIndex": "https://openalex.org/W7170045897",
     "matchedAuthors": [
       {
-        "name": "Qiwei Li",
+        "name": "Li Qiwei",
         "id": "https://openalex.org/A5109026156"
       },
       {
@@ -16660,7 +19598,8 @@
         "name": "Eric Gilbert",
         "id": "https://openalex.org/A5024795472"
       }
-    ]
+    ],
+    "paperUrl": "https://proceedings.mlr.press/v306/qiwei26a.html"
   },
   {
     "venue": "ICML",
@@ -19299,6 +22238,40 @@
     ]
   },
   {
+    "venue": "IEEE TC",
+    "year": 2020,
+    "award": "Best Paper Award",
+    "title": "A Deep Reinforcement Learning Based Offloading Game in Edge Computing",
+    "sourceUrl": "https://www.polyu.edu.hk/comp/news-and-events/news/2022/0221_bestpaperaward_guo-song/?sc_lang=en",
+    "doi": "10.1109/TC.2020.2969148",
+    "paperUrl": "https://ieeexplore.ieee.org/document/8967118",
+    "authors": [
+      "Yufeng Zhan",
+      "Song Guo",
+      "Peng Li",
+      "Jiang Zhang"
+    ],
+    "workIndex": "https://openalex.org/W3002258616",
+    "matchedAuthors": [
+      {
+        "name": "Yufeng Zhan",
+        "id": "https://openalex.org/A5102978830"
+      },
+      {
+        "name": "Song Guo",
+        "id": "https://openalex.org/A5043464306"
+      },
+      {
+        "name": "Peng Li",
+        "id": "https://openalex.org/A5100432795"
+      },
+      {
+        "name": "Jiang Zhang",
+        "id": "https://openalex.org/A5100422950"
+      }
+    ]
+  },
+  {
     "venue": "IJCAI",
     "year": 2026,
     "award": "Distinguished Paper Award",
@@ -19404,6 +22377,20 @@
         "name": "Nicole Bidoit",
         "id": "https://openalex.org/A5076537916"
       }
+    ]
+  },
+  {
+    "venue": "IJCAI",
+    "year": 2026,
+    "award": "IJCAI-JAIR Test of Time Award",
+    "title": "SMOTE: Synthetic Minority Over-sampling Technique",
+    "sourceUrl": "https://2026.ijcai.org/press/",
+    "paperYear": 2002,
+    "authors": [
+      "Nitesh Chawla",
+      "Kevin Bowyer",
+      "Lawrence Hall",
+      "Philip Kegelmeyer"
     ]
   },
   {
@@ -20335,6 +23322,69 @@
   {
     "venue": "ISCA",
     "year": 2026,
+    "award": "Distinguished Artifact Award",
+    "title": "Towards Practical Interrupt Side-Channel Attacks on macOS for Apple Silicon",
+    "sourceUrl": "https://www.sigarch.org/isca-2026-trip-report/",
+    "authors": [
+      "Xin Zhang",
+      "Chang Liu",
+      "Jiajun Zou",
+      "Yi Yang",
+      "Qingni Shen",
+      "Zhi Zhang",
+      "Trevor E. Carlson"
+    ],
+    "workIndex": "https://openalex.org/W7172448410",
+    "matchedAuthors": [
+      {
+        "name": "Xin Zhang",
+        "id": "https://openalex.org/A5144347078"
+      },
+      {
+        "name": "Chang Liu",
+        "id": "https://openalex.org/A5124076667"
+      },
+      {
+        "name": "Jiajun Zou",
+        "id": "https://openalex.org/A5111066040"
+      },
+      {
+        "name": "Yi Yang",
+        "id": "https://openalex.org/A5144351389"
+      },
+      {
+        "name": "Qingni Shen",
+        "id": "https://openalex.org/A5035938543"
+      },
+      {
+        "name": "Zhi Zhang",
+        "id": "https://openalex.org/A5144318084"
+      },
+      {
+        "name": "Trevor E. Carlson",
+        "id": "https://openalex.org/A5069683581"
+      }
+    ]
+  },
+  {
+    "venue": "ISCA",
+    "year": 2026,
+    "award": "Distinguished Artifact Award",
+    "title": "Transpiler-Architecture Co-Design to Curb Clifford Costs in Fault-Tolerant Quantum Computing",
+    "sourceUrl": "https://www.sigarch.org/isca-2026-trip-report/",
+    "authors": [
+      "Meng Wang",
+      "Chenxu Liu",
+      "Samuel Stein",
+      "Yufei Ding",
+      "Poulami Das",
+      "Prashant Nair",
+      "Ang Li"
+    ]
+  },
+  {
+    "venue": "ISCA",
+    "year": 2026,
     "award": "Influential ISCA Paper Award",
     "title": "Adaptive Insertion Policies for High Performance Caching",
     "sourceUrl": "https://www.sigarch.org/isca-2026-trip-report/",
@@ -20976,8 +24026,8 @@
       "Leilei Jin",
       "Jinwei Liu",
       "Tsung-Yi Ho",
-      "Evangeline F. Y. Young",
-      "Martin D. F. Wong"
+      "Evangeline F.Y. Young",
+      "Martin D.F. Wong"
     ],
     "workIndex": "https://openalex.org/W7141112501",
     "matchedAuthors": [
@@ -21009,7 +24059,31 @@
         "name": "Martin D. F. Wong",
         "id": "https://openalex.org/A5121024072"
       }
-    ]
+    ],
+    "paperUrl": "https://doi.org/10.1145/3764386.3779588",
+    "bylineReview": {
+      "announced": [
+        "Liang Xiao",
+        "Qinkai Duan",
+        "Leilei Jin",
+        "Jinwei Liu",
+        "Tsung-Yi Ho",
+        "Evangeline F.Y. Young",
+        "Martin Wong"
+      ],
+      "published": [
+        "Liang Xiao",
+        "Qinkai Duan",
+        "Leilei Jin",
+        "Jinwei Liu",
+        "Tsung-Yi Ho",
+        "Evangeline F.Y. Young",
+        "Martin D.F. Wong"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/3764386.3779588",
+      "announcementUrl": "https://ispd.cc/ispd2027/index.php?page=awards",
+      "note": "论文列出 Martin D. F. Wong 的中间名缩写。"
+    }
   },
   {
     "venue": "ISPD",
@@ -21638,7 +24712,7 @@
       "Sanat Sharma",
       "Adam Czyzewski",
       "Derek Andersen",
-      "Surya Teja Appini",
+      "Surya Appini",
       "Arkav Banerjee",
       "Sajal Choudhary",
       "Shervin Ghasemlou",
@@ -21665,7 +24739,7 @@
       "Zhaleh Feizollahi",
       "Andrea Jessee",
       "Mangesh Pujari",
-      "Ahmed A. Aly",
+      "Ahmed Aly",
       "Babak Damavandi",
       "Rakesh Wanga",
       "Anuj Kumar",
@@ -21707,7 +24781,7 @@
         "id": "https://openalex.org/A5145678518"
       },
       {
-        "name": "Surya Teja Appini",
+        "name": "Surya Appini",
         "id": "https://openalex.org/A5119845363"
       },
       {
@@ -21815,7 +24889,7 @@
         "id": "https://openalex.org/A5116878974"
       },
       {
-        "name": "Ahmed A. Aly",
+        "name": "Ahmed Aly",
         "id": "https://openalex.org/A5129774715"
       },
       {
@@ -21842,7 +24916,98 @@
         "name": "Xin Luna Dong",
         "id": "https://openalex.org/A5091265603"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Jiaqi Wang",
+        "Xiao Yang",
+        "Kai Sun",
+        "Parth Suresh",
+        "Sanat Sharma",
+        "Adam Czyzewski",
+        "Derek Andersen",
+        "Surya Appini",
+        "Arkav Baerjee",
+        "Sajal Choudhary",
+        "Shervin Ghasemlou",
+        "Ziqiang Guan",
+        "Akil Iyer",
+        "Haidar Khan",
+        "Lingkun Kong",
+        "Yuanhang Luo",
+        "Tiffany Ma",
+        "Zhen Qiao",
+        "Tammy Stark",
+        "David Tran",
+        "Wenfang Xu",
+        "Skyler Yeatman",
+        "Chen Zhou",
+        "Gunveer Gujral",
+        "Yinglong Xia",
+        "Seungwhan Moon",
+        "Nicolas Sheffer",
+        "Nirav Shah",
+        "Eun Chang",
+        "Yue Liu",
+        "Florian Metze",
+        "Zhaleh Feizollahi",
+        "Andrea Jessee",
+        "Mangesh Pujari",
+        "Ahmed Aly",
+        "Babak Damavandi",
+        "Rakesh Wanga",
+        "Anuj Kumar",
+        "Rohit Patel",
+        "Wen-tau Tih",
+        "Xin Luna Dong"
+      ],
+      "published": [
+        "Jiaqi Wang",
+        "Xiao Yang",
+        "Kai Sun",
+        "Parth Suresh",
+        "Sanat Sharma",
+        "Adam Czyzewski",
+        "Derek Andersen",
+        "Surya Appini",
+        "Arkav Banerjee",
+        "Sajal Choudhary",
+        "Shervin Ghasemlou",
+        "Ziqiang Guan",
+        "Akil Iyer",
+        "Haidar Khan",
+        "Lingkun Kong",
+        "Yuanhang Luo",
+        "Tiffany Ma",
+        "Zhen Qiao",
+        "Tammy Stark",
+        "David Tran",
+        "Wenfang Xu",
+        "Skyler Yeatman",
+        "Chen Zhou",
+        "Gunveer Gujral",
+        "Yinglong Xia",
+        "Seungwhan Moon",
+        "Nicolas Scheffer",
+        "Nirav Shah",
+        "Eun Chang",
+        "Yue Liu",
+        "Florian Metze",
+        "Zhaleh Feizollahi",
+        "Andrea Jessee",
+        "Mangesh Pujari",
+        "Ahmed Aly",
+        "Babak Damavandi",
+        "Rakesh Wanga",
+        "Anuj Kumar",
+        "Rohit Patel",
+        "Wen-tau Yih",
+        "Xin Luna Dong"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/3770855.3817544",
+      "announcementUrl": "https://kdd2026.kdd.org/awards/",
+      "note": "按 ACM 出版记录使用 Surya Appini、Ahmed Aly、Arkav Banerjee、Nicolas Scheffer 和 Wen-tau Yih。"
+    }
   },
   {
     "venue": "KDD",
@@ -24623,6 +27788,179 @@
   {
     "venue": "MLSys",
     "year": 2026,
+    "award": "Best Industry Paper Award",
+    "title": "ExecuTorch - A Unified PyTorch Solution to Run ML Models On-Device",
+    "sourceUrl": "https://mlsys.org/virtual/2026/session/3659",
+    "paperUrl": "https://proceedings.mlsys.org/paper_files/paper/2026/hash/236f915dd02af4f11927f67330b21d4b-Abstract-Conference.html",
+    "authors": [
+      "Mergen Nachin",
+      "Digant Desai",
+      "Stephen Jia",
+      "Chen Lai",
+      "Mengwei Liu",
+      "Jacob Szwejbka",
+      "Raziel Alvarez",
+      "RJ Ascani",
+      "Dave Bort",
+      "Manuel Candales",
+      "Andrew Caples",
+      "Yanan Cao",
+      "Zhengxu Chen",
+      "Soumith Chintala",
+      "Gregory Comer",
+      "Tanvir Islam",
+      "Songhao Jia",
+      "Tarun Karuturi",
+      "Jack Khuu",
+      "Abhinay Kukkadapu",
+      "Tugsbayasgalan Manlaibaatar",
+      "Andrew Or",
+      "Kimish Patel",
+      "Siddartha Pothapragada",
+      "Lucy Qiu",
+      "Supriya Rao",
+      "Orion Reblitz-Richardson",
+      "Max Ren",
+      "Scott Roy",
+      "Anthony Shoumikhin",
+      "Scott Wolchok",
+      "Guang Yang",
+      "Angela Yi",
+      "Martin Yuan",
+      "Hansong Zhang",
+      "Jack Zhang",
+      "Jerry Zhang",
+      "Shunting Zhang",
+      "Cagatay Bilgin"
+    ]
+  },
+  {
+    "venue": "MLSys",
+    "year": 2026,
+    "award": "Best Research Paper Award",
+    "title": "BLASST: Dynamic BLocked Attention Sparsity via Softmax Thresholding",
+    "sourceUrl": "https://mlsys.org/virtual/2026/session/3659",
+    "arxivId": "2512.12087",
+    "paperUrl": "https://proceedings.mlsys.org/paper_files/paper/2026/hash/c6ee784cbe46d854843e4c883a3321ef-Abstract-Conference.html",
+    "authors": [
+      "Jiayi Yuan",
+      "Cameron Shinn",
+      "Kai Xu",
+      "Jingze Cui",
+      "George Klimiashvili",
+      "Guangxuan Xiao",
+      "Perkz Zheng",
+      "Bo Li",
+      "Yuxin Zhou",
+      "Zhouhai Ye",
+      "Weijie You",
+      "Tian Zheng",
+      "Dominic Brown",
+      "Pengbo Wang",
+      "Markus Hoehnerbach",
+      "Richard Cai",
+      "Julien Demouth",
+      "John D. Owens",
+      "Xia Hu",
+      "Song Han",
+      "Timmy Liu",
+      "Huizi Mao"
+    ],
+    "workIndex": "https://openalex.org/W4417447635",
+    "matchedAuthors": [
+      {
+        "name": "Jiayi Yuan",
+        "id": "https://openalex.org/A5100309335"
+      },
+      {
+        "name": "Cameron Shinn",
+        "id": "https://openalex.org/A5092998391"
+      },
+      {
+        "name": "Kai Xu",
+        "id": "https://openalex.org/A5035455988"
+      },
+      {
+        "name": "Jingze Cui",
+        "id": "https://openalex.org/A5166040898"
+      },
+      {
+        "name": "George Klimiashvili",
+        "id": "https://openalex.org/A5120839888"
+      },
+      {
+        "name": "Guangxuan Xiao",
+        "id": "https://openalex.org/A5009724487"
+      },
+      {
+        "name": "Perkz Zheng",
+        "id": "https://openalex.org/A5166040899"
+      },
+      {
+        "name": "Bo Li",
+        "id": "https://openalex.org/A5107839929"
+      },
+      {
+        "name": "Yuxin Zhou",
+        "id": "https://openalex.org/A5166040900"
+      },
+      {
+        "name": "Zhouhai Ye",
+        "id": "https://openalex.org/A5113880127"
+      },
+      {
+        "name": "Weijie You",
+        "id": "https://openalex.org/A5025582740"
+      },
+      {
+        "name": "Tian Zheng",
+        "id": "https://openalex.org/A5166040894"
+      },
+      {
+        "name": "Dominic Brown",
+        "id": "https://openalex.org/A5166040895"
+      },
+      {
+        "name": "Pengbo Wang",
+        "id": "https://openalex.org/A5100704041"
+      },
+      {
+        "name": "Markus Hoehnerbach",
+        "id": "https://openalex.org/A5166040896"
+      },
+      {
+        "name": "Richard Cai",
+        "id": "https://openalex.org/A5065265831"
+      },
+      {
+        "name": "Julien Demouth",
+        "id": "https://openalex.org/A5076943072"
+      },
+      {
+        "name": "John D. Owens",
+        "id": "https://openalex.org/A5028662746"
+      },
+      {
+        "name": "Xia Hu",
+        "id": "https://openalex.org/A5079721352"
+      },
+      {
+        "name": "Song Han",
+        "id": "https://openalex.org/A5070926896"
+      },
+      {
+        "name": "Timmy Liu",
+        "id": "https://openalex.org/A5166040897"
+      },
+      {
+        "name": "Huizi Mao",
+        "id": "https://openalex.org/A5103132000"
+      }
+    ]
+  },
+  {
+    "venue": "MLSys",
+    "year": 2026,
     "award": "Best Research Paper Award",
     "title": "LEANN: A Low-Storage Overhead Vector Index",
     "sourceUrl": "https://mlsys.org/media/mlsys-2026/best-papers/Best-Research-Paper-LEANN.pdf",
@@ -24697,6 +28035,90 @@
       {
         "name": "Joseph E. Gonzalez",
         "id": "https://openalex.org/A5072427753"
+      }
+    ]
+  },
+  {
+    "venue": "MLSys",
+    "year": 2026,
+    "award": "Best Research Paper Award",
+    "title": "StreamDiffusionV2: A Streaming System for Dynamic and Interactive Video Generation",
+    "sourceUrl": "https://mlsys.org/virtual/2026/session/3659",
+    "arxivId": "2511.07399",
+    "paperUrl": "https://proceedings.mlsys.org/paper_files/paper/2026/hash/698cfaf72a208aef2e78bcac55b74328-Abstract-Conference.html",
+    "authors": [
+      "Tianrui Feng",
+      "Zhi Li",
+      "Shuo Yang",
+      "Haocheng Xi",
+      "Muyang Li",
+      "Xiuyu Li",
+      "Lvmin Zhang",
+      "Keting Yang",
+      "Kelly Peng",
+      "Song Han",
+      "Maneesh Agrawala",
+      "Kurt Keutzer",
+      "Akio Kodaira",
+      "Chenfeng Xu"
+    ],
+    "workIndex": "https://openalex.org/W7105174175",
+    "matchedAuthors": [
+      {
+        "name": "Tianrui Feng",
+        "id": "https://openalex.org/A5130250094"
+      },
+      {
+        "name": "Zhi Li",
+        "id": "https://openalex.org/A5166102345"
+      },
+      {
+        "name": "Shuo Yang",
+        "id": "https://openalex.org/A5166102347"
+      },
+      {
+        "name": "Haocheng Xi",
+        "id": "https://openalex.org/A5109693865"
+      },
+      {
+        "name": "Muyang Li",
+        "id": "https://openalex.org/A5165952252"
+      },
+      {
+        "name": "Xiuyu Li",
+        "id": "https://openalex.org/A5165952253"
+      },
+      {
+        "name": "Lvmin Zhang",
+        "id": "https://openalex.org/A5079385579"
+      },
+      {
+        "name": "Keting Yang",
+        "id": "https://openalex.org/A5166102348"
+      },
+      {
+        "name": "Kelly Peng",
+        "id": "https://openalex.org/A5144766490"
+      },
+      {
+        "name": "Song Han",
+        "id": "https://openalex.org/A5070926896"
+      },
+      {
+        "name": "Maneesh Agrawala",
+        "id": "https://openalex.org/A5045835385"
+      },
+      {
+        "name": "Kurt Keutzer",
+        "id": "https://openalex.org/A5127802317"
+      },
+      {
+        "name": "Akio Kodaira",
+        "id": "https://openalex.org/A5063768109"
+      },
+      {
+        "name": "Chenfeng Xu",
+        "id": "https://openalex.org/A5166102346"
       }
     ]
   },
@@ -26972,17 +30394,18 @@
     "year": 2026,
     "award": "Best Paper Award",
     "title": "Geometry-Aware Similarity Metrics for Neural Representations on Riemannian and Statistical Manifolds",
-    "sourceUrl": "https://kandian.sina.cn/article_3996876140_ee3b7d6c0010189mf.html",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
     "arxivId": "2603.28764",
-    "paperUrl": "https://arxiv.org/abs/2603.28764",
+    "paperUrl": "https://openreview.net/forum?id=evbVz4WWXN",
     "authors": [
-      "N Alex Cayco-Gajic",
+      "N. Alex Cayco-Gajic",
       "Arthur Pellegrino"
     ],
+    "announcedOn": "2026-12-08",
     "workIndex": "https://openalex.org/W7147206626",
     "matchedAuthors": [
       {
-        "name": "N Alex Cayco-Gajic",
+        "name": "N. Alex Cayco-Gajic",
         "id": "https://openalex.org/A5085083495"
       },
       {
@@ -26996,10 +30419,10 @@
     "year": 2026,
     "award": "Best Paper Award",
     "title": "Nemotron-Cascade: Scaling Cascaded Reinforcement Learning for General-Purpose Reasoning Models",
-    "sourceUrl": "https://blogs.nvidia.com/blog/neurips-open-models-research/",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
     "arxivId": "2512.13607",
-    "paperUrl": "https://neurips.cc/Conferences/2026/Schedule",
-    "announcedOn": "2026-12-07",
+    "paperUrl": "https://openreview.net/forum?id=96v36aMNTx",
+    "announcedOn": "2026-12-08",
     "authors": [
       "Boxin Wang",
       "Chankyu Lee",
@@ -27067,9 +30490,9 @@
     "year": 2026,
     "award": "Best Paper Award",
     "title": "Scale-Sensitive Shattering: Learnability and Evaluability at Optimal Scale",
-    "sourceUrl": "https://kandian.sina.cn/article_3996876140_ee3b7d6c0010189mf.html",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
     "arxivId": "2605.13684",
-    "paperUrl": "https://arxiv.org/abs/2605.13684",
+    "paperUrl": "https://openreview.net/forum?id=qoanAQUemS",
     "authors": [
       "Shashaank Aiyer",
       "Yishay Mansour",
@@ -27077,8 +30500,18 @@
       "Han Shao",
       "Tom Waknine"
     ],
+    "announcedOn": "2026-12-08",
     "workIndex": "https://openalex.org/W7161152370",
     "matchedAuthors": [
+      {
+        "name": "Shashaank Aiyer",
+        "id": "https://openalex.org/A5158009022",
+        "evidenceUrls": [
+          "https://www.cs.umd.edu/~hanshao/publications.html",
+          "https://www.cs.umd.edu/~hanshao/",
+          "https://openalex.org/W7221118077"
+        ]
+      },
       {
         "name": "Yishay Mansour",
         "id": "https://openalex.org/A5014637159"
@@ -27102,16 +30535,17 @@
     "year": 2026,
     "award": "Best Paper Award",
     "title": "Targeted Review for AI-Assisted Biodiversity Surveys: Active Continuous-Score Occupancy Modeling",
-    "sourceUrl": "https://www.teapawt.org/sarameghanbeery/status/2129962963897635228",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
     "arxivId": "2609.25657",
-    "paperUrl": "https://timm.haucke.xyz/publications/acorn/",
+    "paperUrl": "https://openreview.net/forum?id=5ZEdikiayy",
     "authors": [
       "Timm Haucke",
       "Lauren Harrell",
       "Justin Kay",
-      "Mary Clapp",
+      "Mary K. Clapp",
       "Sara Beery"
     ],
+    "announcedOn": "2026-12-08",
     "workIndex": "https://openalex.org/W7214245995",
     "matchedAuthors": [
       {
@@ -27127,12 +30561,362 @@
         "id": "https://openalex.org/A5024059640"
       },
       {
-        "name": "Mary Clapp",
+        "name": "Mary K. Clapp",
         "id": "https://openalex.org/A5012353506"
       },
       {
         "name": "Sara Beery",
         "id": "https://openalex.org/A5055165096"
+      }
+    ]
+  },
+  {
+    "venue": "NeurIPS",
+    "year": 2026,
+    "award": "Best Paper Award (Evaluations and Datasets Track)",
+    "title": "MOVEBENCH: A Benchmark for Global-Scale Wildlife Movement Forecasting",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
+    "arxivId": "2609.15780",
+    "paperUrl": "https://openreview.net/forum?id=6ss3Wyzv27",
+    "announcedOn": "2026-12-08",
+    "authors": [
+      "Justin Kay",
+      "Shir Bar",
+      "Ellen O. Aikens",
+      "Martin Becker",
+      "Francesca Cagnacci",
+      "Juliet Cohen",
+      "Scott W. Forrest",
+      "Jessica Kendall-Bar",
+      "Madeleine Lucas",
+      "Macon Overcast",
+      "Meredith S. Palmer",
+      "Will Rogers",
+      "Nicholas J. Russo",
+      "Christian Rutz",
+      "Larissa T. Beumer",
+      "Michael B. Brown",
+      "Ying-Chi Chan",
+      "Sarah C. Davidson",
+      "Diego Ellis Soto",
+      "Anne G. Hertel",
+      "Roland Kays",
+      "Benjamin Koger",
+      "Guram Mikaberidze",
+      "Thomas Mueller",
+      "Ruth Oliver",
+      "Thorsten Papenbrock",
+      "Robert Patchett",
+      "Jared A. Stabach",
+      "Dane Taylor",
+      "Scott W. Yanco",
+      "Sara Beery"
+    ],
+    "workIndex": "https://openalex.org/W7213326485",
+    "matchedAuthors": [
+      {
+        "name": "Justin Kay",
+        "id": "https://openalex.org/A5024059640"
+      },
+      {
+        "name": "Shir Bar",
+        "id": "https://openalex.org/A5040765128"
+      },
+      {
+        "name": "Ellen O. Aikens",
+        "id": "https://openalex.org/A5007652758"
+      },
+      {
+        "name": "Martin Becker",
+        "id": "https://openalex.org/A5060733666"
+      },
+      {
+        "name": "Francesca Cagnacci",
+        "id": "https://openalex.org/A5087788056"
+      },
+      {
+        "name": "Juliet Cohen",
+        "id": "https://openalex.org/A5076401570"
+      },
+      {
+        "name": "Scott W. Forrest",
+        "id": "https://openalex.org/A5048894189"
+      },
+      {
+        "name": "Jessica Kendall-Bar",
+        "id": "https://openalex.org/A5000176050"
+      },
+      {
+        "name": "Madeleine Lucas",
+        "id": "https://openalex.org/A5151830519"
+      },
+      {
+        "name": "Macon Overcast",
+        "id": "https://openalex.org/A5107160805"
+      },
+      {
+        "name": "Meredith S. Palmer",
+        "id": "https://openalex.org/A5024463603"
+      },
+      {
+        "name": "Will Rogers",
+        "id": "https://openalex.org/A5019442687"
+      },
+      {
+        "name": "Nicholas J. Russo",
+        "id": "https://openalex.org/A5151829433"
+      },
+      {
+        "name": "Christian Rutz",
+        "id": "https://openalex.org/A5045118643"
+      },
+      {
+        "name": "Larissa T. Beumer",
+        "id": "https://openalex.org/A5046877351"
+      },
+      {
+        "name": "Michael B. Brown",
+        "id": "https://openalex.org/A5151762632"
+      },
+      {
+        "name": "Ying-Chi Chan",
+        "id": "https://openalex.org/A5057079609"
+      },
+      {
+        "name": "Sarah C. Davidson",
+        "id": "https://openalex.org/A5083220624"
+      },
+      {
+        "name": "Diego Ellis Soto",
+        "id": "https://openalex.org/A5004706245"
+      },
+      {
+        "name": "Anne G. Hertel",
+        "id": "https://openalex.org/A5047180750"
+      },
+      {
+        "name": "Roland Kays",
+        "id": "https://openalex.org/A5064196187"
+      },
+      {
+        "name": "Benjamin Koger",
+        "id": "https://openalex.org/A5077072770"
+      },
+      {
+        "name": "Guram Mikaberidze",
+        "id": "https://openalex.org/A5025778550"
+      },
+      {
+        "name": "Thomas Mueller",
+        "id": "https://openalex.org/A5006813747"
+      },
+      {
+        "name": "Ruth Oliver",
+        "id": "https://openalex.org/A5032900070"
+      },
+      {
+        "name": "Thorsten Papenbrock",
+        "id": "https://openalex.org/A5047144042"
+      },
+      {
+        "name": "Robert Patchett",
+        "id": "https://openalex.org/A5062121188"
+      },
+      {
+        "name": "Jared A. Stabach",
+        "id": "https://openalex.org/A5002710541"
+      },
+      {
+        "name": "Dane Taylor",
+        "id": "https://openalex.org/A5037020807"
+      },
+      {
+        "name": "Scott W. Yanco",
+        "id": "https://openalex.org/A5014073311"
+      },
+      {
+        "name": "Sara Beery",
+        "id": "https://openalex.org/A5055165096"
+      }
+    ]
+  },
+  {
+    "venue": "NeurIPS",
+    "year": 2026,
+    "award": "Best Paper Runner-Up",
+    "title": "Prediction Under Imperfect Compression: A Theory of Approximate MDL",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
+    "arxivId": "2606.04834",
+    "paperUrl": "https://openreview.net/forum?id=id5F8lsOvb",
+    "announcedOn": "2026-12-08",
+    "authors": [
+      "Qian Li",
+      "Xinyu Mao",
+      "Shang-Hua Teng",
+      "Guangxu Yang"
+    ],
+    "workIndex": "https://openalex.org/W7163558787",
+    "matchedAuthors": [
+      {
+        "name": "Qian Li",
+        "id": "https://openalex.org/A5137871246"
+      },
+      {
+        "name": "Xinyu Mao",
+        "id": "https://openalex.org/A5100604345"
+      },
+      {
+        "name": "Shang-Hua Teng",
+        "id": "https://openalex.org/A5102005063"
+      },
+      {
+        "name": "Guangxu Yang",
+        "id": "https://openalex.org/A5137818403"
+      }
+    ]
+  },
+  {
+    "venue": "NeurIPS",
+    "year": 2026,
+    "award": "Best Paper Runner-Up",
+    "title": "Uniform-in-Time Weak Propagation of Chaos in Shallow Neural Networks",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
+    "arxivId": "2605.22010",
+    "paperUrl": "https://openreview.net/forum?id=Aupfb8A52K",
+    "announcedOn": "2026-12-08",
+    "authors": [
+      "Margalit Glasgow",
+      "Joan Bruna"
+    ],
+    "workIndex": "https://openalex.org/W7162135495",
+    "matchedAuthors": [
+      {
+        "name": "Margalit Glasgow",
+        "id": "https://openalex.org/A5039121551"
+      },
+      {
+        "name": "Joan Bruna",
+        "id": "https://openalex.org/A5112569280"
+      }
+    ]
+  },
+  {
+    "venue": "NeurIPS",
+    "year": 2026,
+    "award": "Best Paper Runner-Up (Evaluations and Datasets Track)",
+    "title": "Are Evaluation Outcomes Artifacts of Design Choices? Evidence from 1,134 Counterfactual Resume Screening Studies",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
+    "paperTitle": "Are Evaluation Outcomes Artifacts of Design Choices? Lessons from Audit Studies of Generative AI Resume Screening",
+    "arxivId": "2612.15599",
+    "paperUrl": "https://openreview.net/forum?id=sy5IWI4jWC",
+    "announcedOn": "2026-12-08",
+    "authors": [
+      "Nicole Meister",
+      "Hannah Cha",
+      "Mohammed Alsobay",
+      "Alexandra Chouldechova",
+      "Alex Dow",
+      "Hanna Wallach",
+      "Jennifer Wortman Vaughan",
+      "Carlos Guestrin",
+      "Tatsunori Hashimoto",
+      "Solon Barocas"
+    ],
+    "authorAliases": {
+      "Alex Dow": "P. Alex Dow"
+    },
+    "workIndex": "https://openalex.org/W7250277412",
+    "matchedAuthors": [
+      {
+        "name": "Nicole Meister",
+        "id": "https://openalex.org/A5022182610"
+      },
+      {
+        "name": "Hannah Cha",
+        "id": "https://openalex.org/A5098915198"
+      },
+      {
+        "name": "Mohammed Alsobay",
+        "id": "https://openalex.org/A5027814433"
+      },
+      {
+        "name": "Alexandra Chouldechova",
+        "id": "https://openalex.org/A5057438082"
+      },
+      {
+        "name": "Alex Dow",
+        "id": "https://openalex.org/A5052688958"
+      },
+      {
+        "name": "Carlos Guestrin",
+        "id": "https://openalex.org/A5090739892"
+      },
+      {
+        "name": "Jennifer Wortman Vaughan",
+        "id": "https://openalex.org/A5043117896"
+      },
+      {
+        "name": "Hanna Wallach",
+        "id": "https://openalex.org/A5046348432"
+      },
+      {
+        "name": "Tatsunori Hashimoto",
+        "id": "https://openalex.org/A5015518638"
+      },
+      {
+        "name": "Solon Barocas",
+        "id": "https://openalex.org/A5074825066"
+      }
+    ]
+  },
+  {
+    "venue": "NeurIPS",
+    "year": 2026,
+    "award": "Best Paper Runner-Up (Evaluations and Datasets Track)",
+    "title": "HABIT: Human-Aware Behavior and Interaction Training Dataset for Robot Manipulation",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/08/neurips-2026-best-paper-awards/",
+    "arxivId": "2606.31682",
+    "paperUrl": "https://openreview.net/forum?id=2MmzwEyeO2",
+    "announcedOn": "2026-12-08",
+    "authors": [
+      "Jaehwi Song",
+      "Suchae Jeong",
+      "Byeongguk Jeon",
+      "Sungdong Kim",
+      "Hyungmok Son",
+      "Kimin Lee"
+    ],
+    "workIndex": "https://openalex.org/W7166881323",
+    "matchedAuthors": [
+      {
+        "name": "Jaehwi Song",
+        "id": "https://openalex.org/A5132672141"
+      },
+      {
+        "name": "Suchae Jeong",
+        "id": "https://openalex.org/A5101369767"
+      },
+      {
+        "name": "Byeongguk Jeon",
+        "id": "https://openalex.org/A5136183982"
+      },
+      {
+        "name": "Sungdong Kim",
+        "id": "https://openalex.org/A5139781103"
+      },
+      {
+        "name": "Hyungmok Son",
+        "id": "https://openalex.org/A5036772792",
+        "evidenceUrls": [
+          "https://habit-dataset.github.io/",
+          "https://aws.amazon.com/blogs/physical-ai/author/hyungmokson/",
+          "https://nrs.harvard.edu/URN-3:HUL.INSTREPOS:37371148",
+          "https://openalex.org/W7113388072"
+        ]
+      },
+      {
+        "name": "Kimin Lee",
+        "id": "https://openalex.org/A5161444927"
       }
     ]
   },
@@ -27214,14 +30998,53 @@
         "name": "Raia Hadsell",
         "id": "https://openalex.org/A5079415139"
       }
-    ]
+    ],
+    "announcedOn": "2026-12-07",
+    "paperUrl": "https://doi.org/10.1073/pnas.1611835114",
+    "bylineReview": {
+      "announced": [
+        "Kirkpatrick J",
+        "Pascanu R",
+        "Rabinowitz N",
+        "Veness J",
+        "Desjardins G",
+        "Rusu AA",
+        "Milan K",
+        "Quan J",
+        "Ramalho T",
+        "Grabska-Barwinska A",
+        "Hassabis D",
+        "Clopath C",
+        "Kumaran D",
+        "Hadsell R"
+      ],
+      "published": [
+        "James Kirkpatrick",
+        "Razvan Pascanu",
+        "Neil Rabinowitz",
+        "Joel Veness",
+        "Guillaume Desjardins",
+        "Andrei A. Rusu",
+        "Kieran Milan",
+        "John Quan",
+        "Tiago Ramalho",
+        "Agnieszka Grabska-Barwinska",
+        "Demis Hassabis",
+        "Claudia Clopath",
+        "Dharshan Kumaran",
+        "Raia Hadsell"
+      ],
+      "publicationUrl": "https://doi.org/10.1073/pnas.1611835114",
+      "announcementUrl": "https://blog.neurips.cc/2026/12/07/announcing-the-2026-sejnowski-hinton-prize/",
+      "note": "公告使用姓氏和首字母，PNAS 按同一顺序列出全名。"
+    }
   },
   {
     "venue": "NeurIPS",
     "year": 2026,
     "award": "Test of Time Award",
     "title": "Equality of Opportunity in Supervised Learning",
-    "sourceUrl": "https://kandian.sina.cn/article_3996876140_ee3b7d6c0010189mf.html",
+    "sourceUrl": "https://blog.neurips.cc/2026/12/12/neurips-2026-test-of-time-paper-award/",
     "paperYear": 2016,
     "arxivId": "1610.02413",
     "paperUrl": "https://arxiv.org/abs/1610.02413",
@@ -27244,7 +31067,8 @@
         "name": "Nathan Srebro",
         "id": "https://openalex.org/A5070613374"
       }
-    ]
+    ],
+    "announcedOn": "2026-12-12"
   },
   {
     "venue": "NeurIPS",
@@ -31982,7 +35806,22 @@
         "name": "Steven Holtzen",
         "id": "https://openalex.org/A5066166509"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "John Li",
+        "Jack Czenszak",
+        "Steven Holtzen"
+      ],
+      "published": [
+        "John M. Li",
+        "Jack Czenszak",
+        "Steven Holtzen"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/3808343",
+      "announcementUrl": "https://pldi26.sigplan.org/track/pldi-2026-papers",
+      "note": "按 ACM 论文记录使用 John M. Li。"
+    }
   },
   {
     "venue": "PLDI",
@@ -32259,7 +36098,26 @@
         "name": "Sharon Shoham",
         "id": "https://openalex.org/A5102884448"
       }
-    ]
+    ],
+    "bylineReview": {
+      "announced": [
+        "Oded Padon",
+        "Kenneth Lauchlin McMillan",
+        "Aurojit Panda",
+        "Mooly Sagiv",
+        "Sharon Shoham"
+      ],
+      "published": [
+        "Oded Padon",
+        "Kenneth L. McMillan",
+        "Aurojit Panda",
+        "Mooly Sagiv",
+        "Sharon Shoham"
+      ],
+      "publicationUrl": "https://doi.org/10.1145/2908080.2908118",
+      "announcementUrl": "https://sigplan.org/Awards/PLDI/",
+      "note": "正式论文署名为 Kenneth L. McMillan，获奖页列出中间名全称。"
+    }
   },
   {
     "venue": "PLDI",
@@ -35451,6 +39309,110 @@
   {
     "venue": "SenSys",
     "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "Cheetah: A New Paradigm for Battery-free Wearable Devices",
+    "sourceUrl": "https://sensys.acm.org/2026/awards.html",
+    "authors": [
+      "Vivian Dsouza",
+      "Przemysław Pawełczak",
+      "Alessandro Montanari",
+      "Ashok Samraj Thangarajan"
+    ]
+  },
+  {
+    "venue": "SenSys",
+    "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "MoiréEar: Moiré Can See What You Cannot Hear",
+    "sourceUrl": "https://sensys.acm.org/2026/awards.html",
+    "authors": [
+      "Hongqiang Zhang",
+      "Lupeng Zhang",
+      "Chengcheng Zhao",
+      "Yuanchao Shu",
+      "Peng Cheng",
+      "Jiming Chen",
+      "Jie Xiong"
+    ],
+    "workIndex": "https://openalex.org/W7160645092",
+    "matchedAuthors": [
+      {
+        "name": "Lupeng Zhang",
+        "id": "https://openalex.org/A5074016783"
+      },
+      {
+        "name": "Chengcheng Zhao",
+        "id": "https://openalex.org/A5135707566"
+      },
+      {
+        "name": "Yuanchao Shu",
+        "id": "https://openalex.org/A5016472874"
+      },
+      {
+        "name": "Peng Cheng",
+        "id": "https://openalex.org/A5051951845"
+      },
+      {
+        "name": "Jiming Chen",
+        "id": "https://openalex.org/A5135668669"
+      },
+      {
+        "name": "Jie Xiong",
+        "id": "https://openalex.org/A5100631082"
+      }
+    ]
+  },
+  {
+    "venue": "SenSys",
+    "year": 2026,
+    "award": "Best Paper Honorable Mention",
+    "title": "mTrack: Enabling Long-term Mouse Social Behavior Analysis through RFID-Vision Hybrid Tracking",
+    "sourceUrl": "https://sensys.acm.org/2026/awards.html",
+    "authors": [
+      "Xingyuming Liu",
+      "Bo Liang",
+      "Haobo Wang",
+      "Zhonghao Li",
+      "Qirui Liu",
+      "Yan-Xue Xue",
+      "Yunhuai Liu",
+      "Chenren Xu"
+    ],
+    "workIndex": "https://openalex.org/W7160641876",
+    "matchedAuthors": [
+      {
+        "name": "Xingyuming Liu",
+        "id": "https://openalex.org/A5047169757"
+      },
+      {
+        "name": "Bo Liang",
+        "id": "https://openalex.org/A5135654491"
+      },
+      {
+        "name": "Haobo Wang",
+        "id": "https://openalex.org/A5135664218"
+      },
+      {
+        "name": "Qirui Liu",
+        "id": "https://openalex.org/A5135681145"
+      },
+      {
+        "name": "Yan-Xue Xue",
+        "id": "https://openalex.org/A5135679048"
+      },
+      {
+        "name": "Yunhuai Liu",
+        "id": "https://openalex.org/A5082653046"
+      },
+      {
+        "name": "Chenren Xu",
+        "id": "https://openalex.org/A5003999919"
+      }
+    ]
+  },
+  {
+    "venue": "SenSys",
+    "year": 2026,
     "award": "Best Paper Runner-up",
     "title": "Bringing All Modulations to Underwater Backscatter via PDM-Synthesis",
     "sourceUrl": "https://sensys.acm.org/2026/awards.html",
@@ -35506,6 +39468,55 @@
       {
         "name": "Zhenjiang Li",
         "id": "https://openalex.org/A5100419083"
+      }
+    ]
+  },
+  {
+    "venue": "SenSys",
+    "year": 2026,
+    "award": "Test of Time Award",
+    "title": "The Smart Thermostat: Using Occupancy Sensors to Save Energy in Homes",
+    "sourceUrl": "https://sensys.acm.org/2026/awards.html",
+    "paperYear": 2010,
+    "authors": [
+      "Jiakang Lu",
+      "Tamim Sookoor",
+      "Vijay Srinivasan",
+      "Ge Gao",
+      "Brian Holben",
+      "John Stankovic",
+      "Eric Field",
+      "Kamin Whitehouse"
+    ],
+    "workIndex": "https://openalex.org/W2023346859",
+    "matchedAuthors": [
+      {
+        "name": "Jiakang Lu",
+        "id": "https://openalex.org/A5033118257"
+      },
+      {
+        "name": "Tamim Sookoor",
+        "id": "https://openalex.org/A5078959225"
+      },
+      {
+        "name": "Vijay Srinivasan",
+        "id": "https://openalex.org/A5101718451"
+      },
+      {
+        "name": "Brian Holben",
+        "id": "https://openalex.org/A5052753621"
+      },
+      {
+        "name": "John Stankovic",
+        "id": "https://openalex.org/A5100603760"
+      },
+      {
+        "name": "Eric Field",
+        "id": "https://openalex.org/A5020565345"
+      },
+      {
+        "name": "Kamin Whitehouse",
+        "id": "https://openalex.org/A5044125386"
       }
     ]
   },
@@ -36231,9 +40242,33 @@
   {
     "venue": "SIGIR",
     "year": 2026,
+    "award": "Best Paper Award",
+    "title": "Why Advanced Encoders Lag on Sparse Retrieval? The Answer and an Approach to Bridging Vocabulary Gaps",
+    "sourceUrl": "https://sigir2026.org/en-AU",
+    "doi": "10.1145/3805712.3809724",
+    "paperUrl": "https://doi.org/10.1145/3805712.3809724",
+    "authors": [
+      "Zhichao Geng",
+      "Yang Yang"
+    ],
+    "workIndex": "https://openalex.org/W7167207557",
+    "matchedAuthors": [
+      {
+        "name": "Zhichao Geng",
+        "id": "https://openalex.org/A5039887394"
+      },
+      {
+        "name": "Yang Yang",
+        "id": "https://openalex.org/A5140002964"
+      }
+    ]
+  },
+  {
+    "venue": "SIGIR",
+    "year": 2026,
     "award": "Best Short Paper Award",
     "title": "When RAG Disagrees: Detecting Latent Epistemic Conflict via Logit Interactions",
-    "sourceUrl": "https://github.com/saisabsadhu/Detecting-Latent-Epistemic-Conflict-via-Logit-Interactions",
+    "sourceUrl": "https://sigir2026.org/en-AU",
     "doi": "10.1145/3805712.3809906",
     "authors": [
       "Saisab Sadhu",
@@ -36261,7 +40296,7 @@
     "year": 2026,
     "award": "Best Student Paper Award",
     "title": "Topic-Specific Classifiers are Better Relevance Judges than Prompted LLMs",
-    "sourceUrl": "https://scells.me/publication/sigir2026_classifiers/",
+    "sourceUrl": "https://sigir2026.org/en-AU",
     "doi": "10.1145/3805712.3809713",
     "authors": [
       "Lukas Gienapp",
@@ -36299,7 +40334,7 @@
     "year": 2026,
     "award": "Test of Time Award",
     "title": "Learning to Rank with Selection Bias in Personal Search",
-    "sourceUrl": "https://ciir.cs.umass.edu/index.php/node/859",
+    "sourceUrl": "https://sigir2026.org/en-AU",
     "doi": "10.1145/2911451.2911537",
     "authors": [
       "Xuanhui Wang",
@@ -36332,7 +40367,7 @@
     "year": 2026,
     "award": "Test of Time Award Honorable Mention",
     "title": "Entity Query Feature Expansion Using Knowledge Base Links",
-    "sourceUrl": "https://ciir.cs.umass.edu/paperawards",
+    "sourceUrl": "https://sigir2026.org/en-AU",
     "doi": "10.1145/2600428.2609628",
     "authors": [
       "Jeffrey Dalton",
@@ -39983,28 +44018,6 @@
         "name": "Nachiket Kapre",
         "id": "https://openalex.org/A5015534628"
       }
-    ]
-  },
-  {
-    "venue": "IEEE TC",
-    "year": 2020,
-    "award": "Best Paper Award",
-    "title": "A Deep Reinforcement Learning Based Offloading Game in Edge Computing",
-    "sourceUrl": "https://www.polyu.edu.hk/comp/news-and-events/news/2022/0221_bestpaperaward_guo-song/?sc_lang=en",
-    "doi": "10.1109/TC.2020.2969148",
-    "paperUrl": "https://ieeexplore.ieee.org/document/8967118",
-    "authors": [
-      "Yufeng Zhan",
-      "Song Guo",
-      "Peng Li",
-      "Jiang Zhang"
-    ],
-    "workIndex": "https://openalex.org/W3002258616",
-    "matchedAuthors": [
-      { "name": "Yufeng Zhan", "id": "https://openalex.org/A5102978830" },
-      { "name": "Song Guo", "id": "https://openalex.org/A5043464306" },
-      { "name": "Peng Li", "id": "https://openalex.org/A5100432795" },
-      { "name": "Jiang Zhang", "id": "https://openalex.org/A5100422950" }
     ]
   }
 ]

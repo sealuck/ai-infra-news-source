@@ -55,7 +55,7 @@ if (window.navigation && window.NavigationPrecommitController) {
         else if (context) context.remove();
         else if (nextContext) document.getElementById('news-assistant-title')?.after(nextContext);
         mountPage();
-        if (location.pathname === '/archive' && new URLSearchParams(location.search).has('entry') && location.hash.startsWith('#review-')) {
+        if (['/archive', '/history', '/inbox'].includes(location.pathname) && location.hash?.startsWith('#review-')) {
           event.scroll();
         }
         if (!focusInAssistant) {

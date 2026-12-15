@@ -6,6 +6,7 @@ import { readJson } from '../core/json.js';
 import { githubRepository } from '../core/paper-code.js';
 import { root } from '../db/connection.js';
 import { catalogAwardAuthors, type PaperAwardInfo } from './paper-award-catalog.js';
+import { effectiveAwards } from './award-updates.js';
 import { publicSourceUrl } from './public-feed.js';
 
 export type PaperCredit = {
@@ -30,13 +31,21 @@ const highlights = readJson(join(root, 'config', 'paper-credit-highlights.json')
   authorBylines?: Record<string, { emailHash?: string; orcid?: string; paperNames?: string[]; sourceUrl: string;
     collaboration?: { authors: string[]; sourceUrl: string } }>;
 };
-export const highlightedInstitutions = highlights.institutions;
-export const institutionDisplayNames = new Map(Object.entries(highlights.institutionDisplayNames ?? {})
-  .map(([name, display]) => [name.toLowerCase(), display]));
+export let highlightedInstitutions: string[];
+export const institutionDisplayNames = new Map<string, string>();
+export function refreshInstitutions() {
+  const rules = effectiveAwards(root).highlights;
+  highlightedInstitutions = rules.institutions;
+  institutionDisplayNames.clear();
+  for (const [name, display] of Object.entries(rules.institutionDisplayNames)) {
+    institutionDisplayNames.set(name.toLowerCase(), display);
+  }
+}
+refreshInstitutions();
 const authorKey = (name: string) => arxivAuthorText(name).toLowerCase();
 const authorIdentityCorrections = new Map((highlights.authorIdentityCorrections ?? []).map(correction =>
   [correction.workIndex + '|' + correction.indexedAuthorId, correction.verifiedAuthorId]));
-const verifiedAwardAuthorId = (authorId: string, workIndex?: string) =>
+export const verifiedPaperAuthorId = (authorId: string, workIndex?: string) =>
   authorIdentityCorrections.get(workIndex + '|' + authorId) ?? authorId;
 
 export function verifiedProjectOrganizations(evidence: { source: string; url: string }[]) {
@@ -112,7 +121,7 @@ export function verifiedPaperCredits(db: DatabaseSync, date: string, career: Awa
 function identityFor(name: string, evidence: PaperAuthorEvidence[]): string | undefined {
   const ids = new Set(evidence.flatMap(item => item.identities
     .filter(author => authorKey(author.name) === authorKey(name))
-    .map(author => verifiedAwardAuthorId(author.authorId, author.paper))));
+    .map(author => verifiedPaperAuthorId(author.authorId, author.paper))));
   return ids.size === 1 ? [...ids][0] : undefined;
 }
 
@@ -123,7 +132,7 @@ export function verifiedPaperAwards(db: DatabaseSync) {
     list.push(award);
     awards.set(id, list);
   };
-  for (const { authorId, ...award } of catalogAwardAuthors()) add(verifiedAwardAuthorId(authorId, award.workIndex), award);
+  for (const { authorId, ...award } of catalogAwardAuthors()) add(verifiedPaperAuthorId(authorId, award.workIndex), award);
   const anchors = Object.keys(highlights.authors).filter(id => highlights.authors[id].some(note => note.awardInfo));
   const rows = db.prepare(`SELECT r.event_id, json_extract(r.summary_json, '$.authorEvidence') AS initial,
       json_extract(p.evidence_json, '$.authorEvidence') AS enriched
@@ -149,7 +158,7 @@ export function paperAwardsForEvidence(evidence: PaperAuthorEvidence[], awards: 
     if (!id) return [];
     const entries = awards.get(id) ?? [];
     const direct = entries.find(award => award.workIndex && evidence.some(item => item.identities.some(author =>
-      author.paper === award.workIndex && verifiedAwardAuthorId(author.authorId, author.paper) === id)));
+      author.paper === award.workIndex && verifiedPaperAuthorId(author.authorId, author.paper) === id)));
     const previous = previousAward(entries, date);
     const award = direct ?? previous;
     return award ? [{ name, label: award.label, url: award.url, awardInfo: award.awardInfo,
@@ -242,6 +251,10 @@ const shortAwardNames = new Map([
   ['best paper honorable mention', '最佳论文荣誉提名'],
   ['outstanding paper honorable mention', '杰出论文荣誉提名'],
   ['best paper runner-up', '最佳论文亚军'],
+  ['best paper (evaluations and datasets track)', '评测与数据集赛道最佳论文'],
+  ['best paper runner-up (evaluations and datasets track)', '评测与数据集赛道最佳论文亚军'],
+  ['best paper (datasets & benchmarks track)', '数据集与基准赛道最佳论文'],
+  ['honorable mention', '荣誉提名'],
 ]);
 
 export function compactPaperAward(info: PaperAwardInfo, forCurrentPaper = false) {

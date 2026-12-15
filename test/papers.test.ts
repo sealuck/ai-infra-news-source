@@ -9,6 +9,7 @@ import { loadPaperInterests, matchPaperInterest, resolvePaperTracking, type Pape
 import { configuredSources, createDailyManifest, prepareDailyPublication, publishDaily, reviewDaily } from '../src/app/daily.js';
 import { analyzeSetup, applySetup, readSetupDraft, saveSetupDraft, setupKeywordChoice, setupSelection, setupSnapshot } from '../src/app/collection-setup.js';
 import { seedDatabase } from '../src/app/config.js';
+import { decideWatchProposal, listWatchProposals } from '../src/app/watch-proposals.js';
 import { createWatchEnrichment, enqueueMissingWatchOrcids, enqueueWatchEnrichment } from '../src/app/watch-enrichment.js';
 import { publisherOrcid } from '../src/collectors/publisher-author.js';
 import { hash } from '../src/core/json.js';
@@ -788,7 +789,7 @@ test('collection setup verifies titles in batches and extends existing sources a
     ]);
     assert.deepEqual(dryRun.socialAccounts[1].evidence.map(item => item.role), ['主要贡献者', '主要贡献者', '论文作者']);
     const review = collectionSetupForm(initial, setupSelection(initial, form), dryRun);
-    assert.match(review, /type="checkbox" name="newAuthor" value="Research Example \| @researchexample" data-setup-choice="account:researchexample" checked><span>Research Example<small>@researchexample · 归属待核对/);
+    assert.match(review, /type="checkbox" name="newAuthor" value="Research Example \| @researchexample" data-setup-choice="pending:researchexample"><span>Research Example<small>@researchexample · 归属待核对/);
     assert.match(review, /type="checkbox" name="newAuthor" value="Example Maintainer \| @example_ml" data-setup-choice="account:example_ml" checked><span>/);
     assert.match(review, /type="checkbox" name="newOrganization" value="Example Systems \| @example_systems" data-setup-choice="account:example_systems" checked><span>/);
     assert.match(review, /关联词 · megakernel.*项目文档.*Megakernel implementation/);
@@ -810,15 +811,28 @@ test('collection setup verifies titles in batches and extends existing sources a
     const unverified = new URLSearchParams(form);
     unverified.set('keyword', 'compiler lowering');
     assert.throws(() => applySetup(db, unverified), /请先分析并验证/);
+    assert.throws(() => applySetup(db, form), /当前建议/);
     assert.equal(setupSnapshot(db).version, initial.version);
-    applySetup(db, form);
+    saveSetupDraft(db, 'social-test', setupSelection(initial, form), dryRun);
+    form.set('setupDraft', 'social-test');
+    const forged = new URLSearchParams(form);
+    forged.set('newAuthor', 'Research Example | @someoneelse');
+    assert.throws(() => applySetup(db, forged), /账号/);
+    assert.equal(applySetup(db, form).pendingAccounts, 1);
     const sources = configuredSources(db);
     assert.deepEqual(sources.paperCategories, [...new Set([...existing.paperCategories!, 'cs.LO'])]);
     assert(sources.releaseRepositories?.includes('example/compiler-kit'));
     assert(!sources.repositories.includes('example/compiler-kit'));
     assert.deepEqual(sources.repositories, existing.repositories);
     assert(existing.accounts.every(account => sources.accounts.includes(account)));
-    assert(sources.accounts.includes('researchexample'));
+    assert(!sources.accounts.includes('researchexample'));
+    const pending = listWatchProposals(db).filter(item => item.name === 'Research Example');
+    assert.equal(pending.length, 1);
+    assert.throws(() => decideWatchProposal(db, pending[0].id, 'approve'), /确认/);
+    decideWatchProposal(db, pending[0].id, 'confirm-x');
+    assert(configuredSources(db).accounts.includes('researchexample'));
+    assert.throws(() => decideWatchProposal(db, pending[0].id, 'confirm-x'), /已处理/);
+    assert.equal(configuredSources(db).accounts.filter(x => x === 'researchexample').length, 1);
     assert(sources.accounts.includes('example_systems'));
     assert.equal(setupSnapshot(db).authors.find(target => target.name === 'Example Systems')?.kind, 'organization');
     assert(sources.paperTracking?.interests.topics.some(topic => topic.enabled && topic.terms.includes('compiler lowering')));
@@ -829,6 +843,16 @@ test('collection setup verifies titles in batches and extends existing sources a
     assert.deepEqual(expanded.paperCategories, sources.paperCategories);
     assert.deepEqual(expanded.repositories, sources.repositories);
     assert.deepEqual(expanded.paperTracking?.interests.topics, sources.paperTracking?.interests.topics);
+    db.exec("UPDATE tracked_repository SET enabled=0 WHERE repository='example/compiler-kit'");
+    db.exec("UPDATE watch_target SET tracking_enabled=0 WHERE name='Example Systems'");
+    const paused = setupSnapshot(db);
+    const reviewAgain = collectionSetupForm(paused, setupSelection(paused), dryRun);
+    assert.match(reviewAgain, /data-setup-choice="paused:account:example_systems"><span>Example Systems<small>@example_systems · 已停用/);
+    assert.match(reviewAgain, /data-setup-choice="paused:repository:example\/compiler-kit"><span>/);
+    saveSetupDraft(db, 'paused', setupSelection(paused), dryRun);
+    applySetup(db, new URLSearchParams({ version: paused.version, setupDraft: 'paused' }));
+    assert(!configuredSources(db).accounts.includes('example_systems'));
+    assert(!configuredSources(db).releaseRepositories?.includes('example/compiler-kit'));
   } finally { db.close(); }
 });
 

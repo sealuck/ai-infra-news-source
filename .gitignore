@@ -17,6 +17,7 @@ auth.json
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.workbench.lock
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm

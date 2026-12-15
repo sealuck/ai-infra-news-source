@@ -8,7 +8,10 @@ import { root, transaction } from '../db/connection.js';
 import { hasAcceleratorKernelEvidence, paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
 import { arxivWatchEnabled, watchAuthorProfile, watchCatalog, type WatchCatalog } from './watch-settings.js';
 
-interface PaperTopic { id: string; enabled: boolean; terms: string[]; requiresAny?: string[]; artifact?: 'accelerator-kernel' }
+interface PaperTopic {
+  id: string; enabled: boolean; terms: string[]; requiresAny?: string[]; artifact?: 'accelerator-kernel';
+  references?: { id: string; title: string }[];
+}
 export const setupPaperTopic = 'research-interests';
 
 export interface PaperInterests {
@@ -58,8 +61,9 @@ export function loadPaperInterests(db?: DatabaseSync): PaperInterests {
     const topics = new Map(value.topics.map(topic => [topic.id, topic]));
     for (const row of db.prepare('SELECT topic_id, rules_json FROM paper_topic_setting ORDER BY rowid').all()) {
       const id = String(row.topic_id);
-      const { enabled, terms, requiresAny, artifact } = JSON.parse(String(row.rules_json)) as Omit<PaperTopic, 'id'>;
-      topics.set(id, { id, enabled, terms, requiresAny, ...(artifact === 'accelerator-kernel' ? { artifact } : {}) });
+      const { enabled, terms, requiresAny, artifact, references } = JSON.parse(String(row.rules_json)) as Omit<PaperTopic, 'id'>;
+      topics.set(id, { id, enabled, terms, requiresAny, ...(artifact === 'accelerator-kernel' ? { artifact } : {}),
+        ...(references?.length ? { references } : {}) });
     }
     value.topics = [...topics.values()];
     if (!value.topicRoots.includes(setupPaperTopic)
@@ -92,61 +96,164 @@ export function paperTopicRules(form: URLSearchParams) {
 
 type PaperTopicVerification = { policy: string; rules: string };
 
-export function paperTopicChange(db: DatabaseSync, form: URLSearchParams, expectedPolicy?: string) {
+function ruleChecks(current: PaperTopic | undefined, rules: Omit<PaperTopic, 'id'>) {
+  if (!rules.enabled) return [];
+  const context = rules.requiresAny ?? [];
+  const prior = current?.requiresAny ?? [];
+  // Contexts are alternatives, but an empty list removes the requirement entirely.
+  const recheckAll = !current?.enabled || current.artifact !== rules.artifact || (prior.length > 0 && !context.length);
+  const added = (terms: string[], previous: string[]) => {
+    const known = new Set(previous.map(folded));
+    return terms.filter(term => !known.has(folded(term)));
+  };
+  const keywords = recheckAll ? rules.terms : added(rules.terms, current.terms);
+  const checks = keywords.map(term => ({ label: term, terms: [term], context }));
+  if (!recheckAll && prior.length) for (const word of added(context, prior)) {
+    checks.push({ label: '语境 ' + word, terms: rules.terms, context: [word] });
+  }
+  return checks;
+}
+
+// Public exports and read-only audits can open a pre-migration database.
+export function hasPaperDirections(db: DatabaseSync) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='paper_direction_rule'").get());
+}
+
+// The first rule is also the permanent direction ID. Removing that rule must
+// leave its other groups, descendants and historical topic references intact.
+export function paperDirections(db: DatabaseSync, interests = loadPaperInterests(db)) {
+  const rows = new Map(db.prepare(hasPaperDirections(db)
+    ? `SELECT t.id, t.label, d.direction_id, d.removed FROM topic t LEFT JOIN paper_direction_rule d ON d.topic_id = t.id`
+    : 'SELECT id, label FROM topic').all().map(row => [String(row.id), row]));
+  const groups = new Map<string, { id: string; label: string; rules: PaperTopic[] }>();
+  for (const rule of interests.topics) {
+    const row = rows.get(rule.id);
+    // Disabled legacy settings used to mean deleted. A paused group has an explicit membership.
+    if (row?.removed || (!rule.enabled && !row?.direction_id)) continue;
+    const id = String(row?.direction_id ?? rule.id);
+    const direction = groups.get(id) ?? { id, label: String(rows.get(id)?.label ?? id), rules: [] };
+    direction.rules.push(rule);
+    groups.set(id, direction);
+  }
+  return [...groups.values()];
+}
+
+export function paperMergeSuggestions(directions: ReturnType<typeof paperDirections>) {
+  return directions.flatMap(source => {
+    const stem = source.label.replace(/[（(]\d+[）)]$/, '').trimEnd();
+    const target = stem !== source.label && directions.find(item => folded(item.label) === folded(stem));
+    return target ? [{ source, target }] : [];
+  });
+}
+
+export function storePaperRule(db: DatabaseSync, id: string, directionId: string, label: string | undefined,
+  rules: Omit<PaperTopic, 'id'>, removed = false) {
+  if (label) {
+    if (directionId === id) {
+      db.prepare("INSERT INTO topic (id,parent_id,label) VALUES (?, NULL,'研究兴趣') ON CONFLICT(id) DO NOTHING").run(setupPaperTopic);
+    }
+    db.prepare('INSERT INTO topic (id,parent_id,label) VALUES (?,?,?)').run(id, directionId === id ? setupPaperTopic : directionId, label);
+  }
+  db.prepare(`INSERT INTO paper_topic_setting VALUES (?, ?) ON CONFLICT (topic_id)
+    DO UPDATE SET rules_json = excluded.rules_json`).run(id, JSON.stringify(rules));
+  db.prepare(`INSERT INTO paper_direction_rule (topic_id, direction_id, removed) VALUES (?, ?, ?)
+    ON CONFLICT (topic_id) DO UPDATE SET removed = excluded.removed`).run(id, directionId, Number(removed));
+}
+
+export function paperTopicChange(db: DatabaseSync, form: URLSearchParams, expectedPolicy?: string, references?: PaperTopic['references']) {
   const interests = loadPaperInterests(db);
   if (expectedPolicy) assert(paperInterestHash(interests) === expectedPolicy, '论文规则已变化，请重新回测。');
   let id = form.get('id');
   let current = interests.topics.find(topic => topic.id === id);
-  assert(!form.has('id') || (current?.enabled && hash(current) === form.get('version')), '该方向已更新，请刷新后重试。');
+  const directions = paperDirections(db, interests);
+  const owner = directions.find(direction => direction.rules.some(rule => rule.id === id));
+  assert(!form.has('id') || (current && owner && hash(current) === form.get('version')), '该方向已更新，请刷新后重试。');
   const action = form.get('action');
-  assert(action === null || action === 'save' || action === 'remove', '无效的论文方向操作。');
-  if (action === 'remove') {
-    assert(current, '请选择要删除的论文方向。');
+  assert(action === null || ['save', 'remove', 'enable', 'disable'].includes(action), '无效的论文方向操作。');
+  assert(!(form.has('directionId') && form.has('id')), '已有关键词组不能转移方向。');
+  if (action === 'remove' || action === 'disable') {
+    assert(current && owner, '请选择要操作的关键词组。');
     const { id: target, ...rules } = current;
-    return { interests, id: target, rules: { ...rules, enabled: false }, checks: [] };
+    return { interests, id: target, directionId: owner.id, rules: { ...rules, enabled: false }, checks: [] };
   }
-  const parsedRules = paperTopicRules(form);
+  if (action === 'enable') assert(current && !current.enabled, '请选择已停用的关键词组。');
+  const parsedRules = action === 'enable' && current && !form.has('terms')
+    ? { enabled: true, terms: current.terms, requiresAny: current.requiresAny ?? [] } : paperTopicRules(form);
   let newLabel: string | undefined;
-  if (!id) {
+  let directionId = owner?.id;
+  if (form.has('directionId')) {
+    const direction = directions.find(item => item.id === form.get('directionId'));
+    assert(direction, '该论文方向已删除，请刷新后重试。');
+    directionId = direction.id;
+    newLabel = direction.label;
+  } else if (!id) {
     const label = form.get('label')?.trim();
     assert(label && label.length <= 36, '请填写方向名称，最多 36 个字符。');
     const labelKey = folded(label);
-    const named = db.prepare('SELECT id, parent_id, label FROM topic').all().filter(row => folded(String(row.label)) === labelKey);
-    const directions = interests.topics.filter(topic => named.some(row => row.id === topic.id));
-    assert(!directions.some(topic => topic.enabled) && directions.length <= 1, '已有同名方向。');
-    current = directions[0];
+    const named = db.prepare(hasPaperDirections(db)
+      ? `SELECT t.id, t.label FROM topic t LEFT JOIN paper_direction_rule d ON d.topic_id = t.id
+        WHERE d.direction_id IS NULL OR d.direction_id = t.id`
+      : 'SELECT id, label FROM topic').all().filter(row => folded(String(row.label)) === labelKey);
+    assert(!directions.some(item => folded(item.label) === labelKey) && named.length <= 1, '已有同名方向。');
+    current = interests.topics.find(topic => topic.id === named[0]?.id);
     id = current?.id ?? null;
     if (!id) {
-      assert(!named.some(row => row.parent_id === 'compiler'), '已有同名方向。');
+      assert(!named.length, '已有同名方向。');
       newLabel = label;
     }
   }
-  const rules = { ...parsedRules, ...(current?.artifact ? { artifact: current.artifact } : {}) };
+  const artifact = form.has('artifact') ? form.get('artifact') : current?.artifact;
+  assert(!artifact || artifact === 'accelerator-kernel', '未知的论文限制条件。');
+  const rules = { ...parsedRules, enabled: !owner || !!current?.enabled || action === 'enable',
+    ...(artifact ? { artifact: 'accelerator-kernel' as const } : {}),
+    ...(current?.references ? { references: current.references } : references?.length ? { references } : {}) };
   const ruleKey = paperTopicRuleKey(rules);
   if (!current?.enabled || paperTopicRuleKey(current) !== ruleKey) {
-    assert(!interests.topics.some(topic => topic.enabled && topic.id !== id && paperTopicRuleKey(topic) === ruleKey),
+    assert(!directions.some(item => item.rules.some(topic => topic.id !== id && paperTopicRuleKey(topic) === ruleKey)),
       '已有使用相同关键词和语境词的方向。');
   }
-  const checks = rules.terms.filter(term => !current?.terms.some(word => folded(word) === folded(term)))
-    .map(term => ({ label: term, terms: [term], context: rules.requiresAny }));
-  if (current) for (const context of rules.requiresAny) {
-    if (!current.requiresAny?.some(word => folded(word) === folded(context))) {
-      checks.push({ label: '语境 ' + context, terms: rules.terms, context: [context] });
-    }
-  }
-  return { interests, id, rules, checks, newLabel };
+  const checks = ruleChecks(current, rules);
+  return { interests, id, directionId, rules, checks, newLabel };
+}
+
+export function paperTopicProof(change: ReturnType<typeof paperTopicChange>): PaperTopicVerification {
+  const { id, directionId, newLabel, rules, interests } = change;
+  return { policy: paperInterestHash(interests),
+    rules: hash([id, directionId, newLabel, rules.enabled, paperTopicRuleKey(rules), rules.references]) };
 }
 
 export function savePaperTopic(db: DatabaseSync, form: URLSearchParams, verification?: PaperTopicVerification) {
   return transaction(db, () => {
-    const { id, rules, checks, newLabel } = paperTopicChange(db, form, verification?.policy);
-    assert(!checks.length || verification?.rules === paperTopicRuleKey(rules), '请先通过论文关键词验证。');
-    const target = id ?? 'compiler/custom-' + randomUUID();
-    if (newLabel) db.prepare("INSERT INTO topic (id, parent_id, label) VALUES (?, 'compiler', ?)").run(target, newLabel);
-    // Keep the topic ID for historical entries and to override bundled defaults on future starts.
-    db.prepare(`INSERT INTO paper_topic_setting VALUES (?, ?) ON CONFLICT (topic_id)
-      DO UPDATE SET rules_json = excluded.rules_json`).run(target, JSON.stringify(rules));
+    const change = paperTopicChange(db, form, verification?.policy);
+    const { id, directionId, rules, checks, newLabel } = change;
+    assert(!checks.length || verification?.rules === paperTopicProof(change).rules, '请先通过论文关键词验证。');
+    const target = id ?? (directionId ? directionId + '/rule-' : setupPaperTopic + '/custom-') + randomUUID();
+    storePaperRule(db, target, directionId ?? target, newLabel, rules, form.get('action') === 'remove');
     return target;
+  });
+}
+
+// Verify all proofs against the same policy before inserting any sibling group.
+export function addVerifiedGroups(db: DatabaseSync, groups: {
+  form: URLSearchParams; proof: PaperTopicVerification; references: PaperTopic['references'];
+}[]) {
+  return transaction(db, () => {
+    assert(groups.length, '请选择关键词组。');
+    const keys = new Set<string>();
+    const changes = groups.map(({ form, proof, references }) => {
+      const change = paperTopicChange(db, form, proof.policy, references);
+      assert(change.directionId && !change.id && change.rules.enabled && paperTopicProof(change).rules === proof.rules,
+        '该组关键词需要重新验证。');
+      const key = paperTopicRuleKey(change.rules);
+      assert(!keys.has(key), '不能重复添加同一组关键词。');
+      keys.add(key);
+      return { directionId: change.directionId, label: change.newLabel, rules: change.rules };
+    });
+    return changes.map(({ directionId, label, rules }) => {
+      const id = directionId + '/rule-' + randomUUID();
+      storePaperRule(db, id, directionId, label, rules);
+      return id;
+    });
   });
 }
 
@@ -185,10 +292,11 @@ export function resolvePaperTracking(interests = loadPaperInterests(), seed: Wat
   return { interests, authors: [...new Set(profiles.map(profile => profile.name))], authorProfiles: profiles, linkScopes };
 }
 
-export function matchPaperInterest(paper: { title: string; abstract: string }, interests = loadPaperInterests()) {
+export function matchPaperInterest(paper: { title: string; abstract: string },
+  interests: Pick<PaperInterests, 'enabled' | 'topics' | 'excludeTerms'> = loadPaperInterests()) {
   const unmatched = { topics: [] as string[], terms: [] as string[], score: 0, evidence: null };
   if (!interests.enabled) return { ...unmatched, eligible: true, reason: '论文兴趣范围限制已关闭' };
-  const excluded = rankPaperTerms(paperTextEvidence({ title: paper.title, abstract: '' }), interests.excludeTerms).terms[0];
+  const excluded = interests.excludeTerms.length && rankPaperTerms(paperTextEvidence({ title: paper.title, abstract: '' }), interests.excludeTerms).terms[0];
   if (excluded) return { ...unmatched, eligible: false, reason: '标题命中排除词：' + excluded };
   const evidence = paperTextEvidence(paper);
   const acceleratorKernel = interests.topics.some(topic => topic.enabled && topic.artifact)

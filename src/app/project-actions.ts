@@ -6,8 +6,8 @@ import { hash } from '../core/json.js';
 import { newsTitle } from '../core/news-title.js';
 import { changeLabel, labelEventIds, listLabels, renameEntryLabel } from './entries.js';
 import { eventLink } from './news-policy.js';
-import { assertPaperKeywordEvidence, comparePaperKeyword, verifyPaperTopic } from './paper-backtest.js';
-import { loadPaperInterests, paperTopicRules, savePaperTopic } from './paper-interests.js';
+import { assertPaperKeywordEvidence, keywordReplayStats, keywordReplayText, verifyPaperTopic } from './paper-backtest.js';
+import { loadPaperInterests, savePaperTopic } from './paper-interests.js';
 import { listTopics } from './queries.js';
 import { editableWatchTargets, saveWatchTarget, watchCatalog } from './watch-settings.js';
 
@@ -117,19 +117,20 @@ export function renameLabel(db: DatabaseSync, from: string, to: string): Project
 export async function backtestKeyword(db: DatabaseSync, word: string, direction: string,
   options: Parameters<typeof verifyPaperTopic>[2] = {}): Promise<ProjectChange> {
   const before = loadPaperInterests(db);
-  const labels = new Map(listTopics(db).map(topic => [String(topic.id), String(topic.label)]));
+  const labels = new Map(listTopics(db, true).map(topic => [String(topic.id), String(topic.label)]));
   const named = before.topics.filter(topic => direction === topic.id || folded(labels.get(topic.id) ?? '') === folded(direction));
   const matches = (named.length ? named : before.topics.filter(topic => folded(labels.get(topic.id) ?? '').includes(folded(direction))))
     .filter(topic => topic.enabled);
+  if (direction && matches.length > 1 && named.length === matches.length) {
+    assert.fail('该方向有多组关键词，请指定要修改的组 ID。' + matches.map(rule =>
+      rule.terms.join('、') + '（语境词 ' + (rule.requiresAny?.join('、') || '无') + '） ' + rule.id).join('；'));
+  }
   assert(matches.length === 1 && direction, '请指定唯一的论文方向名称或 ID。');
   const [topic] = matches;
   assert(!topic.terms.some(term => folded(term) === folded(word)), '「' + word + '」已经在该方向的关键词中。');
   const form = new URLSearchParams({ id: topic.id, version: hash(topic), terms: [...topic.terms, word].join('\n'),
     requiresAny: (topic.requiresAny ?? []).join('\n') });
-  const rules = paperTopicRules(form);
-  const after = { ...before, topics: before.topics.map(item => item.id === topic.id ? { id: item.id, ...rules } : item) };
   const evidence = await verifyPaperTopic(db, form, options);
-  const result = comparePaperKeyword(evidence.sample?.papers ?? [], before, after, topic.id);
   const label = labels.get(topic.id) ?? topic.id;
   const describeDates = (dates: string[]) => dates.length > 1 ? dates.at(-1) + ' 至 ' + dates[0] : dates[0] ?? '无';
   return {
@@ -137,11 +138,9 @@ export async function backtestKeyword(db: DatabaseSync, word: string, direction:
     applicable: Boolean(evidence.proof),
     details: [
       { text: '「' + label + '」新增关键词 ' + word },
-      { text: '本地回测 ' + (evidence.sample?.papers.length ?? 0) + ' 个论文版本。RSS 批次（UTC）'
+      { text: 'RSS 批次（UTC）'
         + describeDates(evidence.sample?.rssDates ?? []) + '，日报期次 ' + describeDates(evidence.sample?.manifestDates ?? []) + '。' },
-      { text: '新增方向命中 ' + result.hits.length + ' 个，其中新增兴趣范围命中 ' + result.newEligible
-        + ' 个。' },
-      ...evidence.results.map(check => ({ text: '标题或贡献句有 ' + check.samples.length + ' 篇独立论文支持。' })),
+      { text: keywordReplayText(keywordReplayStats(evidence)) },
       { text: evidence.proof ? '关键词验证通过。候选论文仍需按实际贡献复核。' : '关键词验证未通过，无法应用。' },
       ...(evidence.incomplete ? [{ text: '部分历史检索未完成。' }] : []),
       ...evidence.results.flatMap(check => check.samples.slice(0, 6).map(paper => ({

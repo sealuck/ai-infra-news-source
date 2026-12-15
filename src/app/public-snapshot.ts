@@ -6,6 +6,7 @@ import { publicSourceUrl } from './public-feed.js';
 import { paperAwardsForEvidence, paperAwardsFromByline, storedPaperAuthorEvidence, verifiedPaperAwards } from './paper-credits.js';
 import { readPaperReading } from './paper-reading.js';
 import { paperMetadata } from '../core/paper.js';
+import { hasPaperDirections } from './paper-interests.js';
 
 export function publicSnapshot(path: string, from: string, through: string, { includeArchives = true, includeLabels }: {
   includeArchives?: boolean; includeLabels?: boolean;
@@ -42,11 +43,19 @@ export function publicSnapshot(path: string, from: string, through: string, { in
           SELECT t.id, t.parent_id, t.label FROM topic t JOIN event_revision r ON r.primary_topic_id = t.id WHERE r.id${inSet}
           UNION SELECT t.id, t.parent_id, t.label FROM topic t JOIN used child ON child.parent_id = t.id
         ) SELECT * FROM used ORDER BY length(id)`, revisionIds));
+      // Only the public topic hierarchy is needed, never settings or whether
+      // a particular rule is still active. Older read-only sources predate it.
+      if (hasPaperDirections(source)) {
+        const ids = JSON.stringify(snapshot.prepare('SELECT id FROM topic').all().map(row => row.id));
+        insertRows('paper_direction_rule', select(`SELECT topic_id, direction_id, 0 AS removed
+          FROM paper_direction_rule WHERE topic_id <> direction_id AND topic_id${inSet}`, ids));
+      }
       insertRows('event', select('SELECT * FROM event WHERE id' + inSet, eventIds));
       const revisions = select(`SELECT id, event_id, revision_key,
         CASE WHEN previous_revision_id${inSet} THEN previous_revision_id END AS previous_revision_id,
         primary_topic_id, title, summary_json, reason_to_read, published_json, public_date
-        FROM event_revision WHERE id${inSet} ORDER BY rowid`, revisionIds, revisionIds);
+        FROM event_revision WHERE id${inSet}
+        ORDER BY CASE WHEN event_id LIKE 'arxiv:%' THEN CAST(substr(revision_key, 2) AS INTEGER) END, rowid`, revisionIds, revisionIds);
       const readings = select('SELECT revision_id, evidence_json, NULL AS retry_after_utc, NULL AS last_error FROM paper_reading WHERE revision_id' + inSet, revisionIds);
       const awards = verifiedPaperAwards(source);
       for (const revision of revisions) {
@@ -68,6 +77,11 @@ export function publicSnapshot(path: string, from: string, through: string, { in
           authorAwards: [...(Array.isArray(summary.authorAwards) ? summary.authorAwards : []), ...authorAwards] });
       }
       insertRows('event_revision', revisions);
+      if (source.prepare("SELECT 1 FROM sqlite_schema WHERE name='entry_figure'").get()) {
+        const figures = select('SELECT revision_id, source_url, image_url, description, digest, format, width, height, bytes FROM entry_figure WHERE revision_id' + inSet, revisionIds);
+        insertRows('entry_figure', figures.filter(f => publicSourceUrl(String(f.source_url)) === f.source_url
+          && publicSourceUrl(String(f.image_url)) === f.image_url && /^[a-f0-9]{64}$/.test(String(f.digest))));
+      }
       const review = snapshot.prepare('INSERT INTO review_item (id, revision_id) VALUES (?, ?)');
       for (const revision of revisions) review.run(revision.id, revision.id);
       const markArchived = snapshot.prepare("UPDATE review_item SET state = 'archived', state_version = 1 WHERE id = ?");

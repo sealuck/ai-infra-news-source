@@ -2,16 +2,18 @@
 
 下载与系统架构相符的 Node.js 24，版本从 24.14.1 起。SQLite 随 Node.js 提供。安装后运行 `node --version` 确认终端能找到 Node。 [Node.js 下载](https://nodejs.org/)
 
-解压 `ai-infra-workbench-0.1.2.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
+解压 `ai-infra-workbench-0.1.3.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
 
-安装包包含工作台、运行依赖、历年论文奖项目录及公司署名高亮规则。包内 `workbench-release.json` 记录奖项目录的覆盖范围及配置文件的 SHA-256 校验值。
+安装包包含工作台、运行依赖、Windows 日报脚本、历年论文奖项目录及公司署名高亮规则。包内 `workbench-release.json` 记录奖项目录的覆盖范围及配置文件的 SHA-256 校验值。
+
+每月首次启动时工作台会在后台检查公共奖项库。可在「采集设置 → 论文奖项」关闭检查或手动更新，也可在解压目录运行 `npm run awards:update`。升级时如有本地补充，请一并迁移 `var/overrides/`。
 
 | 系统 | 启动 |
 | --- | --- |
 | Windows | 双击解压目录中的 `install.cmd`。也可以在这个目录执行 `.\install.cmd`。 |
 | Linux | 在解压目录执行 `sh ./install.sh`。 |
 
-第一次启动时，安装脚本显示推荐端口。按回车采用推荐值，也可输入其他端口。脚本会检查占用情况，保存确认的端口，并打印固定入口。保持终端运行，按 Ctrl+C 关闭。安装包可以离线解压并启动，默认会使用 `var/news.sqlite`。
+第一次启动时，安装脚本显示推荐端口。按回车采用推荐值，也可输入其他端口。脚本会检查占用情况，将确认的端口和数据库路径保存到 `var/workbench-launch.json`，并打印固定入口。保持终端运行，按 Ctrl+C 关闭。安装包可以离线解压并启动，全新安装默认使用 `var/news.sqlite`。
 
 Windows 首次完成设置后会创建桌面快捷方式「AI Infra 工作台」。双击快捷方式，或在 PowerShell 中运行 `.\install.cmd --open`，可以后台启动工作台并打开浏览器。同一个工作台已运行时会直接打开。Linux 可运行 `sh ./install.sh --open`。
 
@@ -21,13 +23,14 @@ Windows 可运行 `.\install.cmd --check`，Linux 可运行 `sh ./install.sh --c
 
 ## 本地数据和模型
 
-- 新安装的数据库从空白开始。升级时先关闭旧工作台，备份数据库，再将新版解压到新目录并在启动时用 `--db` 指向原数据库。如果自定义过奖项目录或高亮规则，先备份原配置，再与新版配置合并。
+- 新安装的数据库从空白开始。升级时先关闭旧工作台，备份数据库，再将新版解压到新目录。在安装命令后加 `--choose-port --db "旧库的完整路径"`，确认端口后保存此路径。如果自定义过奖项目录或高亮规则，先备份原配置，再与新版配置合并。
+- 运行 `node dist/src/bin/news.js workbench-location` 可查看日报和工作台使用的数据库及端口。没有保存启动配置、目录中只有旧版 `var/review-preview/nov23.sqlite` 时会沿用旧库。两份库同时存在且未指定路径，或已保存的库找不到时，启动器会提示确认路径。
 - 工作台的采集设置会保存到本机。联网采集需要能访问对应来源。使用资讯助手时，在「采集设置 → 模型后端」配置 Codex、DeepSeek 或兼容 API。选择 Codex 时需要本机已安装并登录 Codex CLI。
 - 使用 DeepSeek Coding Plan 时，选择「OpenAI 兼容服务」，填入套餐提供的 Base URL、模型和密钥。 [模型后端配置](deployment.md#选择日报评估模型)
 - 给新奖项核对作者或启用信源扩展的 OpenAlex 在线验证时，可将 `.env.example` 复制为 `.env`，再设置 `OPENALEX_API_KEY`。展示随包奖项可直接使用本地数据。 [环境变量模板](../.env.example) · [OpenAlex API 设置](https://openalex.org/settings/api)
 - 模型设置保存在数据库旁边的 `*.model-settings.json`。该文件可能含密钥，请留在本机。
 
-启动后可在工作台添加关注对象、仓库或论文方向。 [工作台使用指南](workbench.md)
+启动后可在工作台添加关注对象、仓库或论文方向。Windows 可双击 `run-daily-news.cmd` 生成日报，安装版直接使用预编译文件。 [工作台使用指南](workbench.md) · [运行日报](news-processing.md#手动运行日报)
 
 ## 从源码构建
 

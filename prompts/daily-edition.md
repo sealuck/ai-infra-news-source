@@ -16,6 +16,8 @@ Agent 负责预筛选之后的内容价值判断、中文总结、排序，以�
 
 研究者引用转发或贴出文章并加上技术评论时，用一句话写清他引用了谁的哪篇文章或帖子、原内容讨论什么，再概括他补充的判断、实现细节或实验观察。原文作者的结论和评论者的观点要分别归属。用评论帖作为首选来源，正文若讨论帖内文章，可在 researchLinks 填写提供的文章链接和简短标题。只有原链接而缺少正文时，按评论中可核实的内容写。纯转发与只有附和的评论不入选。
 
+遇到回复，包括简短祝贺、点赞或表情，先读同组中 `replyTo` 指向的原帖，无论原帖发表于何时。分别判断原帖和回复的价值。若报道的是原帖中的发布，以原帖为主证据，用原作者和原发布时间确定署名与归期。若新信息来自评论者的技术补充，以评论为主证据，明确交代原帖背景。对早于当期窗口的原帖，确认以前未报道且仍值得补充后，按原日期收录。原帖未核实时注明采集缺口，不从祝贺内容推断原帖结论。
+
 新评估 JSON 使用 schemaVersion 2，包含 manifestHash、规则哈希和有序的 entries。每条填写清单里的 primary 证据 ID、references 证据 ID 数组、eventKind（paper、release 或 technical_update）、topicId、title、reasonToRead 和 summary。primary 通常用最早有明确时间的一手证据，论文使用对应 arXiv 版本，重点在作者技术评论时用该评论帖。可用 eventId 对齐已有成果标识。
 
 summary.digest 是列表页的完整短评，第一句直接写技术变化。发布时间由证据元数据展示，正文只在时间顺序对理解变更有帮助时提及时间。普通资讯关联直接涉及的项目。论文可选填 summary.projects，仅填写论文直接发布或实质推进、且有配套 GitHub 仓库证据的项目，仓库须纳入 references。论文方法缩写、基线和依赖项目保留在正文。summary.background.authors 和 summary.background.affiliations 填作者与单位。常规论文资讯以题录、摘要和可核实的简要结论为主。深度评读、Kimi 预读和中文译文按需处理，再按 entry-review.md 核对署名、代表作、方案、实验条件与出处。提交 publish-daily 后保留两份 JSON，重试使用同一对文件。
@@ -23,4 +25,8 @@ summary.digest 是列表页的完整短评，第一句直接写技术变化。�
 
 面向用户发布的每条资讯必须有中文标题和中文短评，说明问题、变化、意义与证据边界。采集清单只供后台审阅。过滤自动构建、CI、重构、普通修复和无实质新增的帖子，重要发布按事件合并多来源。
 
-论文一律按条目评读标准完成摘要翻译和署名核验，深读仍按需。按论文原始版本在 summary.abstractTranslation 填写完整中文译文。summary.authorBackground 写出版前的代表作或项目，标明个人或团队角色、年份及其与本论文的关联。第一作者的资料较少时，继续查可确认的导师、技术指导者、共同作者和课题组的早期工作。summary.researchLinks 填写附名称的第一方出处。署名单位填写在 summary.background.affiliations。problem、contributions、approach、results 都要填写，结果条件缺失时写明证据范围。普通资讯的 abstractTranslation 和 researchLinks 可用空字符串与空数组。
+论文一律按条目评读标准完成摘要翻译和署名核验，深读仍按需。按论文原始版本在 summary.abstractTranslation 填写完整中文译文。summary.authorBackground 写出版前的代表作或项目，标明个人或团队角色、年份及其与本论文的关联。第一作者的资料较少时，继续查可确认的导师、技术指导者、共同作者和课题组的早期工作。problem、contributions、approach、results 都要填写，结果条件缺失时写明证据范围。普通资讯的 abstractTranslation 和 researchLinks 可用空字符串与空数组。
+
+每篇 arXiv 论文的 summary.researchLinks 都要包含与 primary 编号和版本完全相同的原文或题录，标为“本文署名”或“本篇题录”。优先采用该条 paperByline 的原文链接，缺少时保留该条带版本的题录链接。summary.background.affiliations 只填在本版原文中核实的机构。未核实时填空数组，并在 summary.authorBackground 中说明“署名机构待核实”。即使两篇作者重合，也不要借用同批其他论文的署名、单位、主页或代码。
+
+代表作、奖项、作者主页和版本对照在 summary.researchLinks 分别标明用途。引用同批另一篇论文作为作者前期工作时，先核对共同署名和作者身份，注明“作者背景”。同篇旧版可以标为“首版”或“版本对照”。这些链接都不能代替本篇署名来源。

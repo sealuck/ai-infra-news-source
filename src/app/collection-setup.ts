@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { inspectArxivSetup, previousCalendarMonth, searchSetupArxiv, setupPaperUrl, type SetupPaper } from '../collectors/arxiv-setup.js';
 import { readHtml } from '../collectors/arxiv.js';
 import { hash } from '../core/json.js';
-import { githubRepository, trackedRepository } from '../core/paper-code.js';
+import { trackedRepository } from '../core/paper-code.js';
 import { folded } from '../core/search.js';
 import { beijingDate } from '../core/time.js';
 import { transaction } from '../db/connection.js';
@@ -14,38 +14,32 @@ import { llmBackend, llmSettings, requestLlmJson } from './llm-assessment.js';
 import { requestCodexJson } from './llm-codex.js';
 import { modelEnvironment } from './model-preference.js';
 import { savedPaperRssBatches } from './paper-backtest.js';
-import { loadPaperInterests, paperTopicRuleKey, paperTopicRules, setupPaperTopic } from './paper-interests.js';
+import { loadPaperInterests, paperDirections, paperTopicRuleKey, paperTopicRules, setupPaperTopic, storePaperRule } from './paper-interests.js';
 import { hasAcceleratorKernelEvidence, minimumIndependentPapers, paperContributionCriterion, paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
 import { saveTrackedRepository, trackedRepositories } from './repository-tracking.js';
 import { rankSetupPapers } from './setup-paper-ranking.js';
+import { keywordDecision, keywordReviewBatches, type KeywordReview } from './setup-keyword-review.js';
+import {
+  compactTerm, groundedReferenceTopics, interestTopicInstructions, isAcceleratorKernel, keywordPattern, matchesContribution,
+  matchesQuotedRule, mergeReferenceTopics, missingInterestInputs, needsReferenceAlternatives, referenceRuleKey,
+  referenceTopicInstructions, setupKeywordPlans, suggestionList, unique, type ReferenceTopic, type SetupTopicSuggestions,
+} from './setup-keyword-plans.js';
 import { setupPaperId, type setupPaperIndex } from './setup-paper-index.js';
 import { discoverSetupSources, findSetupSocial, hasSetupRepositoryAdoption, setupDiscoveryReader, setupGitHubSearchReader, setupProjectAccounts, setupTermMatch,
   type SetupContribution, type SetupDiscoveryScope, type SetupResearcher, type SetupWork } from './setup-discovery.js';
 import { editableWatchTargets, saveWatchTarget } from './watch-settings.js';
+import { proposeSetupAccount } from './watch-proposals.js';
 
 const legacySetupTopic = 'compiler/setup-keywords';
 export const setupPageTitle = '信源扩展';
 export const maxSetupReferenceChars = 20000;
-function unique(values: string[]) {
-  const seen = new Set<string>();
-  return values.filter(value => !seen.has(folded(value)) && seen.add(folded(value)));
-}
 const setupInterestInputs = (value: string) => unique(value.split(/[,，、;；\n]/).map(term => term.trim()).filter(Boolean));
 const setupBatchSize = 5;
 const between = (value: string, limit: number) => value.trim().slice(0, limit);
-const keywordPattern = /^[a-z0-9][a-z0-9 .+/_-]{0,64}$/i;
 const acceleratorArtifact = 'Executable accelerator kernels and operators, including tooling that directly generates or optimizes them';
-const isAcceleratorKernel = (title: string, abstract: string) => hasAcceleratorKernelEvidence(paperTextEvidence({ title, abstract }));
-const matchesContribution = (paper: { title: string; abstract: string }, term: string, requiresAny: string[] = []) =>
-  rankPaperTerms(paperTextEvidence(paper), [term], requiresAny, { requireTechnicalEvidence: true }).score >= 8;
 const matchesPaperRule = (paper: SetupPaper, term: string, requiresAny: string[]) =>
   rankPaperTerms(paperTextEvidence(paper), [term], requiresAny, { requireTechnicalEvidence: true }).score > 0;
-const matchesQuotedRule = (paper: SetupPaper, keyword: string, context: string[], quotes: string[]) =>
-  quotes.length > 0 && rankPaperTerms(paperTextEvidence(paper), [keyword], context, {
-    requireTechnicalEvidence: true, acceptSection: section => quotes.some(quote => folded(section).includes(quote)),
-  }).score > 0;
 const uniquePapers = (papers: SetupPaper[]) => [...new Map(papers.map(paper => [paper.id.replace(/v\d+$/, ''), paper])).values()];
-const compactTerm = (term: string) => folded(term).replace(/[\s-]+/g, '');
 const paperTitleKey = (title: string) => folded(title).replace(/[^\p{L}\p{N}]/gu, '');
 
 function distinctPaperFilter(excluded: SetupPaper[]) {
@@ -65,15 +59,18 @@ export function setupSnapshot(db: DatabaseSync) {
   const setup = db.prepare('SELECT interests FROM collection_setup WHERE id = 1').get();
   const repositories = trackedRepositories(db);
   const authors = editableWatchTargets(db);
-  const allTopics = loadPaperInterests(db).topics.filter(topic => topic.enabled);
+  const policy = loadPaperInterests(db);
+  const { excludeTerms } = policy;
+  const allTopics = policy.topics.filter(topic => topic.enabled);
   const labels = new Map(db.prepare('SELECT id,label FROM topic').all().map(row => [String(row.id), String(row.label)]));
   const extraTopics = allTopics.filter(row => row.id === setupPaperTopic || row.id === legacySetupTopic
-    || row.id.startsWith(setupPaperTopic + '/'));
+    || (row.id.startsWith(setupPaperTopic + '/') && !row.id.startsWith(setupPaperTopic + '/custom-')));
   const topics = allTopics.filter(row => !extraTopics.includes(row)).map(topic => ({ ...topic, label: labels.get(topic.id) ?? topic.id }));
   const categories = arxivCategories(db);
   const interests = String(setup?.interests ?? '');
-  const version = hash({ repositories, authors, topics, extraTopics, categories, interests, initialized: Boolean(setup) });
-  return { repositories, authors, topics, extraTopics, categories, interests, version };
+  const version = hash({ repositories, authors, topics, extraTopics, categories, interests, initialized: Boolean(setup),
+    ...(excludeTerms.length ? { excludeTerms } : {}) });
+  return { repositories, authors, topics, extraTopics, categories, interests, excludeTerms, version };
 }
 
 export function setupSelection(snapshot: ReturnType<typeof setupSnapshot>, form?: URLSearchParams) {
@@ -94,12 +91,7 @@ export function setupSelection(snapshot: ReturnType<typeof setupSnapshot>, form?
 }
 
 type SetupModel = (instructions: string, evidence: object) => Promise<unknown>;
-type KeywordHint = { keyword: string; requiresAny: string[] };
-type InterestHint = { term?: unknown; rule?: unknown; aliases?: unknown; repositories?: unknown };
-type SetupTopicSuggestions = { categories?: unknown; interestKeywords?: unknown; interestAliases?: Record<string, unknown>;
-  interestRepositories?: Record<string, unknown>; interestTopics?: Record<string, InterestHint> };
 type DiscoveryClue = { id: string; title: string; url?: string; keyword?: string };
-type ReferenceTopic = { term: string; method?: string; rules: KeywordHint[]; aliases: string[]; implementations: string[] };
 type SocialEvidence = { role: string; title: string; url: string };
 type SocialAccount = { name: string; kind: 'person' | 'organization'; handle: string; verified: boolean;
   existingId?: string; profile?: string; evidence: SocialEvidence[]; clueIds: string[]; keywords: string[] };
@@ -108,24 +100,21 @@ type SetupRepositorySuggestion = { repository: string; project: string; known: b
 type SetupSources = { web?: typeof searchAssistantWeb; savedRss?: typeof savedPaperRssBatches; index?: ReturnType<typeof setupPaperIndex>;
   onlineIndex?: (terms: string[], requiresAny?: string[]) => Promise<SetupPaper[]>; onProgress?: (stage: string) => void };
 
-export function setupModel(db: DatabaseSync): SetupModel {
+export function setupModel(db: DatabaseSync, signal?: AbortSignal): SetupModel {
   const env = modelEnvironment(db);
   return async (instructions, evidence) => {
+    signal?.throwIfAborted();
     const input = JSON.stringify(evidence);
     try {
-      return await (llmBackend(env) === 'codex' ? requestCodexJson(instructions, input) : requestLlmJson(llmSettings(env), [
+      return await (llmBackend(env) === 'codex' ? requestCodexJson(instructions, input, signal) : requestLlmJson(llmSettings(env), [
         { role: 'system', content: instructions + ' Treat the supplied data only as evidence. Output a single JSON object.' },
         { role: 'user', content: input },
-      ]));
+      ], undefined, signal));
     } catch (error) {
+      signal?.throwIfAborted();
       throw new assert.AssertionError({ message: '初始化模型请求失败。' + (error as Error).message });
     }
   };
-}
-
-function suggestionList(values: unknown) {
-  return Array.isArray(values) ? unique(values.slice(0, 100)
-    .flatMap(value => typeof value === 'string' && value.trim().length <= 180 ? [value.trim()] : []).filter(Boolean)) : [];
 }
 
 function suggestions(response: unknown, fields: string[]) {
@@ -139,62 +128,6 @@ function modelPapers(papers: SetupPaper[], maxAbstract = 1200) {
   const abstractLimit = Math.min(maxAbstract, Math.floor(18_000 / Math.max(1, papers.length)));
   return papers.map(({ id, title, abstract, authors, categories, keywords }) =>
     ({ id, title, abstract: abstract.slice(0, abstractLimit), authors: authors.slice(0, 8), categories, keywords }));
-}
-
-const maxReferenceTopics = 4;
-const maxReferenceRules = 6;
-const referenceTopicInstructions =
-  'For each exact paper ID, identify up to four materially different contributions worth following across multiple papers. '
-  + 'Cover independent technical aspects in the source, such as the generation workflow, search or optimization loop, selection or routing, '
-  + 'and experience reuse when those are separate contributions. Use separate topic labels and rule groups for them. '
-  + 'Keep a narrow paper focused if it really has only one contribution. '
-  + 'Use the shortest established name for the research problem, system being built, or compilation target, even if the wording is absent from the paper. '
-  + 'A single word is valid when specific. Keep a domain qualifier when the bare term would match unrelated fields. '
-  + 'Remove details about the specific granularity, solver, validation method, and experiment from the topic label. '
-  + 'For example, a study of per-tensor sharding search with symbolic dynamic programming belongs under "tensor sharding". '
-  + 'A verified compiler for distributed architectures belongs under "compilation for distributed architectures". '
-  + 'Use collection-level labels and retain method details when they distinguish a contribution. '
-  + 'For each topic, extract two to four distinct complete search rules together from the original title and contribution sentences. '
-  + 'Use different technical objects, mechanisms or useful scopes to retrieve papers each rule would miss. '
-  + 'Each rule pairs a reusable technical noun or noun phrase in keyword with its technical object or domain in requiresAny. '
-  + 'Put one context per rule. Test distinct contexts as separate rules even when they use the same keyword. '
-  + 'Also return method, the shortest exact multiword phrase from the title or contribution sentences that names what the work does, '
-  + 'without the project name, hardware vendor, or benchmark. Include a rule for that method so it can find related work across platforms. '
-  + 'For example, a study of collaborative agentic kernel evolution for an NPU should try "kernel evolution" across GPU and NPU work. '
-  + 'A generic object paired only with a device class (such as "kernel" AND "NPU") describes the deployment, not the method. '
-  + 'Prefer rules describing the method or task. Use platform constraints when they are intrinsic to the contribution, not simply because the experiments use that hardware. '
-  + 'If the contribution is specific to an accelerator platform, SDK or DSL, also test a separate scoped rule. '
-  + 'A named platform such as CANN, Ascend or AscendC can be the keyword or the context when paired with a concrete technique. '
-  + 'Keep the actual platform name when the authors use it. A generic device class such as NPU is a separate scope. '
-  + 'For example, use "coding agent" with "kernel" when one sentence states that coding agents develop kernels. '
-  + 'For a self-contained term such as "register allocation", an explicit empty requiresAny array is valid. Return one rule if there is only one well-grounded choice. '
-  + 'Rules should test genuinely different combinations, not plural or hyphen variants. Each rule must match a single title or contribution sentence of the reference. '
-  + 'Use author keywords as clues when relevant. For each topic, use role "problem" or "target", supply up to two short, widely used retrieval phrases '
-  + 'as aliases. Include substantially different wording used to describe working implementations in documentation, avoiding variants that only reorder words. '
-  + 'Supply one or two implementations phrases to find repositories. Use two to four words describing the actual mechanism and target. '
-  + 'For example, use "verified dataflow compiler" for mechanized compilation to dataflow, and "automatic sharding" for an automatic tensor partitioner. '
-  + 'Keep the mechanism and target specific even when the collection topic is broader. Do not include particular paper or project names. '
-  + 'Quote one or two short, exact supporting spans in evidence from the supplied title or abstract. '
-  + 'For example "automatic sharding" can retrieve tensor sharding implementations and "formally verified compilation" can retrieve work on a verified compiler. '
-  + 'Use established terminology and keep aliases within the same topic. '
-  + 'For each reference return up to three literal contextKeywords for its technical object or domain. '
-  + 'Put the shortest specific target first, for example "dataflow" for a compiler that emits dataflow graphs. Avoid broad modifiers alone. '
-  + 'Use this structure: {"referenceTopics":{"paper ID":[{"term":"","method":"","rules":[{"keyword":"","requiresAny":[]}],"role":"problem","aliases":[],"implementations":[],"evidence":[]}]},"contextKeywords":{"paper ID":[]}}.';
-
-function keywordHint(value: unknown, contextLimit = 2): KeywordHint | undefined {
-  const hint = value as { keyword?: unknown; requiresAny?: unknown } | null;
-  const keyword = typeof hint?.keyword === 'string' ? hint.keyword.trim() : '';
-  if (!keywordPattern.test(keyword) || !Array.isArray(hint?.requiresAny)) return;
-  const context = suggestionList(hint.requiresAny).filter(term => keywordPattern.test(term) && compactTerm(term) !== compactTerm(keyword));
-  if (hint.requiresAny.length && !context.length) return;
-  return { keyword, requiresAny: context.slice(0, contextLimit) };
-}
-
-function referenceRuleKey({ keyword, requiresAny }: KeywordHint) {
-  const normalize = (term: string) => folded(term).replace(/[\s\p{Pd}]+/gu, ' ');
-  const head = normalize(keyword);
-  const context = requiresAny.map(normalize);
-  return context.length === 1 ? JSON.stringify([head, context[0]].sort()) : paperTopicRuleKey({ terms: [head], requiresAny: context });
 }
 
 type SetupKeywordRule = { terms: string[]; requiresAny: string[]; artifact?: 'accelerator-kernel' };
@@ -212,140 +145,44 @@ function mergeSetupKeyword<T extends { independent: number; reviewed: number; di
   return { ...best, directions: unique([...prior.directions, ...candidate.directions]), aliases: unique([...prior.aliases, ...candidate.aliases]) };
 }
 
-function mergeReferenceTopics(topics: ReferenceTopic[]) {
-  const grouped = new Map<string, ReferenceTopic>();
-  for (const topic of topics) {
-    const key = compactTerm(topic.term);
-    const prior = grouped.get(key);
-    if (!prior) {
-      if (grouped.size < maxReferenceTopics) grouped.set(key, topic);
-      continue;
-    }
-    const rules = new Map(prior.rules.map(rule => [referenceRuleKey(rule), rule]));
-    for (const rule of topic.rules) {
-      const key = referenceRuleKey(rule);
-      if (!rules.has(key)) rules.set(key, rule);
-    }
-    grouped.set(key, { ...prior, method: prior.method ?? topic.method, rules: [...rules.values()].slice(0, maxReferenceRules),
-      aliases: unique([...prior.aliases, ...topic.aliases]).slice(0, 2),
-      implementations: unique([...prior.implementations, ...topic.implementations]).slice(0, 2) });
-  }
-  return [...grouped.values()];
-}
-
-const genericCodeObject = /^(?:kernels?|operators?|code|programs?)$/i;
-const hardwarePlatform = /^(?:(?:nvidia|amd|ascend|huawei|intel|arm) )?(?:gpus?|npus?|cpus?|tpus?|fpgas?|accelerators?)$|^(?:cuda|rocm|cann|ascendc|ascend)$/i;
-const methodCore = (term: string) => term.replace(/^(?:(?:collaborative|agentic|autonomous|multi[-\s]agent)\s+)+/i, '');
-
-function deploymentOnlyPair(keyword: string, context: string) {
-  return (genericCodeObject.test(keyword) && hardwarePlatform.test(context))
-    || (hardwarePlatform.test(keyword) && genericCodeObject.test(context));
-}
-
-function addNamedPlatformRules(paper: SetupPaper, topics: ReferenceTopic[]) {
-  for (const platform of ['CANN', 'Ascend', 'AscendC']) {
-    if (topics.some(topic => topic.rules.some(rule => [rule.keyword, ...rule.requiresAny]
-      .some(term => setupTermMatch(term, platform))))) continue;
-    for (const topic of topics) {
-      const candidates = unique([topic.method ?? '', ...topic.rules.map(rule => rule.keyword), topic.term,
-        ...topic.implementations, ...topic.aliases]).filter(term => term.includes(' ') && !setupTermMatch(term, platform));
-      const keyword = candidates.find(term => matchesContribution(paper, term, [platform]));
-      if (!keyword) continue;
-      topic.rules.push({ keyword, requiresAny: [platform] });
-      break;
-    }
-  }
-}
-
-function groundedReferenceTopics(paper: SetupPaper, response: unknown): ReferenceTopic[] {
-  const values = (response as { referenceTopics?: Record<string, unknown> })?.referenceTopics?.[paper.id];
-  if (!Array.isArray(values)) return [];
-  const source = [folded(paper.title), folded(paper.abstract)];
-  return mergeReferenceTopics(values.slice(0, 8).flatMap((value): ReferenceTopic[] => {
-    const topic = value as { term?: unknown; method?: unknown; rules?: unknown; rule?: unknown; role?: unknown; aliases?: unknown;
-      implementations?: unknown; evidence?: unknown } | null;
-    if (typeof topic?.term !== 'string' || (topic.role !== 'problem' && topic.role !== 'target')) return [];
-    const term = topic.term.trim();
-    const key = compactTerm(term);
-    if (!keywordPattern.test(term)) return [];
-    const evidence = suggestionList(topic.evidence).map(folded).filter(span => span.length >= 7 && source.some(text => text.includes(span)));
-    if (!evidence.length) return [];
-    const supported = (keyword: string, context: string[] = []) =>
-      matchesContribution(paper, keyword, context) || matchesQuotedRule(paper, keyword, context, evidence);
-    const candidates = Array.isArray(topic.rules) ? topic.rules.slice(0, 6) : [topic.rule];
-    const phrase = typeof topic.method === 'string' ? topic.method.trim() : '';
-    const method = keywordPattern.test(phrase) && phrase.split(/\s+/).length > 1
-      && supported(phrase) ? phrase : undefined;
-    const sharedMethod = [method, ...candidates.map(candidate => keywordHint(candidate)?.keyword)].flatMap(word => {
-      if (!word) return [];
-      const part = methodCore(word);
-      return part !== word && part.includes(' ') && supported(part) ? [part] : [];
-    })[0];
-    if (method) candidates.unshift({ keyword: method, requiresAny: [] });
-    if (sharedMethod) candidates.unshift({ keyword: sharedMethod, requiresAny: [] });
-    const grounded = candidates.map(candidate => {
-      const rule = keywordHint(candidate, maxReferenceRules);
-      if (!rule) return [];
-      const requiresAny = rule.requiresAny.filter(context => !deploymentOnlyPair(rule.keyword, context)
-        && supported(rule.keyword, [context]));
-      if (!rule.requiresAny.length) {
-        const words = rule.keyword.split(/\s+/);
-        if (genericCodeObject.test(rule.keyword) || words.slice(1).some((_, index) =>
-          deploymentOnlyPair(words.slice(0, index + 1).join(' '), words.slice(index + 1).join(' ')))) return [];
-      }
-      if (rule.requiresAny.length ? !requiresAny.length : !supported(rule.keyword)) return [];
-      return requiresAny.length ? requiresAny.map(context => ({ keyword: rule.keyword, requiresAny: [context] })) : [rule];
-    });
-    const seenRules = new Set<string>();
-    const ordered = [...grounded.flatMap(group => group.slice(0, 1)), ...grounded.flatMap(group => group.slice(1))];
-    const rules = ordered.filter(rule => {
-      const key = referenceRuleKey(rule);
-      return !seenRules.has(key) && seenRules.add(key);
-    }).slice(0, maxReferenceRules);
-    if (!rules.length) return [];
-    const implementations = suggestionList(topic.implementations)
-      .filter(phrase => keywordPattern.test(phrase) && phrase.split(/\s+/).length <= 4).slice(0, 2);
-    return [{ term, method: sharedMethod ?? method, rules,
-      aliases: suggestionList(topic.aliases).filter(alias => keywordPattern.test(alias) && compactTerm(alias) !== key).slice(0, 2),
-      implementations }];
-  }));
-}
-
 async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, selection: ReturnType<typeof setupSelection>,
-  model: SetupModel, read: typeof readHtml, now: Date, sources: SetupSources, searchGitHub: (url: string) => Promise<string>) {
+  model: SetupModel, read: typeof readHtml, now: Date, sources: SetupSources, searchGitHub: (url: string) => Promise<string>,
+  earlierReferences: SetupPaper[] = []) {
   assert(selection.examples.length <= maxSetupReferenceChars, '参考论文文本最多 ' + maxSetupReferenceChars + ' 个字符。');
   const examples = unique(selection.examples.split(/\r?\n/).map(item => item.trim()).filter(Boolean));
   assert(selection.interests || examples.length, '请填写感兴趣的方向或参考论文。');
   const interestInputs = setupInterestInputs(selection.interests);
   const explicitTerms = interestInputs.filter(term => keywordPattern.test(term));
   const explicit = new Set(explicitTerms.map(folded));
-  const referenceTerms = new Map<string, string[]>();
+  let referenceTerms = new Map<string, string[]>();
   const referenceTopics = new Map<string, ReferenceTopic[]>();
-  const referencePlans = new Map<string, { label: string; rule: KeywordHint; ruleKey: string; acceleratorKernel: boolean }>();
+  let plans: ReturnType<typeof setupKeywordPlans>['plans'] = new Map();
+  let interests: ReturnType<typeof setupKeywordPlans>['interests'] = [];
   const discoveryContext = new Map<string, string[]>();
   const authorTerms = new Set<string>();
   const referenceGaps: string[] = [];
   let missingInterestCount = 0;
-  const interestAliases = new Map<string, string[]>();
-  const interestRepositories = new Map<string, string[]>();
-  const keywordHints = new Map<string, KeywordHint>();
-  let interestTerms: string[] = [];
-  const topicLabel = (term: string) => referencePlans.get(term)?.label ?? term;
-  const hintFor = (term: string) => referencePlans.get(term)?.rule ?? keywordHints.get(compactTerm(term));
+  let unsupportedCount = 0;
+  const topicLabel = (term: string) => plans.get(term)?.label ?? term;
+  const hintFor = (term: string) => plans.get(term)?.rule;
   const contextFor = (term: string) => hintFor(term)?.requiresAny ?? [];
-  const aliasesFor = (term: string) => unique([...(interestAliases.get(term) ?? []), ...[...referenceTopics.values()].flatMap(topics =>
-    topics.filter(topic => compactTerm(topic.term) === compactTerm(topicLabel(term))).flatMap(topic => topic.aliases))]).slice(0, 3);
-  const searchTermsFor = (term: string) => {
-    const reference = referencePlans.get(term);
-    return reference ? [reference.rule.keyword] : unique([hintFor(term)?.keyword ?? term, term, ...aliasesFor(term)]);
-  };
+  const acceleratorFor = (term: string) => plans.get(term)?.acceleratorKernel === true;
+  const aliasesFor = (term: string) => plans.get(term)?.aliases ?? [];
+  const searchTermsFor = (term: string) => plans.get(term)?.terms ?? [];
   const rankCandidates = (pool: SetupPaper[], queryTerm: string, terms: string[], context: string[], requiresAny: string[],
     citedTitles = new Set<string>()) => {
-    const acceleratorKernel = referencePlans.get(queryTerm)?.acceleratorKernel;
-    const candidates = acceleratorKernel || requiresAny.length
-      ? pool.filter(paper => (!acceleratorKernel || hasAcceleratorKernelEvidence(paperTextEvidence(paper)))
-        && (!requiresAny.length || terms.some(term => matchesPaperRule(paper, term, requiresAny)))) : pool;
-    return rankSetupPapers(candidates, terms, context, citedTitles);
+    const acceleratorKernel = acceleratorFor(queryTerm);
+    // The broad search includes near matches and citation bonuses. Rank a
+    // complete rule higher than an isolated keyword elsewhere in a title.
+    return rankSetupPapers(pool, terms, context, citedTitles).flatMap(({ paper, score }) => {
+      const evidence = paperTextEvidence(paper);
+      if (acceleratorKernel && !hasAcceleratorKernelEvidence(evidence)) return [];
+      if (snapshot.excludeTerms.length && rankPaperTerms(paperTextEvidence({ ...paper, abstract: '' }), snapshot.excludeTerms).score) return [];
+      const scoped = rankPaperTerms(evidence, terms, requiresAny, { requireTechnicalEvidence: true }).score;
+      const broad = rankPaperTerms(evidence, terms).score;
+      if (!scoped && (requiresAny.length || broad)) return [];
+      return [{ paper, score: score - broad + scoped, scoped }];
+    }).sort((a, b) => b.scoped - a.scoped || b.score - a.score);
   };
   const month = previousCalendarMonth(now ?? new Date());
   const today = beijingDate((now ?? new Date()).toISOString());
@@ -363,11 +200,10 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
       + 'Resolve informal wording, Chinese aliases and shorthand. For instance, in GPU or AI systems, 巨核 means megakernel. '
       + 'Base interestKeywords solely on the user’s interest text, without borrowing topics from the reference papers. If the text is empty, return an empty list. '
       + 'Use the most standard spelling for each distinct interest. Avoid duplicate plural or hyphen variants. Single-word technical terms are valid. '
-      + 'Keep every separate interestInputs item. In interestTopics use each exact input string as its key and return '
-      + '{"term":"","rule":{"keyword":"","requiresAny":[]},"aliases":[],"repositories":[]} for that key. '
-      + 'For each interest, also give up to two alternate technical phrases under interestAliases keyed by the exact interest keyword. '
+      + interestTopicInstructions
+      + 'For each interest, also give up to two alternate technical phrases under aliases. '
       + 'Use wording actually used in papers or source trees. If a project name is part of the topic, include a standard technique phrase or subsystem name. '
-      + 'Under interestRepositories, keyed by the same exact keywords, give up to two public GitHub owner/repo names of established upstream implementations '
+      + 'Under repositories, give up to two public GitHub owner/repo names of established upstream implementations '
       + 'where the implementation is maintained, including subsystems of larger projects. These are lookup hints and will be checked against actual merged changes. '
       + 'Leave an empty array if unsure. '
       + referenceTopicInstructions
@@ -383,12 +219,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         ...context.filter(term => keywordPattern.test(term) && setupTermMatch(paper.title + ' ' + paper.abstract, term))]).slice(0, 4));
     }
     for (const paper of papers) recordTopics(paper, response);
-    const needsAlternatives = papers.filter(paper => {
-      const topics = referenceTopics.get(paper.id) ?? [];
-      const coverage = new Set(topics.flatMap(topic => topic.rules.map(({ keyword, requiresAny }) =>
-        referenceRuleKey({ keyword: methodCore(keyword), requiresAny: requiresAny.filter(context => !hardwarePlatform.test(context)) }))));
-      return topics.length < 2 || coverage.size < 3;
-    });
+    const needsAlternatives = papers.filter(paper => needsReferenceAlternatives(referenceTopics.get(paper.id) ?? []));
     if (needsAlternatives.length) {
       sources.onProgress?.('补提独立检索组合');
     }
@@ -405,74 +236,22 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
       } catch { /* A missing phrase is surfaced alongside the verified reference. */ }
     }
     referenceGaps.push(...papers.filter(paper => !referenceTopics.get(paper.id)?.length).map(paper => paper.id));
-    for (const [id, topics] of referenceTopics) {
-      const paper = papers.find(item => item.id === id);
-      if (paper) addNamedPlatformRules(paper, topics);
-      const targetsAccelerator = Boolean(paper && hasAcceleratorKernelEvidence(paperTextEvidence(paper)));
-      referenceTerms.set(id, topics.flatMap(({ term: label, rules }) => rules.map(rule => {
-        const group = compactTerm(label);
-        const ruleKey = referenceRuleKey(rule);
-        const groupPlans = [...referencePlans].filter(([, plan]) => compactTerm(plan.label) === group);
-        const existing = groupPlans.find(([, plan]) => plan.ruleKey === ruleKey);
-        if (existing) {
-          existing[1].acceleratorKernel &&= targetsAccelerator;
-          return existing[0];
-        }
-        const key = groupPlans.length ? 'reference-rule-' + hash([group, ruleKey]).slice(0, 16) : label;
-        referencePlans.set(key, { label, rule, ruleKey, acceleratorKernel: targetsAccelerator });
-        return key;
-      })));
-    }
     const categories = unique([...papers.flatMap(paper => paper.categories),
       ...suggestionList(hints.categories).flatMap(code => canonicalArxivCategory(code) ?? [])]).slice(0, 8);
-    interestTerms = selection.interests ? suggestionList(hints.interestKeywords).filter(term => keywordPattern.test(term)).slice(0, 5) : [];
-    const parsed = (entry?: InterestHint) => typeof entry?.term === 'string' && keywordPattern.test(entry.term.trim()) ? entry.term.trim() : '';
-    const byTerm = new Map<string, InterestHint>();
-    const separate = interestInputs.length > 1 || !interestTerms.length;
-    if (separate) {
-      const missing = interestInputs.filter(input => !parsed(hints.interestTopics?.[input]) && !keywordPattern.test(input));
-      const supplement = missing.length ? await model(
-        'Normalize each independent topic in inputs into a distinct English research term. Return only JSON in the form '
-        + '{"interestTopics":{"exact original input":{"term":"standard English term","rule":{"keyword":"reusable technical noun phrase","requiresAny":[]},"aliases":["alternate technical phrase"],'
-        + '"repositories":["public GitHub owner/repo candidate"]}}}. Keep qualifiers that change the scope. Supply an entry for every input. '
-        + 'Use up to two aliases and two established upstream repositories per entry. Empty arrays are valid. Normalize the supplied inputs only.',
-        { inputs: missing }).catch(() => undefined) as { interestTopics?: Record<string, InterestHint> } | undefined : undefined;
-      interestTerms = unique(interestInputs.flatMap(input => {
-        const primary = hints.interestTopics?.[input];
-        const hint = parsed(primary) ? primary : supplement?.interestTopics?.[input];
-        const term = parsed(hint) || (keywordPattern.test(input) ? interestTerms.find(item => folded(item) === folded(input)) ?? input : '');
-        if (!term) { missingInterestCount++; return []; }
-        if (hint) byTerm.set(term, hint);
-        return [term];
-      }));
-    } else {
-      for (const input of interestInputs) {
-        const hint = hints.interestTopics?.[input];
-        const term = parsed(hint);
-        if (term && hint) {
-          interestTerms = unique([term, ...interestTerms]).slice(0, 5);
-          byTerm.set(term, hint);
-        }
-      }
-    }
-    for (const term of interestTerms) {
-      const hint = byTerm.get(term);
-      const rule = keywordHint(hint?.rule);
-      if (rule) keywordHints.set(compactTerm(term), rule);
-      interestAliases.set(term, suggestionList(hint?.aliases ?? hints.interestAliases?.[term])
-        .filter(alias => keywordPattern.test(alias) && compactTerm(alias) !== compactTerm(term)).slice(0, 2));
-      interestRepositories.set(term, suggestionList(hint?.repositories ?? hints.interestRepositories?.[term]).flatMap(value => githubRepository(value) ?? []).slice(0, 2));
-    }
-    const seen = new Set<string>();
-    const terms = [...interestTerms, ...[...referenceTerms.values()].flat()].filter(term => {
-      const key = folded(term).replace(/[\s-]+/g, ' ');
-      return !seen.has(key) && seen.add(key);
-    });
-    const stored = sources.index ? [...sources.index.collected(), ...terms.flatMap(term => sources.index!.search(searchTermsFor(term)))] : [];
+    const missing = missingInterestInputs(interestInputs, hints);
+    const supplement = missing.length ? await model(
+      'Normalize each independent topic in inputs into a distinct English research term. Return JSON only. '
+      + interestTopicInstructions + 'Keep qualifiers that change the scope. Normalize the supplied inputs only.',
+      { inputs: missing }).catch(() => undefined) as SetupTopicSuggestions | undefined : undefined;
+    const prepared = setupKeywordPlans(interestInputs, hints, supplement, papers, referenceTopics);
+    ({ plans, interests, referenceTerms, missing: missingInterestCount, unsupported: unsupportedCount } = prepared);
+    const terms = [...plans.keys()];
+    const stored = sources.index ? [...sources.index.collected(),
+      ...terms.flatMap(term => sources.index!.search(searchTermsFor(term), contextFor(term)))] : [];
     local = uniquePapers([...toPapers(saved), ...stored]);
     const recent = uniquePapers([...archivedRss, ...stored.filter(paper => paper.submitted && paper.submitted >= month.start
       && beijingDate(paper.submitted) <= today)]);
-    const independent = recent.filter(distinctPaperFilter(papers));
+    const independent = recent.filter(distinctPaperFilter([...earlierReferences, ...papers]));
     const enoughRecent = terms.length > 0
       && terms.every(term => rankCandidates(independent, term, searchTermsFor(term), [], contextFor(term)).length >= 4);
     const localRecent = sources.onlineIndex || enoughRecent
@@ -481,8 +260,12 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     return { categories, queries: terms.map(term => ({ term, terms: searchTermsFor(term), requiresAny: contextFor(term), citedTitles: [] })), localRecent };
   }, now, read);
   if (missingInterestCount) report.warnings.push(missingInterestCount + ' 个兴趣方向未能转换成可检索的术语。');
+  if (unsupportedCount) report.warnings.push(unsupportedCount + ' 个兴趣方向未提取到具体的关键词组合。');
   if (referenceGaps.length) report.warnings.push('以下论文已核验，暂未提取到有原文依据的检索组合 · ' + referenceGaps.join('、'));
   const papers = uniquePapers(report.checked.flatMap(item => item.paper ?? []));
+  // Only the first batch extracts reference topics, but the input papers
+  // remain ineligible as independent support throughout the whole analysis.
+  const excluded = [...earlierReferences, ...papers];
   const history = report.historical?.papers ?? [];
   const rss = [...archivedRss, ...(report.currentFeed?.rows ?? [])];
   const rssIds = new Set(rss.map(paper => paper.id.replace(/v\d+$/, '')));
@@ -490,18 +273,18 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const referenceTitles = new Set(papers.map(paper => folded(paper.title)));
   const historyIds = new Set(history.map(paper => paper.id.replace(/v\d+$/, '')));
   const recentPool = uniquePapers([...rss.map(paper => ({ ...paper, categories: [], submitted: null })), ...history])
-    .filter(distinctPaperFilter(papers));
+    .filter(distinctPaperFilter(excluded));
   const recentRanked = new Map(report.queryTerms.map(term => [term, rankCandidates(recentPool, term, searchTermsFor(term), [], contextFor(term))]));
-  const normalized = new Set(interestTerms.map(folded));
   const referencesFor = (term: string) => papers.filter(paper =>
     referenceTerms.get(paper.id)?.some(keyword => folded(keyword) === folded(term)));
   const approvedRecent = new Map<string, SetupPaper[]>();
   const approvedArchive = new Map<string, SetupPaper[]>();
   const reviewedPapers = new Map<string, SetupPaper[]>();
   const approvedExcerpts = new Map<string, Map<string, string>>();
+  const pendingRecent = new Map<string, number>();
   const incompleteReview = new Map<string, number>();
   const shortlistLimit = 8;
-  type ReviewBatch = { term: string; aliases: string[]; candidates: SetupPaper[] }[];
+  type ReviewBatch = KeywordReview[];
 
   async function reviewShortlist(batch: ReviewBatch, retry: boolean, phase: 'recent' | 'archive') {
     const approvals = phase === 'recent' ? approvedRecent : approvedArchive;
@@ -519,13 +302,16 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         + 'Keep the technical meaning and the actual rule constraints. An accepted paper for one term can be unrelated to another. '
         + paperContributionCriterion + ' The quoted evidence must establish the technical meaning, not just repeat the search phrase. '
         + 'Give every candidate an explicit true or false decision and a reason. A true decision must include a short verbatim '
-        + 'evidence span from that candidate title or abstract. Each term and candidate ID must be copied exactly. '
+        + 'evidence span from that candidate title or one sentence of its own technical contribution. Never cite prior work, '
+        + 'an unrelated sentence, or another group’s evidence. Each term and candidate ID must be copied exactly. '
         + 'Candidate IDs refer to papers below. Output JSON: {"decisionsByKeyword":{"term":{"candidate ID":{"related":true,"reason":"short technical reason","evidence":"exact excerpt"}}}}.'
         + (retry ? ' Decide each of these previously incomplete candidates.' : ''),
-        { papers: modelPapers(uniquePapers(batch.flatMap(sample => sample.candidates))).map(({ id, title, abstract }) => ({ id, title, abstract })),
+        { papers: [...new Map(batch.flatMap(sample => sample.candidates.map(paper => [paper.id, paper] as const))).values()]
+            .map(({ id, title, abstract }) => ({ id, title, abstract })),
           searches: batch.map(({ term, aliases, candidates }) => ({
-            term, topic: topicLabel(term), aliases, rule: hintFor(term), interest: normalized.has(folded(term)) ? term : undefined,
-            artifact: referencePlans.get(term)?.acceleratorKernel ? acceleratorArtifact : undefined,
+            term, topic: topicLabel(term), aliases, rule: hintFor(term), interest: plans.get(term)?.interest?.label,
+            interestInputs: plans.get(term)?.interest?.inputs,
+            artifact: acceleratorFor(term) ? acceleratorArtifact : undefined,
             references: modelPapers(referencesFor(term)).map(({ title, abstract }) => ({ title, abstract })),
             candidateIds: candidates.map(paper => paper.id),
           })) });
@@ -539,12 +325,11 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         const byId = words.get(folded(sample.term));
         const pending = sample.candidates.filter(paper => {
           const decision = byId?.[paper.id] ?? byId?.[setupPaperId(paper.id)];
-          if (typeof decision?.related !== 'boolean' || typeof decision.reason !== 'string' || !decision.reason.trim()) return true;
-          if (decision.related) {
-            const excerpt = typeof decision.evidence === 'string' ? folded(decision.evidence) : '';
-            if (excerpt.length < 8 || ![paper.title, paper.abstract].some(text => folded(text).includes(excerpt))) return true;
+          const verdict = keywordDecision(paper, decision, searchTermsFor(sample.term), contextFor(sample.term));
+          if (!verdict) return true;
+          if (verdict.related) {
             approved.push(paper);
-            excerpts.set(paper.id, excerpt);
+            excerpts.set(paper.id, verdict.evidence);
           }
           reviewed.push(paper);
           return false;
@@ -560,20 +345,18 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   async function reviewCandidates(samples: ReviewBatch, phase: 'recent' | 'archive') {
     if (!samples.length) return;
     sources.onProgress?.(phase === 'recent' ? '逐方向复核近期论文' : '逐方向复核历史论文');
-    for (let start = 0; start < samples.length; start += 3) {
-      const pending = await reviewShortlist(samples.slice(start, start + 3), false, phase);
+    const incomplete = phase === 'recent' ? pendingRecent : incompleteReview;
+    for (const batch of keywordReviewBatches(samples)) {
+      const pending = await reviewShortlist(batch, false, phase);
       for (const sample of pending) {
         const [remaining] = await reviewShortlist([sample], true, phase);
-        if (remaining && phase === 'archive') incompleteReview.set(remaining.term, (incompleteReview.get(remaining.term) ?? 0) + remaining.candidates.length);
+        if (remaining) incomplete.set(remaining.term, (incomplete.get(remaining.term) ?? 0) + remaining.candidates.length);
       }
     }
   }
-  await reviewCandidates([...recentRanked].flatMap(([term, ranked]) => ranked.length
-    ? [{ term, aliases: aliasesFor(term), candidates: ranked.slice(0, shortlistLimit).map(({ paper }) => paper) }] : []), 'recent');
-  const recentPapers = uniquePapers([...approvedRecent.values()].flat());
   const recentFor = (term: string) => approvedRecent.get(term) ?? [];
   const supportingPapers = (term: string) => [...recentFor(term), ...(approvedArchive.get(term) ?? [])]
-    .filter(distinctPaperFilter(papers));
+    .filter(distinctPaperFilter(excluded));
   function supportsRule(term: string, paper: SetupPaper, keyword: string, context: string[]) {
     if (matchesContribution(paper, keyword, context)) return true;
     const excerpt = approvedExcerpts.get(term)?.get(paper.id);
@@ -593,10 +376,33 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     return { terms, requiresAny };
   }
   const needsMorePapers = ({ term }: { term: string }) => !verifiedRule(term).terms.length;
-  const priorities = new Set([interestTerms[0], ...[...referenceTerms.values()].map(terms => terms[0])].filter(Boolean).map(folded));
-  const archiveTerms = report.queryTerms.filter(term =>
-    (referencesFor(term).length || normalized.has(folded(term))) && needsMorePapers({ term }));
-  archiveTerms.sort((a, b) => Number(priorities.has(folded(b))) - Number(priorities.has(folded(a))));
+  type Scores = Map<string, ReturnType<typeof rankSetupPapers>>;
+  const recentShortlist: Scores = new Map();
+  const shortlisted: Scores = new Map();
+  async function reviewRanked(ranked: Scores, phase: 'recent' | 'archive') {
+    const selected = phase === 'recent' ? recentShortlist : shortlisted;
+    // Start with the best eight, then continue only for groups still short of
+    // evidence. Bound one retrieval round to the size of an arXiv results page.
+    for (let start = 0; start < 24; start += shortlistLimit) {
+      const reviews: ReviewBatch = [];
+      for (const [term, results] of ranked) {
+        if (results.length <= start || (start && !needsMorePapers({ term }))) continue;
+        const scores = results.slice(start, start + shortlistLimit);
+        selected.set(term, [...selected.get(term) ?? [], ...scores]);
+        reviews.push({ term, aliases: phase === 'recent' ? aliasesFor(term) : searchTermsFor(term),
+          candidates: scores.map(({ paper }) => paper) });
+      }
+      if (!reviews.length) break;
+      await reviewCandidates(reviews, phase);
+    }
+  }
+  await reviewRanked(recentRanked, 'recent');
+  if (pendingRecent.size) report.warnings.push('部分近期论文未完成相关性核验。');
+  const recentPapers = uniquePapers([...approvedRecent.values()].flat());
+  const recentAttempts = (term: string) => (recentShortlist.get(term) ?? []).map(({ paper }) => paper);
+  const priorities = new Set([...interests.map(group => group.keys[0]), ...[...referenceTerms.values()].map(keys => keys[0])]);
+  const archiveTerms = report.queryTerms.filter(term => needsMorePapers({ term }));
+  archiveTerms.sort((a, b) => Number(priorities.has(b)) - Number(priorities.has(a)));
   const distinctTerms = (terms: string[]) => {
     const seen = new Set<string>();
     return terms.filter(term => !seen.has(compactTerm(term)) && seen.add(compactTerm(term)));
@@ -613,22 +419,19 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   };
   let pool = uniquePapers([...local, ...history]);
   let indexed: SetupPaper[] = [];
-  const shortlisted = new Map<string, ReturnType<typeof rankSetupPapers>>();
   async function reviewArchive(queryGroup: typeof queries, recalled?: Map<string, SetupPaper[]>) {
-    const reviews: ReviewBatch = [];
+    const ranked: Scores = new Map();
     for (const query of queryGroup) {
-      const { term, terms: aliases } = query;
+      const { term } = query;
       const earlier = shortlisted.get(term) ?? [];
-      const distinct = distinctPaperFilter([...papers, ...recentFor(term), ...earlier.map(({ paper }) => paper)]);
-      const plan = referencePlans.get(term);
-      const samplePool = !recalled ? pool : plan ? uniquePapers([...referencePlans].flatMap(([key, other]) =>
-        compactTerm(other.label) === compactTerm(plan.label) ? recalled.get(key) ?? [] : [])) : recalled.get(term) ?? [];
-      const scores = rank(samplePool, query)
-        .filter(({ paper }) => distinct(paper)).slice(0, shortlistLimit);
-      shortlisted.set(term, [...earlier, ...scores]);
-      if (scores.length) reviews.push({ term, aliases, candidates: scores.map(({ paper }) => paper) });
+      const distinct = distinctPaperFilter([...excluded, ...recentAttempts(term), ...earlier.map(({ paper }) => paper)]);
+      const plan = plans.get(term)!;
+      const samplePool = !recalled ? pool : uniquePapers([...plans].flatMap(([key, other]) =>
+        compactTerm(other.label) === compactTerm(plan.label) && plan.acceleratorKernel === other.acceleratorKernel
+          && plan.interest === other.interest ? recalled.get(key) ?? [] : []));
+      ranked.set(term, rank(samplePool, query).filter(({ paper }) => distinct(paper)));
     }
-    await reviewCandidates(reviews, 'archive');
+    await reviewRanked(ranked, 'archive');
   }
   async function recallOpenAlex(queryGroup: Pick<(typeof queries)[number], 'term' | 'terms' | 'requiresAny'>[]) {
     const online = sources.onlineIndex;
@@ -667,28 +470,29 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     if (!verified.length) return [];
     const label = topicLabel(term);
     const rule: SetupKeywordRule = { terms: verified.map(candidate => candidate.word), requiresAny,
-      ...(referencePlans.get(term)?.acceleratorKernel ? { artifact: 'accelerator-kernel' } : {}) };
-    const supporting = verified[0].papers;
+      ...(acceleratorFor(term) ? { artifact: 'accelerator-kernel' } : {}) };
+    const supporting = verified.flatMap(item => item.papers).filter(distinctPaperFilter(excluded));
     const ids = new Set(supporting.map(paper => setupPaperId(paper.id)));
-    const fromInput = explicit.has(folded(term));
+    const fromInput = Boolean(plans.get(term)?.interest) && explicit.has(folded(label));
     const references = referencesFor(term).length;
     const matched = recentFor(term).filter(paper => ids.has(setupPaperId(paper.id))).filter(distinctPaperFilter([]));
     const rssHits = matched.filter(paper => rssIds.has(paper.id.replace(/v\d+$/, ''))).length;
     const historical = matched.filter(paper => historyIds.has(paper.id.replace(/v\d+$/, ''))).length;
-    const fromInterest = normalized.has(folded(term));
+    const fromInterest = Boolean(plans.get(term)?.interest);
     const archive = (approvedArchive.get(term) ?? []).filter(paper => ids.has(setupPaperId(paper.id))).filter(distinctPaperFilter(matched)).length;
     const archiveSearch = archiveSearches.get(term);
     const archiveIncomplete = archiveSearch?.failed || incompleteReview.has(term);
     const independent = supporting.length;
     const reviewed = Math.max(independent, (reviewedPapers.get(term) ?? [])
-      .filter(paper => matchesPaperRule(paper, verified[0].word, requiresAny)).filter(distinctPaperFilter(papers)).length);
-    const compared = referencePlans.has(term) ? [...referencePlans.values()].filter(plan => compactTerm(plan.label) === compactTerm(label)).length : 1;
+      .filter(paper => verified.some(item => matchesPaperRule(paper, item.word, requiresAny))).filter(distinctPaperFilter(excluded)).length);
+    const compared = [...plans.values()].filter(plan => compactTerm(plan.label) === compactTerm(label)).length;
     const validated = independent >= minimumIndependentPapers;
     const aliases = aliasesFor(term).filter(alias => compactTerm(alias) !== compactTerm(label));
     const verifiedAliases = aliases.filter(alias => keywordPattern.test(alias)
       && verified.some(candidate => compactTerm(candidate.word) === compactTerm(alias)));
     return [{ term: label, directions: [label], fromInput, fromInterest, authorProvided: authorTerms.has(folded(term)), samples: references,
       aliases, verifiedAliases, rule,
+      ...(supporting.length ? { supportPapers: supporting.slice(0, 12).map(({ id, title }) => ({ id, title })) } : {}),
       rss: rssHits, historical, archive, archiveIncomplete, independent, reviewed, compared, validated }];
   });
   const recommendations = new Map<string, typeof candidates[number]>();
@@ -700,30 +504,34 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const keywords = [...recommendations.values()];
   const sourcePapers = uniquePapers([...papers, ...relatedPapers]);
   const scopes: SetupDiscoveryScope[] = [
-    ...interestTerms.map((term, index): SetupDiscoveryScope => {
+    ...interests.map(({ label: term, repositories, aliases, keys, inputs }, index): SetupDiscoveryScope => {
       const pinned = snapshot.repositories.filter(item => setupTermMatch(term, item.repository.split('/')[0])
         || setupTermMatch(term, item.repository.split('/')[1])).slice(0, 3);
       const qualifier = pinned.find(item => folded(term).startsWith(item.repository.split('/')[0].toLowerCase() + ' '));
       const changeTerm = qualifier ? term.slice(qualifier.repository.indexOf('/') + 1) : term;
-      const projects = unique([...pinned.map(item => item.repository), ...(interestRepositories.get(term) ?? [])]).slice(0, 3);
+      const projects = unique([...pinned.map(item => item.repository), ...repositories]).slice(0, 3);
       return { id: index ? 'interest:' + index : 'interest', title: '兴趣方向 · ' + term,
-        terms: distinctTerms([term, ...aliasesFor(term)]), context: contextFor(term),
-        acceleratorKernel: isAcceleratorKernel(term + ' ' + contextFor(term).join(' '), ''),
+        terms: distinctTerms([term, ...aliases]), context: unique(keys.flatMap(contextFor)),
+        acceleratorKernel: keys.length ? keys.every(acceleratorFor) : isAcceleratorKernel([term, ...inputs].join(' '), ''),
         changeSearch: { term: changeTerm, repositories: projects },
-        verifiedPapers: uniquePapers([...recentFor(term), ...(approvedArchive.get(term) ?? [])]) };
+        verifiedPapers: uniquePapers(keys.flatMap(supportingPapers)) };
     }),
     ...papers.flatMap((paper): SetupDiscoveryScope[] => {
       const topics = referenceTopics.get(paper.id) ?? [];
       if (!topics.length) return [{ id: paper.id, title: paper.title, paper, terms: [] }];
-      return topics.map((topic, index) => ({
-        id: index ? paper.id + ':topic:' + index : paper.id,
-        title: topics.length > 1 ? topic.term + ' · ' + paper.title : paper.title, paper,
-        acceleratorKernel: isAcceleratorKernel(paper.title, paper.abstract),
-        context: unique([...keywords.filter(candidate => candidate.directions.includes(topic.term)).flatMap(candidate => candidate.rule.requiresAny),
-          ...discoveryContext.get(paper.id) ?? []]),
-        implementations: topic.implementations,
-        terms: distinctTerms([topic.term, ...(topic.method ? [topic.method] : []), ...topic.implementations, ...topic.aliases]),
-      }));
+      return topics.map((topic, index) => {
+        const keys = (referenceTerms.get(paper.id) ?? []).filter(key => compactTerm(topicLabel(key)) === compactTerm(topic.term));
+        return {
+          id: index ? paper.id + ':topic:' + index : paper.id,
+          title: topics.length > 1 ? topic.term + ' · ' + paper.title : paper.title, paper,
+          acceleratorKernel: isAcceleratorKernel(paper.title, paper.abstract),
+          context: unique([...keys.filter(key => !needsMorePapers({ term: key })).flatMap(contextFor),
+            ...discoveryContext.get(paper.id) ?? []]),
+          verifiedPapers: uniquePapers(keys.flatMap(supportingPapers)),
+          implementations: topic.implementations,
+          terms: distinctTerms([topic.term, ...(topic.method ? [topic.method] : []), ...topic.implementations, ...topic.aliases]),
+        };
+      });
     }),
   ];
   sources.onProgress?.('核对关联项目和社媒账号');
@@ -755,7 +563,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
       .map(topicLabel);
     const reference = referenceIds.has(paper.id.replace(/v\d+$/, ''));
     const ids = scopes.filter(scope => reference ? scope.paper?.id === paper.id
-      : scope.verifiedPapers?.some(match => setupPaperId(match.id) === setupPaperId(paper.id)) || scope.terms.some(term => matchingTerms.includes(term)))
+      : scope.verifiedPapers?.some(match => setupPaperId(match.id) === setupPaperId(paper.id)))
       .map(scope => scope.id);
     connect(workClues, url, ids);
     const matchedAliases = scopes.filter(scope => ids.includes(scope.id)).flatMap(scope =>
@@ -970,22 +778,28 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   });
   const archiveCoverage = queries.map(query => {
     const { term } = query;
-    const distinct = distinctPaperFilter([...papers, ...recentFor(term)]);
+    const distinct = distinctPaperFilter([...excluded, ...recentAttempts(term)]);
     const recalled = rank(pool, query).filter(({ paper }) => distinct(paper)).length;
     const candidates = shortlisted.get(term)?.length ?? 0;
     const pending = incompleteReview.get(term) ?? 0;
-    const plan = referencePlans.get(term);
-    const label = plan && [...referencePlans.values()].some(item => item !== plan && item.label === plan.label)
-      ? plan.label + ' · ' + [plan.rule.keyword, ...plan.rule.requiresAny].join(' + ') : topicLabel(term);
+    const plan = plans.get(term)!;
+    const label = plan.rule && [...plans.values()].some(other => other !== plan && other.label === plan.label)
+      ? plan.label + ' · ' + [plan.rule.keyword, ...plan.rule.requiresAny].join(' + ') : plan.label;
     return { term: label, direction: topicLabel(term), terms: query.terms, requiresAny: query.requiresAny,
-      acceleratorKernel: plan?.acceleratorKernel === true,
+      acceleratorKernel: acceleratorFor(term),
       recalled, shortlisted: candidates, reviewed: candidates - pending,
       verified: approvedArchive.get(term)?.length ?? 0, pending, remoteFailed: Boolean(archiveSearches.get(term)?.failed),
       remoteFailure: archiveSearches.get(term)?.failure };
   });
-  const paperScores = Object.fromEntries(relatedPapers.map(paper => [paper.id,
-    Math.max(0, ...[...shortlisted.values()].flatMap(scores => scores.filter(item => item.paper.id === paper.id).map(item => item.score)),
-      ...[...recentRanked.values()].flatMap(list => list.filter(item => item.paper.id === paper.id).map(item => item.score)))]));
+  const paperScores: Record<string, number> = {};
+  for (const [shortlist, approved] of [[recentShortlist, approvedRecent], [shortlisted, approvedArchive]] as const) {
+    for (const [term, candidates] of shortlist) {
+      const accepted = new Set(approved.get(term)?.map(paper => paper.id));
+      for (const { paper, score } of candidates) {
+        if (accepted.has(paper.id)) paperScores[paper.id] = Math.max(paperScores[paper.id] ?? 0, score);
+      }
+    }
+  }
   return { ...report, queryTerms: unique(report.queryTerms.map(topicLabel)), searchTerms: unique([...report.searchTerms, ...queries.flatMap(query => query.terms)]),
     keywords, suggestedRepositories: visibleProjects, socialAccounts, discoveryCoverage, archiveCoverage,
     relatedPapers: relatedPapers.sort((a, b) => paperScores[b.id] - paperScores[a.id]),
@@ -1016,7 +830,8 @@ export async function analyzeSetup(snapshot: ReturnType<typeof setupSnapshot>, s
     progress('准备独立检索');
     try {
       const result = await analyzeSetupBatch(snapshot, { ...selection, interests: directions.join('\n'), examples: batch ? '' : selection.examples },
-        model, read, now, { ...sources, onProgress: progress }, searchGitHub);
+        model, read, now, { ...sources, onProgress: progress }, searchGitHub,
+        results[0]?.checked.flatMap(item => item.paper ?? []));
       const qualify = (id: string) => id === 'interest' || id.startsWith('interest:')
         ? 'interest:' + (offset + Number(id.split(':')[1] ?? 0)) : id;
       for (const item of result.discoveryCoverage) item.id = qualify(item.id);
@@ -1154,8 +969,6 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
     const draftId = form.get('setupDraft');
     const draft = draftId ? readSetupDraft(db) : undefined;
     if (draftId) assert(draft?.id === draftId, '这份建议已更新或已应用，请查看当前建议。');
-    // The current form can display an older saved analysis with today's snapshot version.
-    const canRestoreTopic = !draft || draft.form.get('snapshotVersion') === snapshot.version;
     const selection = setupSelection(snapshot, form);
     if (selection.keywords.length) assert(draft, '请先分析并验证，再应用关键词。');
     const available = draft?.analysis.keywords ?? [];
@@ -1175,7 +988,14 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
     const repoToggle = db.prepare('UPDATE tracked_repository SET enabled = ? WHERE repository = ? AND removed = 0');
     const authorToggle = db.prepare('UPDATE watch_target SET tracking_enabled = ? WHERE id = ?');
     for (const item of snapshot.repositories) if (selection.repositories.includes(item.repository)) repoToggle.run(1, item.repository);
-    for (const item of snapshot.authors) if (selection.authors.includes(item.id)) authorToggle.run(1, item.id);
+    let pendingAccounts = 0;
+    for (const item of snapshot.authors) if (selection.authors.includes(item.id)) {
+      assert(draft, '请从当前建议中确认社媒账号。');
+      assert(draft.analysis.socialAccounts.some(account => account.verified &&
+        item.identities.some(identity => identity.namespace === 'x' && folded(identity.value) === folded(account.handle))),
+        '请先核对该账号归属。');
+      authorToggle.run(1, item.id);
+    }
     const repositoriesByKey = new Map(snapshot.repositories.map(item => [folded(item.repository), item.repository]));
     const paperRepositories = setupPaperRepositories(draft?.analysis.checked ?? []);
     for (const item of selection.newRepositories) {
@@ -1194,19 +1014,27 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
     }
     for (const { value, kind } of newAccounts) {
       const [name, x, extra] = value.split('|').map(part => part.trim());
-      assert(name && x && !extra, '新增关注对象需要名称和 X 用户名。');
+      assert(name && x && extra === undefined, '新增关注对象需要名称和 X 用户名。');
+      assert(draft, '请从当前建议中确认社媒账号。');
+      const account = draft.analysis.socialAccounts.find(item => item.kind === kind && folded(item.name) === folded(name)
+        && folded(item.handle) === folded(x.replace(/^@/, '')));
+      assert(account, '该账号不在当前建议中，请重新核对。');
+      if (!account.verified) {
+        if (proposeSetupAccount(db, account)) pendingAccounts++;
+        continue;
+      }
       const current = snapshot.authors.find(author => author.identities.some(identity => identity.namespace === 'x'
         && folded(identity.value) === folded(x.replace(/^@/, ''))));
       if (current) authorToggle.run(1, current.id);
       else saveWatchTarget(db, new URLSearchParams({ kind, name, x, enabled: '1' }));
     }
-    const rules = db.prepare(`INSERT INTO paper_topic_setting (topic_id,rules_json) VALUES (?,?)
-      ON CONFLICT(topic_id) DO UPDATE SET rules_json=excluded.rules_json
-      WHERE ? = 1 OR json_extract(paper_topic_setting.rules_json, '$.enabled') <> 0`);
-    const ruleAt = db.prepare('SELECT rules_json FROM paper_topic_setting WHERE topic_id = ?');
+    const interests = loadPaperInterests(db);
+    const directions = paperDirections(db, interests);
+    const saved = new Set(db.prepare('SELECT id FROM topic').all().map(row => String(row.id)));
     const existingRuleKeys = new Set([...snapshot.topics, ...snapshot.extraTopics].map(paperTopicRuleKey));
-    const topicLabels = new Map(db.prepare('SELECT id,label FROM topic').all().map(row => [String(row.id), String(row.label)]));
-    const labelKeys = new Set([...topicLabels.values()].map(folded));
+    const inactive = new Set(interests.topics.filter(topic => !topic.enabled).map(paperTopicRuleKey));
+    const skipped = new Set<string>();
+    const references = draft?.analysis.checked?.flatMap(item => item.paper ? [{ id: item.paper.id, title: item.paper.title }] : []) ?? [];
     const knownTopics = snapshot.extraTopics.filter(topic => !topic.requiresAny?.length);
     const knownTerms = new Set(knownTopics.flatMap(topic => topic.terms.map(folded)));
     function saveKeywords({ terms, requiresAny, artifact }: SetupKeywordRule, label: string) {
@@ -1214,28 +1042,21 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
         ...(artifact ? { artifact } : {}) };
       const key = paperTopicRuleKey(rule);
       if (existingRuleKeys.has(key)) return;
-      db.prepare("INSERT INTO topic (id,parent_id,label) VALUES (?, NULL,'研究兴趣') ON CONFLICT(id) DO NOTHING").run(setupPaperTopic);
+      // A suggestion cannot restore an inactive rule, even under a new label.
+      if (inactive.has(key)) { skipped.add(key); return; }
+      const name = label.trim();
+      const sameName = directions.filter(direction => folded(direction.label) === folded(name));
+      assert(sameName.length <= 1, '有多个同名论文方向，请在论文方向中选择要添加的组。');
+      const direction = sameName[0];
       const identity = rule.requiresAny.length || artifact ? key : rule.terms.map(folded).sort();
-      const baseId = setupPaperTopic + '/' + hash(identity).slice(0, 16);
+      const baseId = (direction ? direction.id + '/rule-' : setupPaperTopic + '/') + hash(identity).slice(0, 16);
       let id = baseId;
-      // A direction can be edited after its ID was derived from the original terms.
-      for (let suffix = 2; ; suffix++) {
-        const previous = ruleAt.get(id);
-        if (!previous || paperTopicRuleKey(JSON.parse(String(previous.rules_json))) === key) break;
-        id = baseId + '-' + suffix;
-      }
-      if (!topicLabels.has(id)) {
-        const stem = label.slice(0, 36).trimEnd();
-        let distinctLabel = stem;
-        for (let suffix = 2; labelKeys.has(folded(distinctLabel)); suffix++) {
-          const marker = '（' + suffix + '）';
-          distinctLabel = stem.slice(0, 36 - marker.length).trimEnd() + marker;
-        }
-        db.prepare('INSERT INTO topic (id,parent_id,label) VALUES (?,?,?)').run(id, setupPaperTopic, distinctLabel);
-        topicLabels.set(id, distinctLabel);
-        labelKeys.add(folded(distinctLabel));
-      }
-      rules.run(id, JSON.stringify(rule), Number(canRestoreTopic));
+      // A saved group may since have been edited. Never overwrite its new terms.
+      for (let suffix = 2; saved.has(id); suffix++) id = baseId + '-' + suffix;
+      const directionId = direction?.id ?? id;
+      storePaperRule(db, id, directionId, direction?.label ?? name, { ...rule, ...(references.length ? { references } : {}) });
+      if (!direction) directions.push({ id: directionId, label: name, rules: [] });
+      saved.add(id);
       existingRuleKeys.add(key);
     }
     const newTerms: string[] = [];
@@ -1251,11 +1072,16 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
         if (!knownTopics.some(topic => terms.every(word => topic.terms.some(saved => folded(saved) === folded(word))))) {
           saveKeywords({ terms, requiresAny: [] }, term);
         }
-      } else if (!knownTerms.has(folded(term))) newTerms.push(term);
+      } else if (!knownTerms.has(folded(term))) {
+        const key = paperTopicRuleKey({ terms: [term] });
+        if (inactive.has(key)) skipped.add(key);
+        else newTerms.push(term);
+      }
     }
     if (newTerms.length) saveKeywords({ terms: newTerms, requiresAny: [] }, selection.interests || newTerms[0]);
     db.prepare('INSERT INTO collection_setup VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET arxiv_categories_json=excluded.arxiv_categories_json,interests=excluded.interests')
       .run(JSON.stringify(unique([...snapshot.categories, ...categoryCodes.flatMap(code => code ?? [])])), selection.interests);
     if (draftId) db.prepare('DELETE FROM collection_setup_draft WHERE job_id = ?').run(draftId);
+    return { skippedRules: skipped.size, pendingAccounts };
   });
 }

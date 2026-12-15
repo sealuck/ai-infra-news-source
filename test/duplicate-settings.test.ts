@@ -87,7 +87,7 @@ test('paper settings require distinct technical evidence for each new keyword be
   ]]]), incomplete: false }));
 });
 
-test('setup skips existing equivalent rules, preserves manual edits and assigns distinct generated labels', async () => {
+test('setup skips existing equivalent rules and preserves manual edits in separate groups of one direction', async () => {
   await withSettings(async (db, save) => {
     savedKey(await save('papers', { label: 'Single Mechanism', terms: 'standalone mechanism' }), 'direction');
     const apply = async (keyword: string) => {
@@ -100,7 +100,7 @@ test('setup skips existing equivalent rules, preserves manual edits and assigns 
       const response = await save('setup', { action: 'apply', version: snapshot.version, interests, keyword, setupDraft: draftId });
       assert.equal(response.status, 303);
     };
-    const generatedTopics = () => loadPaperInterests(db).topics.filter(topic => topic.id.startsWith(setupPaperTopic + '/'));
+    const generatedTopics = () => setupSnapshot(db).extraTopics;
     await apply('Standalone Mechanism');
     assert.deepEqual(generatedTopics(), []);
 
@@ -113,7 +113,8 @@ test('setup skips existing equivalent rules, preserves manual edits and assigns 
     assert.deepEqual(generatedTopics().map(topic => topic.terms), [['edited phase'], ['phase audit']]);
     assert.deepEqual(generatedTopics()[0].requiresAny, ['kept context']);
     assert.deepEqual(db.prepare('SELECT label FROM topic WHERE parent_id = ? ORDER BY rowid').all(setupPaperTopic).map(row => row.label),
-      ['Expansion Audit', 'Expansion Audit（2）']);
+      ['Single Mechanism', 'Expansion Audit']);
+    assert.equal(db.prepare('SELECT parent_id FROM topic WHERE id = ?').get(generatedTopics()[1].id)?.parent_id, generated.id);
   });
 });
 

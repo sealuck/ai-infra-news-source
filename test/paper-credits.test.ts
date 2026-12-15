@@ -13,6 +13,26 @@ import { openDatabase } from '../src/db/connection.js';
 import { cards, paperCredits } from '../src/web/views.js';
 import { draftFor, readingCards, revisionWorkspace } from '../src/web/workspace.js';
 
+test('news cards highlight whole company bylines without matching names, handles or schools', () => {
+  const row: Parameters<typeof cards>[0][number] = {
+    id: 'astra', event_id: 'official-feed:https://openai.com/index/introducing-gpt-6-3-astra',
+    state: 'inbox', state_version: 1, title: 'GPT-6.3 Astra', topic_id: 'models', kind: 'technical_update',
+    hasDetail: false, date: '2026-12-12', published: { precision: 'date', calendarDate: '2026-12-12' },
+    included_on: null, report_section: 'new', archived_at: null, labels: [], blocks: [], sources: [],
+    authors: ['OpenAI'], affiliations: [], authorNotes: new Map(),
+  };
+  const marked = (name: string) => '<strong class="paper-credit-institution">' + name + '</strong>';
+  for (const readOnly of [false, true]) {
+    const render = (item: typeof row) => cards([item], id => id, false, '', readOnly);
+    assert.ok(render(row).includes('<dt>作者</dt><dd>' + marked('OpenAI') + '</dd>'));
+    const aliases = ['Google DeepMind', '英伟达', 'microsoft research', 'International Business Machines'];
+    const plain = ['Alice Chen', 'Amy OpenAI', '@OpenAI', 'OpenAI_dev', '小腾讯', 'ETH Zurich', '苏黎世联邦理工学院', 'A&B'];
+    const release = render({ ...row, kind: 'release', authors: [...aliases, ...plain] });
+    assert.ok(release.includes('<dt>作者</dt><dd>' + [...aliases.map(marked), ...plain].join('、').replace('&', '&amp;') + '</dd>'));
+    assert.doesNotMatch(render({ ...row, kind: 'paper' }), /paper-credit-institution/);
+  }
+});
+
 test('project organization credits use the repository identified by a PR or release source', () => {
   const references = [
     { source: 'github-pr', url: 'https://github.com/vllm-project/vllm/pull/123' },

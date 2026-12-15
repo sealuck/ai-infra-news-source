@@ -69,20 +69,31 @@ function historyRange(through, defaultMonths) {
 }
 
 async function selectRecords() {
-  const { records, through, defaultMonths, pageSize } = await readData(scope);
+  const { records, through, defaultMonths, pageSize, includeLabels } = await readData(scope);
   const [start, end] = scope === 'history' ? historyRange(through, defaultMonths) : [params.get('from'), params.get('through')];
-  const labels = params.getAll('label').map(folded);
+  const labels = includeLabels === false ? [] : params.getAll('label').map(folded);
   const topic = params.get('topicId');
   const kind = params.get('kind');
   const keyword = params.get('keyword') ?? '';
   const targetFields = ['organization', 'author', 'project'].filter(field => params.get(field));
-  const selected = records.filter(row => (!start || row.date >= start) && (!end || row.date <= end)
+  const inRange = row => (!start || row.date >= start) && (!end || row.date <= end);
+  // Reprints are chronological. Use the first occurrence within the requested dates, once per revision.
+  const dated = scope === 'history' ? records.map(row => {
+    if (inRange(row)) return row;
+    const issue = row.reprints?.find(inRange);
+    return issue ? { ...row, ...issue } : row;
+  }) : records;
+  const selected = dated.filter(row => inRange(row)
     && (!topic || row.topics.includes(topic))
     && (kind !== 'paper' || row.kind === 'paper') && (kind !== 'other' || row.kind !== 'paper')
     && labels.every(label => row.labels.some(value => folded(value) === label))
     && targetFields.every(field => row.targets[field]?.includes(params.get(field))));
-  return { pageSize, records: selected.map(row => ({ row, score: searchScore(keyword, row.title, row.text) }))
-    .filter(hit => hit.score >= 0).sort((a, b) => scope === 'archived' ? 0 : b.score - a.score).map(hit => hit.row) };
+  return { pageSize, records: selected.map(row => ({ row, score: searchScore(keyword, row.title, row.text, row.eventId, row.revisionKey) }))
+    .filter(hit => hit.score >= 0).sort((a, b) => {
+      if (scope === 'archived') return 0;
+      if (a.score !== b.score || scope !== 'history') return b.score - a.score;
+      return b.row.date.localeCompare(a.row.date) || a.row.rank - b.row.rank;
+    }).map(hit => hit.row) };
 }
 
 function preparePagination() {

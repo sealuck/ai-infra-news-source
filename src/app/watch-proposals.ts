@@ -17,6 +17,7 @@ interface Proposal {
   identities: Identity[];
   itemId?: string;
   evidenceTitle?: string;
+  pendingX?: { handle: string; kind: 'person' | 'organization' };
 }
 
 function identityKey([namespace, value]: Identity) {
@@ -123,9 +124,26 @@ export function seedWatchProposals(db: DatabaseSync) {
   for (const candidate of readJson(join(root, 'config', 'watch-proposals.json')) as Proposal[]) propose(db, candidate);
 }
 
+// An unverified handle is a review suggestion, not an identity for collection
+// or further author matching. The UUID-independent key also covers retries.
+export function proposeSetupAccount(db: DatabaseSync, account: {
+  name: string; kind: 'person' | 'organization'; handle: string; evidence: { title: string; url: string }[];
+}) {
+  const { name, kind, handle } = account;
+  assert(validIdentity(['x', handle]), '无效的 X 账号。');
+  if (knownIdentity(db, ['x', handle])) return false;
+  const source = account.evidence.find(item => URL.parse(item.url)?.protocol === 'https:');
+  const proposal: Proposal = { name, identities: [], reason: '请核对 X 账号归属，确认后才会采集。',
+    url: source?.url ?? 'https://x.com/' + handle, evidenceTitle: source?.title, pendingX: { handle, kind } };
+  const id = hash(['setup-account', handle.toLowerCase()]);
+  return db.prepare('INSERT INTO watch_proposal (id, reason, evidence_ref) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
+    .run(id, proposal.reason, JSON.stringify(proposal)).changes === 1;
+}
+
+
 export function proposeArchivedAuthors(db: DatabaseSync, itemId: string, revisionId: string) {
   const revision = db.prepare('SELECT title, primary_topic_id, event_id FROM event_revision WHERE id = ?').get(revisionId);
-  if (!revision || !/^(compiler|runtime|distributed|hardware|infra|models)(\/|$)/.test(String(revision.primary_topic_id))) return;
+  if (!revision || !/^(compiler|runtime|distributed|hardware|infra|models|research-interests)(\/|$)/.test(String(revision.primary_topic_id))) return;
   const sources = db.prepare(`SELECT s.source, s.canonical_url, s.external_id, s.payload_json
     FROM revision_evidence re JOIN source_record s ON s.id = re.source_record_id WHERE re.revision_id = ?
     ORDER BY s.canonical_url`).all(revisionId);
@@ -211,12 +229,29 @@ export function listWatchProposals(db: DatabaseSync) {
         : url && ['github.com', 'raw.githubusercontent.com'].includes(url.hostname) ? '来源项目' : '来源';
       return { ...proposal, identities, id: String(row.id), arxivAvailable: Boolean(paperName), paperName: paperName || undefined, paperAuthorPosition,
         evidenceUrl, evidenceTitle, evidenceLabel };
-    }).filter(proposal => proposal.arxivAvailable || proposal.identities.some(([namespace]) => namespace === 'x'));
+    }).filter(proposal => proposal.pendingX
+      ? validIdentity(['x', proposal.pendingX.handle]) && !knownIdentity(db, ['x', proposal.pendingX.handle])
+      : proposal.arxivAvailable || proposal.identities.some(([namespace]) => namespace === 'x'));
+}
+
+// An X confirmation alone does not verify a byline. Use that decision only
+// when resolving a second explicit approval for the same person and paper.
+// In particular, it must not suppress creation of an archive author proposal.
+function confirmedAccountOwners(db: DatabaseSync, paper: string, name: string) {
+  const rows = db.prepare(`SELECT p.approved_target_id AS id, p.evidence_ref FROM watch_proposal p
+    JOIN watch_target t ON t.id = p.approved_target_id AND t.kind = 'person'
+    WHERE p.state = 'approved' AND json_extract(CASE WHEN json_valid(p.evidence_ref) THEN p.evidence_ref END,
+      '$.pendingX.kind') = 'person' AND p.evidence_ref LIKE ?`).all('%' + paper + '%');
+  return rows.flatMap(row => {
+    const source = JSON.parse(String(row.evidence_ref)) as Proposal;
+    return arxivWatchPaper(source.url) === paper && normalizedByline(source.name) === normalizedByline(name)
+      ? [String(row.id)] : [];
+  });
 }
 
 export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unknown) {
   assert(typeof id === 'string' && /^[a-f0-9]{64}$/.test(id), '无效的关注候选');
-  assert(action === 'approve' || action === 'skip', '无效的关注操作');
+  assert(action === 'approve' || action === 'confirm-x' || action === 'skip', '无效的关注操作');
   return transaction(db, () => {
     const candidate = listWatchProposals(db).find(proposal => proposal.id === id);
     assert(candidate, '候选已处理或不存在');
@@ -224,17 +259,29 @@ export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unkno
       db.prepare("UPDATE watch_proposal SET state = 'skipped' WHERE id = ?").run(id);
       return;
     }
-    const identities = candidate.identities.filter(([namespace]) => namespace === 'x');
+    const pending = candidate.pendingX;
+    assert(pending ? action === 'confirm-x' : action === 'approve', '请先确认该 X 账号属于此关注对象。');
+    const identities: Identity[] = pending ? [['x', pending.handle]] : candidate.identities.filter(([namespace]) => namespace === 'x');
     const paperName = candidate.paperName;
-    const paperId = paperName ? arxivWatchPaper(candidate.url) : undefined;
-    const paperOwners = paperName && paperId ? paperWatchOwners(db, paperId, paperName) : [];
+    const paperId = paperName || pending?.kind === 'person' ? arxivWatchPaper(candidate.url) : undefined;
+    const paperOwners = paperId ? paperWatchOwners(db, paperId, paperName ?? candidate.name) : [];
+    const accountOwners = paperId ? confirmedAccountOwners(db, paperId, paperName ?? candidate.name) : [];
     const xOwners = db.prepare("SELECT target_id FROM watch_identifier WHERE namespace = 'x' AND lower(value) = ?");
-    const existing = new Set([...paperOwners.map(owner => owner.id), ...identities.flatMap(([, handle]) =>
+    const existing = new Set([...paperOwners.map(owner => owner.id), ...accountOwners, ...identities.flatMap(([, handle]) =>
       xOwners.all(handle.toLowerCase()).map(row => String(row.target_id)))]);
-    assert(existing.size <= 1, '这些身份已归属不同对象');
+    assert(existing.size <= 1, '这些身份已归属不同对象，请在关注名单中手动核对。');
     const target = [...existing][0] ?? 'watch:' + id;
+    // X tracking is a target-wide switch. Adding another handle to this target
+    // would also turn on an existing, deliberately paused account.
+    if (existing.size && identities.length) {
+      const handles = db.prepare("SELECT lower(value) AS handle FROM watch_identifier WHERE target_id = ? AND namespace = 'x'")
+        .all(target).map(row => row.handle);
+      assert(!handles.length || identities.every(([, handle]) => handles.includes(handle.toLowerCase())),
+        '此关注对象已关联其他 X 账号，请在关注名单中手动核对，原有采集设置未变。');
+    }
     const previous = db.prepare(`SELECT t.kind, t.tracking_enabled, s.removed, s.arxiv_enabled, s.arxiv_name, s.arxiv_aliases_json
       FROM watch_target t LEFT JOIN watch_target_setting s ON s.target_id = t.id WHERE t.id = ?`).get(target);
+    assert(!pending || !previous || previous.kind === pending.kind, '该账号已关联其他类型的对象。');
     assert(!paperName || !previous || previous.kind === 'person', '论文署名只能绑定到作者个人。');
     const canonicalName = typeof previous?.arxiv_name === 'string' ? previous.arxiv_name : paperName;
     assert(paperOwners.some(owner => owner.id === target) || !paperName || !canonicalName || normalizedByline(canonicalName) === normalizedByline(paperName),
@@ -244,13 +291,13 @@ export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unkno
       && !aliases.some(name => normalizedByline(name) === normalizedByline(paperName))) aliases.push(paperName);
     // A previously removed object can be followed again from the current proof, while a paused source stays paused on a merge.
     const preserving = previous && previous.removed !== 1;
-    const enableX = preserving ? previous.tracking_enabled === 1 : identities.length > 0;
+    const enableX = pending || !preserving ? identities.length > 0 : previous.tracking_enabled === 1;
     const enablePaper = preserving && previous.arxiv_enabled != null ? Number(previous.arxiv_enabled)
       : paperName ? 1 : previous?.removed === 1 ? 0 : null;
-    db.prepare(`INSERT INTO watch_target (id, kind, name, tracking_enabled) VALUES (?, 'person', ?, ?)
+    db.prepare(`INSERT INTO watch_target (id, kind, name, tracking_enabled) VALUES (?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET tracking_enabled = excluded.tracking_enabled,
         name = CASE WHEN ? THEN excluded.name ELSE name END`)
-      .run(target, canonicalName ?? candidate.name, Number(enableX), Number(Boolean(paperName)));
+      .run(target, pending?.kind ?? 'person', canonicalName ?? candidate.name, Number(enableX), Number(Boolean(paperName)));
     db.prepare(`INSERT INTO watch_target_setting (target_id, removed, arxiv_enabled, arxiv_name, arxiv_paper_id, arxiv_aliases_json)
       VALUES (?, 0, ?, ?, ?, ?)
       ON CONFLICT(target_id) DO UPDATE SET removed = 0, arxiv_enabled = excluded.arxiv_enabled,
@@ -259,7 +306,7 @@ export function decideWatchProposal(db: DatabaseSync, id: unknown, action: unkno
     const addIdentity = db.prepare('INSERT INTO watch_identifier VALUES (?, ?, ?, ?)');
     for (const identity of identities) {
       if (knownIdentity(db, identity)) continue;
-      addIdentity.run(...identity, target, candidate.url);
+      addIdentity.run(...identity, target, pending ? 'https://x.com/' + pending.handle : candidate.url);
     }
     db.prepare("UPDATE watch_proposal SET state = 'approved', approved_target_id = ? WHERE id = ?").run(target, id);
     enqueueWatchEnrichment(db, target, { mayEnableX: !previous });

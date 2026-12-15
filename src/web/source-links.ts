@@ -51,6 +51,7 @@ function sourceName(url: URL, label: string, entryTitle: string, pullTitles: Map
   const host = url.hostname.replace(/^www\./, '');
   const path = url.pathname.replace(/\/$/, '');
   const key = host + (host === 'github.com' ? path.toLowerCase() : path);
+  if (label === 'official-feed') return titles[key] ?? host;
   const pull = pullRequest(url);
   if (pull) {
     const upstream = pullTitles.get(pull.key)?.replace(/^(?:\[[^\]\r\n]+\]\s*)+/, '') ?? '';

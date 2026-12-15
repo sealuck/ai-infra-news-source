@@ -87,14 +87,24 @@ export function removeTrackedRepository(db: DatabaseSync, form: URLSearchParams)
   });
 }
 
-export function revisionCodeRepositories(db: DatabaseSync, revisionId: string, summary: unknown) {
-  const evidence = db.prepare(`SELECT s.source, s.canonical_url, s.payload_json
+export function paperSourcesByRevision(db: DatabaseSync, revisionIds: string[]) {
+  const sources = new Map<string, (Parameters<typeof paperCodeRepositories>[1][number] & { id: string })[]>();
+  if (!revisionIds.length) return sources;
+  const rows = db.prepare(`SELECT re.revision_id, s.id, s.source, s.canonical_url, s.payload_json
     FROM revision_evidence re JOIN source_record s ON s.id = re.source_record_id
-    WHERE re.revision_id = ?`).all(revisionId).map(row => ({
-    url: String(row.canonical_url), payload: JSON.parse(String(row.payload_json)) as Record<string, unknown>,
-    isPaperSource: row.source === 'arxiv',
-  }));
-  return paperCodeRepositories(summary, evidence);
+    WHERE re.revision_id IN (SELECT value FROM json_each(?))`).iterate(JSON.stringify(revisionIds));
+  for (const row of rows) {
+    const revision = String(row.revision_id);
+    const items = sources.get(revision) ?? [];
+    items.push({ id: String(row.id), url: String(row.canonical_url),
+      payload: JSON.parse(String(row.payload_json)), isPaperSource: row.source === 'arxiv' });
+    sources.set(revision, items);
+  }
+  return sources;
+}
+
+export function revisionCodeRepositories(db: DatabaseSync, revisionId: string, summary: unknown) {
+  return paperCodeRepositories(summary, paperSourcesByRevision(db, [revisionId]).get(revisionId) ?? []);
 }
 
 export function proposePaperRepositories(db: DatabaseSync, revisionId: string) {

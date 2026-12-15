@@ -1,5 +1,4 @@
-import { join } from 'node:path';
-import { readJson } from '../core/json.js';
+import { effectiveAwards } from './award-updates.js';
 import { root } from '../db/connection.js';
 import { publicSourceUrl } from './public-feed.js';
 
@@ -16,8 +15,16 @@ export type CatalogPaperAward = {
   paperUrl?: string;
   announcedOn?: string;
   authors?: string[];
+  bylineReview?: {
+    announced: string[];
+    published: string[];
+    announcementUrl: string;
+    publicationUrl: string;
+    note: string;
+  };
+  authorAliases?: Record<string, string>;
   workIndex?: string;
-  matchedAuthors?: { name: string; id: string }[];
+  matchedAuthors?: { name: string; id: string; evidenceUrls?: string[] }[];
 };
 
 export type PaperAwardInfo = { venue: string; year: number; name: string; position?: number | 'co-first' };
@@ -26,7 +33,7 @@ export const openAlexAuthorId = /^https:\/\/openalex\.org\/A[1-9]\d*$/;
 export const openAlexWorkId = /^https:\/\/openalex\.org\/W[1-9]\d*$/;
 
 export function loadPaperAwardCatalog() {
-  return readJson(join(root, 'config', 'paper-awards.json')) as CatalogPaperAward[];
+  return effectiveAwards(root).awards;
 }
 
 export function catalogAwardAuthors() {

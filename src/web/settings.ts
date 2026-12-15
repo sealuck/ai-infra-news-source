@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { loadPaperInterests } from '../app/paper-interests.js';
+import { awardStatus } from '../app/award-updates.js';
+import { root } from '../db/connection.js';
+import { paperDirections, paperMergeSuggestions } from '../app/paper-interests.js';
+import { keywordReplayText } from '../app/paper-backtest.js';
+import { setupComparison } from '../app/keyword-comparison.js';
 import { editableWatchTargets, watchNoteReferences } from '../app/watch-settings.js';
 import { arxivWatchPaper, listWatchProposals } from '../app/watch-proposals.js';
 import { hash } from '../core/json.js';
@@ -15,7 +19,8 @@ import { esc, page, safeLink } from './views.js';
 const kinds = { person: '作者', organization: '组织' };
 const watchProjectPresets = ['PyTorch', 'Apache TVM', 'Triton', 'LLVM / MLIR', 'vLLM', 'SGLang'];
 type WatchTarget = ReturnType<typeof editableWatchTargets>[number];
-type PaperTopic = ReturnType<typeof loadPaperInterests>['topics'][number];
+type PaperDirection = ReturnType<typeof paperDirections>[number];
+type PaperTopic = PaperDirection['rules'][number];
 
 const hasWatchAccount = (target: WatchTarget) => target.identities.some(identity => identity.namespace === 'x');
 export const watchTargetConfigured = (target: WatchTarget) => target.arxivEnabled || hasWatchAccount(target)
@@ -53,11 +58,13 @@ function candidateRows(proposals: ReturnType<typeof listWatchProposals>, query: 
       ? ' <small class="candidate-author-position muted">第 ' + esc(candidate.paperAuthorPosition) + ' 作者</small>' : '';
     return '<article id="candidate-' + esc(candidate.id) + '" class="settings-candidate">'
       + '<h3>' + esc(candidate.paperName ?? candidate.name) + position + '</h3>'
-      + (archivedTitle ? '' : '<p>' + esc(candidate.reason) + '</p>')
+      + (archivedTitle ? '' : '<p>' + (candidate.pendingX
+        ? safeLink('https://x.com/' + candidate.pendingX.handle, '@' + candidate.pendingX.handle) + ' · ' : '') + esc(candidate.reason) + '</p>')
       + '<form method="post" data-settings-save action="/watchlist' + (query ? '?q=' + encodeURIComponent(query) : '')
       + '" class="settings-save watch-candidate-form">' + hidden('id', candidate.id)
       + (source ? '<p class="tracking-source">' + (sourceLabel ? sourceLabel + ' · ' : '') + source + '</p>' : '')
-      + saveStatus() + '<div class="settings-actions"><button type="submit" name="action" value="approve">加入关注</button>'
+      + saveStatus() + '<div class="settings-actions"><button type="submit" name="action" value="'
+      + (candidate.pendingX ? 'confirm-x">确认账号并关注' : 'approve">加入关注') + '</button>'
       + '<button type="submit" class="secondary" name="action" value="skip">略过</button></div></form></article>';
   }).join('');
 }
@@ -247,15 +254,24 @@ function repositoryRow(item: Repository, form: string, open: boolean, colors: Ma
     + '</small></summary>' + form + '</details>';
 }
 
-function topicForm(topic?: PaperTopic, draft?: URLSearchParams, saved = false) {
+function topicForm(topic?: PaperTopic, draft?: URLSearchParams, saved = false, direction?: PaperDirection) {
   const field = (name: string, fallback = '') => esc(draft?.get(name) ?? fallback);
-  return '<form method="post" data-settings-save data-paper-topic action="/configure?tab=papers" class="settings-form">'
+  const multiple = direction && direction.rules.length > 1;
+  const group = topic && multiple ? '第 ' + (direction.rules.indexOf(topic) + 1) + ' 组' : '';
+  const toggle = topic ? '<button type="submit" class="secondary" name="action" value="'
+    + (topic.enabled ? 'disable" formnovalidate>停用' : 'enable">启用') + '</button>' : '';
+  const note = [group, topic && !topic.enabled ? '已停用' : '', topic?.artifact ? '仅匹配加速器算子论文' : ''].filter(Boolean).join(' · ');
+  const anchor = topic && direction && topic.id !== direction.id ? ' id="paper-' + esc(topic.id) + '"' : '';
+  return '<form method="post" data-settings-save data-paper-topic action="/configure?tab=papers" class="settings-form"' + anchor + '>'
     + (topic ? hidden('id', topic.id) + hidden('version', draft?.get('version') ?? hash(topic))
+      : direction ? hidden('directionId', direction.id)
       : '<label>方向名称<input name="label" required maxlength="36" value="' + field('label') + '"></label>')
+    + (note ? '<p class="settings-help">' + esc(note) + '</p>' : '')
     + '<div class="settings-fields"><label>关键词<textarea class="paper-terms" name="terms" required rows="2" placeholder=" ">' + field('terms', topic?.terms.join('\n')) + '</textarea></label>'
     + '<label>语境词（可选）<textarea class="paper-terms" name="requiresAny" rows="2" placeholder=" ">' + field('requiresAny', topic?.requiresAny?.join('\n')) + '</textarea></label></div>'
-    + trackingActions(topic ? '保存' : '添加方向', { enabled: false, saved },
-      topic ? removeButton('删除', '确定删除这个论文方向？删除后，该方向将停止参与论文采集。') : '') + '</form>';
+    + trackingActions(topic ? '保存' : direction ? '添加关键词组' : '添加方向', { enabled: false, saved },
+      topic ? toggle + removeButton('删除', multiple ? '确定删除这组关键词？其他组和历史资讯会保留。'
+        : '确定删除这个论文方向？历史资讯会保留。') : '') + '</form>';
 }
 
 function modelForm(db: DatabaseSync, draft?: URLSearchParams, saved = false) {
@@ -299,7 +315,8 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
   const model = tabs.get('tab') === 'model';
   const repositories = tabs.get('tab') === 'repositories';
   const setup = tabs.get('tab') === 'setup';
-  const watch = !papers && !model && !repositories && !setup;
+  const awards = tabs.get('tab') === 'awards';
+  const watch = !papers && !model && !repositories && !setup && !awards;
   const candidates = watch && tabs.get('view') === 'candidates';
   const targets = watch ? editableWatchTargets(db) : [];
   const tracked = watch || repositories ? trackedRepositories(db) : [];
@@ -310,16 +327,22 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
     { tab: 'watch', label: '关注名单', active: watch, icon: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m1-16a3 3 0 0 1 0 6m2 4a4 4 0 0 1 3 4v2"/>' },
     { tab: 'repositories', label: '跟踪仓库', active: repositories, icon: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9a8 8 0 0 1-8 8H6"/>' },
     { tab: 'papers', label: '论文方向', active: papers, icon: '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>' },
+    { tab: 'awards', label: '论文奖项', active: awards, icon: '<circle cx="12" cy="9" r="6"/><path d="M8 14l-2 8 6-3 6 3-2-8"/>' },
     { tab: 'setup', label: setupPageTitle, active: setup, icon: '<path d="M3 7V5h7l2 3h9v12H3V7m6 7h6m-3-3v6"/>' },
     { tab: 'model', label: '模型后端', active: model, icon: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/>' },
   ].map(({ tab, label, active, icon }) => '<a href="/configure?tab=' + tab + '"' + (active ? ' aria-current="page"' : '') + '>'
     + '<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"'
     + ' stroke-linejoin="round" aria-hidden="true" focusable="false">' + icon + '</svg><span>' + esc(label) + '</span></a>').join('') + '</nav>';
   const notice = error ? '<p class="status" role="alert">' + esc(error) + '</p>'
-    : papers && tabs.has('saved') && tabs.has('verified') ? '<p class="status" role="status">关键词已通过验证并保存。</p>'
-    : setup && tabs.has('saved') ? '<p class="status" role="status">已应用勾选项，下次采集生效。</p>'
+    : papers && tabs.has('saved') && tabs.has('replay') ? '<p class="status" role="status">'
+      + (tabs.has('verified') ? '关键词已通过验证并保存。' : '已收窄匹配条件并保存。')
+      + keywordReplayText(tabs.get('replay')) + (tabs.has('incomplete') ? '部分历史检索未完成。' : '') + '</p>'
+    : setup && tabs.has('saved') ? '<p class="status" role="status">'
+      + (tabs.has('skippedRules') ? '已跳过 ' + esc(tabs.get('skippedRules')) + ' 组停用或删除的关键词。请到论文方向重新验证后启用。'
+        : tabs.has('pendingAccounts') ? '' : '已应用勾选项，下次采集生效。')
+      + (tabs.has('pendingAccounts') ? esc(tabs.get('pendingAccounts')) + ' 个 X 账号已加入<a href="/configure?tab=watch&amp;view=candidates">待审核</a>，确认归属后才会采集。' : '') + '</p>'
     : model && tabs.has('tested') ? '<p role="status">连接成功，模型已返回 JSON。</p>'
-    : tabs.has('removed') ? '<p role="status">' + (papers ? '已删除方向，下次采集生效。' : '已移除，下次采集生效。') + '</p>'
+    : tabs.has('removed') ? '<p role="status">' + (papers ? tabs.has('direction') ? '已删除这组关键词。' : '已删除方向，下次采集生效。' : '已移除，下次采集生效。') + '</p>'
     : tabs.get('reviewed') === 'approve' ? '<p role="status">已加入关注，下次采集生效。</p>'
     : tabs.get('reviewed') === 'skip' ? '<p role="status">已略过候选。</p>' : '';
   const group = papers ? 'paper-editor' : repositories ? 'repository-editor' : 'watch-editor';
@@ -331,9 +354,24 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
   const forId = (id: string) => draft?.get('id') === id ? draft : undefined;
   const newDraft = draft && !draft.has('id') ? draft : undefined;
   let content: string;
-  if (setup) {
+  if (awards) {
+    const status = awardStatus(root);
+    const result = tabs.get('result');
+    const message = result === 'updated' ? '奖项库已更新。' : result === 'current' ? '已是最新版本。' : result === 'saved' ? '设置已保存。' : '';
+    content = '<div class="settings-section-head"><h2>论文奖项</h2></div>'
+      + '<div class="settings-list settings-form"><strong>公共奖项库 · ' + status.count + ' 条</strong>'
+      + '<p class="settings-help">版本 ' + esc(status.version) + ' · '
+      + (status.checked ? '上次成功检查 ' + esc(new Date(status.checked).toLocaleString('zh-CN')) : '尚未检查更新') + '</p>'
+      + '<p class="settings-help">其中 ' + status.pending + ' 条尚未核实全部作者身份。更新同时同步重点机构高亮规则，保留本地补充。</p>'
+      + (message && !error ? '<p role="status">' + message + '</p>' : '')
+      + '<form method="post" action="/configure?tab=awards"><button name="action" value="update">更新奖项库</button></form>'
+      + '<form method="post" action="/configure?tab=awards" class="settings-actions">'
+      + '<label><input type="checkbox" name="auto"' + (status.auto ? ' checked' : '') + '> 每月首次启动时自动检查更新</label>'
+      + '<button class="secondary" name="action" value="auto">保存</button></form></div>';
+  } else if (setup) {
     const snapshot = setupSnapshot(db);
-    content = collectionSetupForm(snapshot, setupSelection(snapshot, draft), analysis, setupJob, setupDraftId);
+    content = collectionSetupForm(snapshot, setupSelection(snapshot, draft), analysis, setupJob, setupDraftId,
+      analysis && setupComparison(db, analysis, setupDraftId));
   } else if (model) {
     content = modelForm(db, draft, !error && tabs.has('saved'));
   } else if (repositories) {
@@ -368,17 +406,26 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
         : '<p class="settings-empty">没有匹配的仓库。</p>';
     }
   } else if (papers) {
-    const topics = loadPaperInterests(db).topics.filter(topic => topic.enabled);
-    const labels = new Map(db.prepare('SELECT id, label FROM topic').all().map(topic => [String(topic.id), String(topic.label)]));
-    const adding = Boolean(newDraft) || tabs.has('new');
-    const selectedId = adding ? null : draft?.get('id') ?? tabs.get('direction');
+    const directions = paperDirections(db);
+    const addition = newDraft?.get('directionId');
+    const adding = !addition && (Boolean(newDraft) || tabs.has('new'));
+    const selectedId = adding ? null : addition ?? draft?.get('id') ?? tabs.get('direction');
+    const suggestions = paperMergeSuggestions(directions);
     content = '<div class="settings-section-head"><h2>论文方向</h2></div>'
-      + '<div class="settings-tools"><p class="settings-help">每行一个英文词或短语。关键词和语境词须出现在同一标题或摘要句中。</p>'
-      + createAction('添加论文方向', topicForm(undefined, newDraft), adding, group) + '</div>';
-    content += topics.length ? '<div class="settings-list">' + topics.map(topic =>
-        row(labels.get(topic.id) ?? topic.id, topic.terms.slice(0, 4).join(' · '),
-          topicForm(topic, forId(topic.id), !error && tabs.has('saved') && topic.id === selectedId), topic.id === selectedId,
-          'paper-' + topic.id)).join('') + '</div>' : '<p class="settings-empty">暂无论文方向。</p>';
+      + '<div class="settings-tools"><p class="settings-help">每行一个英文词或短语。任一组命中即可。若填写语境词，须在同一标题或摘要句中同时命中本组的任一关键词和任一语境词。</p>'
+      + createAction('添加论文方向', topicForm(undefined, adding ? newDraft : undefined), adding, group) + '</div>';
+    if (suggestions.length) content += '<p class="settings-help">可考虑将' + suggestions.map(({ source, target }) =>
+      '「' + esc(source.label) + '」与「' + esc(target.label) + '」').join('、') + '合并。现有规则仍各自生效。</p>';
+    content += directions.length ? '<div class="settings-list">' + directions.map(direction => {
+      const { rules, id, label } = direction;
+      const active = rules.filter(rule => rule.enabled);
+      const summary = [rules.length > 1 ? active.length + ' / ' + rules.length + ' 组启用' : !active.length ? '已停用' : '',
+        ...(active.length ? active : rules).flatMap(rule => rule.terms).slice(0, 4)].filter(Boolean).join(' · ');
+      const forms = rules.map(rule => topicForm(rule, forId(rule.id), !error && tabs.has('saved') && rule.id === selectedId, direction));
+      const add = '<details class="paper-add-rule"' + (addition === id ? ' open' : '') + '><summary>添加关键词组</summary>'
+        + topicForm(undefined, addition === id ? newDraft : undefined, false, direction) + '</details>';
+      return row(label, summary, forms.join('') + add, id === selectedId || rules.some(rule => rule.id === selectedId), 'paper-' + id);
+    }).join('') + '</div>' : '<p class="settings-empty">暂无论文方向。</p>';
   } else {
     const proposals = listWatchProposals(db);
     const pendingCount = proposals.length + targets.filter(target => !watchTargetConfigured(target)).length;
@@ -398,7 +445,8 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
       ...target.categories.map(key => trackingCategories.get(key) ?? key),
       ...target.identities.map(identity => identity.value),
     ]));
-    const queue = proposals.filter(candidate => matches([candidate.name, candidate.paperName ?? '', ...candidate.identities.map(([, value]) => value)]));
+    const queue = proposals.filter(candidate => matches([candidate.name, candidate.paperName ?? '', candidate.pendingX?.handle ?? '',
+      ...candidate.identities.map(([, value]) => value)]));
     const watchRows = (items: WatchTarget[], awaitingSource = false) => items.map(target => {
       const activeX = hasWatchAccount(target) && target.trackingEnabled;
       const status = awaitingSource ? '待启用采集' : activeX || target.arxivEnabled ? '' : '已暂停';
@@ -425,6 +473,6 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
         : '<p class="settings-empty">' + (keyword ? '没有匹配的待审核对象。' : '暂无待审核候选。') + '</p>') + '</div>';
   }
   return page('采集设置', '<div class="listing-layout settings-layout"><aside class="settings-sidebar">' + navigation + '</aside><section class="listing-column"'
-    + (watch ? ' data-watch-settings' : '') + ' aria-label="' + (setup ? setupPageTitle : model ? '模型后端' : papers ? '论文方向' : repositories ? '跟踪仓库' : '关注名单') + '">'
+    + (watch ? ' data-watch-settings' : '') + ' aria-label="' + (awards ? '论文奖项' : setup ? setupPageTitle : model ? '模型后端' : papers ? '论文方向' : repositories ? '跟踪仓库' : '关注名单') + '">'
     + notice + content + '</section></div>', { activeList: 'configure' });
 }

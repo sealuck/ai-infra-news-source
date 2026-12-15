@@ -5,6 +5,7 @@ import { parseJson } from '../core/json.js';
 import { folded } from '../core/search.js';
 import { transaction } from '../db/connection.js';
 import { writeAbstractTranslation } from './paper-reading.js';
+import { bylineIndex } from './byline-index.js';
 
 export const sectionLabels = {
   background: '作者与研究背景',
@@ -89,7 +90,7 @@ export function saveEntry(db: DatabaseSync, input: unknown, actor: 'codex' | 'us
       writeAbstractTranslation(db, eventId, revisionId, translated, text(translation.originalHash, 64, true));
     }
     const byRole = new Map(roles.map(role => [role,
-      new Map(targetOptions(db, entityKinds[role]).map(target => [folded(target.name), target.id]))]));
+      new Map(watchOptions(db, entityKinds[role]).map(target => [folded(target.name), target.id]))]));
     db.prepare(
       'INSERT INTO entry_edit VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (revision_id) DO UPDATE SET ' +
       'version = excluded.version, title = excluded.title, reason_to_read = excluded.reason_to_read, ' +
@@ -112,8 +113,16 @@ export function saveEntry(db: DatabaseSync, input: unknown, actor: 'codex' | 'us
 }
 
 export function readEntryEdit(db: DatabaseSync, revisionId: string) {
-  const row = db.prepare('SELECT * FROM entry_edit WHERE revision_id = ?').get(revisionId);
-  if (!row) return null;
+  return readEntryEdits(db, [revisionId]).get(revisionId) ?? null;
+}
+
+export function readEntryEdits(db: DatabaseSync, revisionIds: string[]) {
+  const rows = db.prepare('SELECT * FROM entry_edit WHERE revision_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(revisionIds));
+  return new Map(rows.map(row => [String(row.revision_id), parseEdit(row)]));
+}
+
+function parseEdit(row: Record<string, unknown>) {
   const data = parseJson(String(row.data_json)) as Pick<EntryDraft, 'sections' | 'sources' | 'entities'>;
   const draft: EntryDraft = { title: String(row.title), reasonToRead: String(row.reason_to_read), topicId: String(row.topic_id), ...data };
   return { draft, version: Number(row.version), actor: String(row.actor) };
@@ -225,6 +234,17 @@ export function renameEntryLabel(db: DatabaseSync, from: string, to: string, exp
 }
 
 export function targetOptions(db: DatabaseSync, kinds: string[], archivedOnly = false) {
+  if (kinds.every(kind => kind === 'project')) return watchOptions(db, kinds, archivedOnly);
+  const index = bylineIndex(db);
+  const credits = [...(kinds.includes('person') ? index.author : []),
+    ...(kinds.some(kind => kind === 'organization' || kind === 'team') ? index.organization : [])];
+  const rows = credits.filter(item => !archivedOnly || [...item.revisions].some(id => index.archived.has(id)))
+    .map(({ id, ids, name }) => ({ id, ids, name }));
+  if (kinds.includes('project')) rows.push(...watchOptions(db, ['project'], archivedOnly));
+  return rows;
+}
+
+function watchOptions(db: DatabaseSync, kinds: string[], archivedOnly = false) {
   const unique = new Map<string, { id: string; name: string; ids: string[] }>();
   const targets = db.prepare(`
     SELECT id, name, kind FROM watch_target t
@@ -247,20 +267,26 @@ export function targetOptions(db: DatabaseSync, kinds: string[], archivedOnly = 
 }
 
 export function revisionEntities(db: DatabaseSync, revisionId: string) {
-  const entities = { author: [] as string[], organization: [] as string[], project: [] as string[] };
+  return entitiesByRevision(db, [revisionId]).get(revisionId)!;
+}
+
+export function entitiesByRevision(db: DatabaseSync, revisionIds: string[]) {
+  const result = new Map<string, Record<EntityRole, string[]>>();
+  for (const id of revisionIds) result.set(id, { author: [], organization: [], project: [] });
   const seen = new Set<string>();
   const rows = db.prepare(`
-    SELECT rt.role, t.name FROM effective_revision_target rt
-    JOIN watch_target t ON t.id = rt.target_id WHERE rt.revision_id = ?
-    ORDER BY t.tracking_enabled DESC, t.name
-  `).all(revisionId);
+    SELECT rt.revision_id, rt.role, t.name FROM effective_revision_target rt
+    JOIN watch_target t ON t.id = rt.target_id WHERE rt.revision_id IN (SELECT value FROM json_each(?))
+    ORDER BY rt.revision_id, t.tracking_enabled DESC, t.name
+  `).all(JSON.stringify(revisionIds));
   for (const row of rows) {
+    const id = String(row.revision_id);
     const role = String(row.role) as EntityRole;
     const name = String(row.name);
-    const key = role + ':' + folded(name);
+    const key = JSON.stringify([id, role, folded(name)]);
     if (seen.has(key)) continue;
-    entities[role].push(name);
+    result.get(id)![role].push(name);
     seen.add(key);
   }
-  return entities;
+  return result;
 }

@@ -202,11 +202,12 @@ async function indexedWorks(scope: Record<string, string>, read: ReadSource): Pr
   }).sort((a, b) => (b.citations ?? 0) - (a.citations ?? 0));
 }
 
-export async function searchSetupOpenAlex(terms: string[], read: ReadSource, requiresAny: string[] = []) {
+export async function searchSetupOpenAlex(terms: string[], read: ReadSource, requiresAny: string[] = [], onIncomplete?: () => void) {
   const batches = Array.from({ length: Math.ceil(terms.length / 6) }, (_, index) => terms.slice(index * 6, index * 6 + 6));
   const results = await Promise.allSettled(batches.map(batch =>
     indexedWorks({ 'search.title_and_abstract': requiresAny.length
       ? '(' + quotedTerms(batch) + ') AND (' + quotedTerms(requiresAny) + ')' : quotedTerms(batch), 'per-page': '48' }, read)));
+  if (results.some(result => result.status === 'rejected')) onIncomplete?.();
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []).flatMap(work =>
     work.abstract ? [{ id: work.arxivId ?? work.url.slice('https://openalex.org/'.length), title: work.title, abstract: work.abstract, submitted: null,
       authors: work.authors.map(author => author.name), categories: [] } satisfies SetupPaper] : []);

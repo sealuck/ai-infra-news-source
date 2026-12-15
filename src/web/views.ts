@@ -1,5 +1,6 @@
 import { listingTransitionStyles, siteStyles } from './styles.js';
 import { newsTitle } from '../core/news-title.js';
+import type { EntryFigure } from '../app/news-figures.js';
 import { beijingDate, type TimeEvidence } from '../core/time.js';
 import { exactPublication } from '../core/news-digest.js';
 import { folded } from '../core/search.js';
@@ -11,6 +12,7 @@ type PageItem = {
   date: unknown; included_on: unknown; report_section: unknown; archived_at: string | null; labels: string[]; kind: string;
   authors: string[]; affiliations: string[]; authorNotes: Map<string, PaperCredit>; published: TimeEvidence;
   projectOrganizations?: ProjectOrganization[];
+  figure?: EntryFigure;
   blocks: { label?: string; text: string; background?: boolean }[];
   sources: { label: string; url: string }[];
 };
@@ -165,14 +167,23 @@ function creditList(credits: { label: string; names: string[]; render?: (name: s
     + credit.names.map(credit.render ?? esc).join('、') + '</dd></div>').join('') + '</dl>' : '';
 }
 
-const highlightedInstitutionNames = new Set(highlightedInstitutions.map(name => name.toLowerCase()));
-const institutionNames = [...new Set([...highlightedInstitutionNames, ...institutionDisplayNames.keys()])];
-const institutionPattern = new RegExp(institutionNames.sort((a, b) => b.length - a.length).map(name => {
-  const escaped = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
-  return /[a-z]/i.test(name) ? '(?<![\\p{Script=Latin}\\p{N}])' + escaped + '(?![\\p{Script=Latin}\\p{N}])' : escaped;
-}).join('|'), 'giu');
+function institutionMatcher() {
+  const highlightedInstitutionNames = new Set(highlightedInstitutions.map(name => name.toLowerCase()));
+  const institutionNames = [...new Set([...highlightedInstitutionNames, ...institutionDisplayNames.keys()])];
+  const institutionPattern = new RegExp(institutionNames.sort((a, b) => b.length - a.length).map(name => {
+    const escaped = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+    return /[a-z]/i.test(name) ? '(?<![\\p{Script=Latin}\\p{N}])' + escaped + '(?![\\p{Script=Latin}\\p{N}])' : escaped;
+  }).join('|'), 'giu');
 
+  return { highlightedInstitutionNames, institutionPattern, rules: highlightedInstitutions };
+}
+let matcher = institutionMatcher();
+function currentMatcher() {
+  if (matcher.rules !== highlightedInstitutions) matcher = institutionMatcher();
+  return matcher;
+}
 function institutionCredit(name: string) {
+  const { highlightedInstitutionNames, institutionPattern } = currentMatcher();
   const display = institutionDisplayNames.get(name.trim().toLowerCase()) ?? name;
   let html = '';
   let cursor = 0;
@@ -184,6 +195,11 @@ function institutionCredit(name: string) {
     cursor = match.index + match[0].length;
   }
   return html + esc(display.slice(cursor));
+}
+
+function newsAuthorCredit(name: string) {
+  // Company bylines must match in full. People and handles may mention a company.
+  return currentMatcher().highlightedInstitutionNames.has(name.trim().toLowerCase()) ? institutionCredit(name) : esc(name);
 }
 
 const paperAuthorKey = (name: string) => arxivAuthorText(name).toLowerCase();
@@ -243,7 +259,7 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
   const archiveQuery = row.archived_at ? listQuery : undefined;
   const paper = row.kind === 'paper';
   const credits = paper ? paperCredits(row.authors, row.affiliations, row.authorNotes, 'card') : creditList([
-    { label: '作者', names: row.authors }, { label: '相关单位', names: row.affiliations, render: institutionCredit },
+    { label: '作者', names: row.authors, render: newsAuthorCredit }, { label: '相关单位', names: row.affiliations, render: institutionCredit },
     { label: '项目机构', names: (row.projectOrganizations ?? []).map(org => org.name), render: name => {
       const organization = row.projectOrganizations?.find(org => org.name === name);
       return '<strong class="project-organization">' + safeLink(organization?.url, name) + '</strong>';
@@ -252,7 +268,7 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
   const detailUrl = '/events/' + encodeURIComponent(row.event_id) + listQuery;
   const detailLink = row.hasDetail ? '<a class="feed-detail" aria-label="查看详情：' + esc(row.title) + '" href="' + esc(detailUrl) + '">详情</a>' : '';
   const archive = !readOnly && row.state !== 'archived'
-    ? '<button class="secondary" form="review-list" type="submit" value="archive" data-single-review>归档</button>' : '';
+    ? '<button class="secondary" form="review-list" type="submit" value="archive" aria-label="归档：' + esc(row.title) + '" data-single-review>归档</button>' : '';
   const titleActions = detailLink || archive ? '<div class="feed-title-actions">' + detailLink + archive + '</div>' : '';
   const selection = readOnly ? '' : '<label class="entry-select"><input type="checkbox" form="review-list" name="reviewItem" aria-label="选择 ' + esc(row.title)
     + '" value="' + esc(row.id) + '" data-version="' + row.state_version + '"></label>';
@@ -266,11 +282,24 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
     + '</div></div>'
     + credits
     + feedCopy(row.blocks)
+    + (row.figure ? feedFigure(row.figure, row.title, row.sources) : '')
     + '<footer class="feed-footer">' + (row.sources.length ? '<div class="feed-sources"><strong>来源</strong><ul>'
     + row.sources.map(source => '<li>' + safeLink(source.url, source.label) + '</li>').join('') + '</ul></div>' : '')
     + (readOnly ? readOnlyLabels(row.labels, archiveQuery) : labelControls(row.event_id, row.labels, archiveQuery)) + '</footer>'
     + '</article>';
 }
+function feedFigure(figure: EntryFigure, title: string, sources: PageItem['sources']) {
+  const url = new URL(figure.source);
+  const author = /^(?:www\.)?(?:x|twitter)\.com$/.test(url.hostname) && /^\/([\w]{1,15})\/status\//.exec(url.pathname);
+  const credit = author ? '@' + author[1] : url.hostname.replace(/^www\./, '');
+  const caption = sources.some(s => s.url === figure.source) ? ''
+    : '<figcaption>图源 ' + safeLink(figure.source, credit) + '</figcaption>';
+  return '<figure class="feed-figure"><a class="figure-preview" href="' + esc(figure.src) + '" target="_blank" rel="noreferrer"'
+    + ' aria-label="放大查看：' + esc(title) + '"><img loading="lazy" decoding="async" src="' + esc(figure.src)
+    + '" width="' + figure.width + '" height="' + figure.height + '" alt="' + esc(figure.description || title + '，原帖配图') + '"></a>'
+    + caption + '</figure>';
+}
+
 function feedCopy(blocks: PageItem['blocks']) {
   const render = (block: PageItem['blocks'][number]) => (block.label ? '<h3>' + esc(block.label) + '</h3>' : '') + paragraphs(block.text);
   const background = blocks.find(block => block.background);
@@ -287,9 +316,60 @@ export function cards(rows: PageItem[], topicLabel: (id: string) => string, hist
 }
 
 export const client = `
+onPage(document, 'click', event => {
+  const link = event.target.closest?.('.figure-preview');
+  if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const modal = document.createElement('dialog');
+  modal.className = 'figure-viewer';
+  modal.setAttribute('aria-label', link.getAttribute('aria-label'));
+  const image = link.querySelector('img').cloneNode();
+  image.loading = 'eager';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '关闭';
+  const full = document.createElement('a');
+  full.href = link.href;
+  full.target = '_blank';
+  full.rel = 'noreferrer';
+  full.textContent = '查看原图';
+  const tools = document.createElement('div');
+  tools.append(full, close);
+  modal.append(image, tools);
+  modal.addEventListener('click', e => { if (e.target !== full) modal.close(); });
+  modal.addEventListener('close', () => modal.remove(), { once: true });
+  document.querySelector('main').append(modal);
+  modal.showModal();
+});
+function hideBrokenFigure(img) {
+  if (img?.matches?.('.figure-preview img')) img.closest('.feed-figure').hidden = true;
+}
+onPage(document, 'error', event => hideBrokenFigure(event.target), { capture: true });
+for (const img of document.querySelectorAll('.figure-preview img')) {
+  if (img.complete && !img.naturalWidth) hideBrokenFigure(img);
+}
+
 const reviewMessages = {
   archive: '已归档', restore: '已取消归档', delete: '已删除',
 };
+function restoredLinks(status, links) {
+  if (!links.length) return;
+  if (links.length === 1) {
+    links[0].textContent = '查看已恢复条目';
+    status.append(' ', links[0]);
+    return;
+  }
+  const group = document.createElement('details');
+  const heading = document.createElement('summary');
+  heading.textContent = '查看已恢复条目';
+  group.append(heading);
+  for (const link of links) {
+    const row = document.createElement('div');
+    row.append(link);
+    group.append(row);
+  }
+  status.append(group);
+}
 for (const form of document.querySelectorAll('form[data-review]')) {
   const message = form.querySelector('[role=status]');
   const results = form.dataset.review === 'list' ? document.querySelector('[data-review-results]') : null;
@@ -321,6 +401,8 @@ for (const form of document.querySelectorAll('form[data-review]')) {
     if (saving || !event.submitter || event.submitter.disabled) return;
     const controls = [...form.elements];
     const single = event.submitter.hasAttribute('data-single-review') ? event.submitter.closest('[data-review-row]') : null;
+    const moveFocus = single && document.activeElement === event.submitter;
+    const adjacent = moveFocus && (single.nextElementSibling ?? single.previousElementSibling);
     const feedback = single?.querySelector('.single-review-status') ?? message;
     const marked = single
       ? [single.querySelector('input[name=reviewItem]')]
@@ -362,11 +444,19 @@ for (const form of document.querySelectorAll('form[data-review]')) {
       const output = await response.json();
       if (!response.ok) throw new Error(output.error);
       const failed = [];
+      const restored = [];
       let saved = 0;
       for (const [index, item] of output.items.entries()) {
         if (item.ok) {
           saved++;
-          marked[index].closest('[data-review-row]')?.remove();
+          const row = marked[index].closest('[data-review-row]');
+          if (item.restoredUrl) {
+            const link = document.createElement('a');
+            link.href = item.restoredUrl;
+            link.textContent = row?.querySelector('h2')?.textContent || '条目 ' + (index + 1);
+            restored.push(link);
+          }
+          row?.remove();
         } else failed.push(item.error);
       }
       if (saved && form.isConnected && form.dataset.review === 'detail') {
@@ -386,7 +476,10 @@ for (const form of document.querySelectorAll('form[data-review]')) {
         const newRevisions = next.querySelector('.previous-revisions');
         if (oldRevisions?.open && newRevisions) newRevisions.open = true;
         const status = next.querySelector('form[data-review] [role=status]');
-        if (status) status.textContent = reviewMessages[action];
+        if (status) {
+          status.textContent = reviewMessages[action];
+          restoredLinks(status, restored);
+        }
         current.replaceWith(next);
         window.scrollTo(0, scroll);
         mountPage();
@@ -400,12 +493,19 @@ for (const form of document.querySelectorAll('form[data-review]')) {
         if (!document.querySelector('[data-history-next]:not([hidden])')) results.replaceChildren(empty);
       }
       message.textContent = [saved ? reviewMessages[action] + ' ' + saved + ' 条。' : '', ...new Set(failed)].filter(Boolean).join(' ');
+      restoredLinks(message, restored);
       if (single && !saved) feedback.textContent = message.textContent;
     } catch (error) { feedback.textContent = error.message || '保存失败'; }
     finally {
       saving = false;
       for (const button of buttons) button.disabled = false;
       syncBatchActions();
+      if (moveFocus && form.isConnected && document.activeElement === document.body) {
+        const target = single.isConnected ? event.submitter : adjacent?.querySelector('[data-single-review]')
+          ?? document.querySelector('[data-history-next]:not([hidden])') ?? message;
+        if (target === message) message.tabIndex = -1;
+        target.focus();
+      }
     }
   });
 }

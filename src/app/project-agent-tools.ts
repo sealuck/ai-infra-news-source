@@ -6,16 +6,25 @@ import { searchAssistantWeb } from './assistant-web-search.js';
 import { commitManualArchive, manualArchiveMode, paperArchiveHasGaps, prepareManualArchive, type ManualKind,
   type ManualPreview } from './manual-archive.js';
 import { prepareProjectAction } from './project-actions.js';
+import { assistantKeywords } from './assistant-keywords.js';
+import { createKeywordReviewer } from './assistant-keyword-review.js';
+import { setupModel } from './collection-setup.js';
 import type { openProjectSandbox } from './project-sandbox.js';
-import { assistantEdition, assistantEntry, getEvents, listTopics, readAssistantEntry, searchCandidates } from './queries.js';
-import { dateOnly } from '../core/time.js';
+import { assistantEdition, assistantEntry, getEvents, getReport, listTopics, readAssistantEntry, searchCandidates } from './queries.js';
+import { bylineIndex, organizationFilterName } from './byline-index.js';
+import { hash } from '../core/json.js';
+import { arxivEntryId, folded } from '../core/search.js';
+import { dateOnly, issueWindow } from '../core/time.js';
 
 const string = { type: 'string' };
+const toolOutputLimit = 18_000;
+const searchPageSize = 12;
 const views = ['current', 'history', 'archived'] as const;
-const arxivEntryId = /^(?:arxiv:|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/)?(\d{4}\.\d{4,5})(v[1-9]\d*)?(?:\.pdf)?$/i;
+const searchViews = ['all', 'today', 'inbox', 'unarchived', ...views];
 
-export type AssistantReference = { ref: string; title: string; url: string; excerpt: string };
-export type AssistantEvidence = { local: Map<string, AssistantReference>; web: Map<string, AssistantReference> };
+type SearchPosition = { filters: Record<string, unknown>; fingerprint: string; read: number; total: number };
+export type AssistantReference = { ref: string; title: string; url: string; excerpt: string; id?: string; revisionId?: string };
+export type AssistantEvidence = { local: Map<string, AssistantReference>; web: Map<string, AssistantReference>; search?: SearchPosition };
 export type AssistantProposal = {
   id: string;
   kind: 'archive' | 'project-action';
@@ -23,7 +32,8 @@ export type AssistantProposal = {
   details: { text: string; href?: string }[];
 };
 export type PendingAssistantProposal = AssistantProposal & { confirm: () => string };
-export type ProjectAssistantResult = { answer: string; local?: AssistantReference[]; web?: AssistantReference[]; archivedUrl?: string };
+export type ProjectAssistantResult = { answer: string; local?: AssistantReference[]; web?: AssistantReference[]; archivedUrl?: string; search?: SearchPosition };
+export type PreviousAssistantResult = Pick<ProjectAssistantResult, 'local' | 'search'>;
 
 const archiveFieldLabels = {
   digest: '简评', reasonToRead: '阅读理由', authors: '作者', affiliations: '机构', authorBackground: '作者背景',
@@ -83,6 +93,50 @@ function remember(references: Map<string, AssistantReference>, prefix: string, i
   return value;
 }
 
+type LocalEntry = NonNullable<ReturnType<typeof assistantEntry>>;
+
+function localReference(entry: LocalEntry, multipleVersions: boolean) {
+  // A single event can have a different title, summary and source in each
+  // edition. Its detail page has a separate source section per paper version.
+  const anchor = multipleVersions && entry.kind === 'paper' ? '#section-' + encodeURIComponent(entry.revisionId) + '-sources' : '';
+  return { id: entry.id, revisionId: entry.revisionId, title: entry.title.slice(0, 1200), excerpt: entry.digest.slice(0, 360),
+    url: '/events/' + encodeURIComponent(entry.id) + anchor };
+}
+
+function detailResult(db: DatabaseSync, entry: LocalEntry, citation: AssistantReference, offset: unknown) {
+  const signed = entry.kind === 'paper' ? bylineIndex(db).credits.get(entry.revisionId) : undefined;
+  const authors = signed?.authors ?? entry.authors;
+  const affiliations = signed?.affiliations ?? entry.affiliations;
+  const count = Math.max(authors.length, affiliations.length);
+  assert(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && (!offset || offset < count),
+    '署名位置无效，请从第一位作者重新读取。');
+  const end = offset + 24;
+  const page = (values: string[]) => values.slice(offset, end).map(value => value.slice(0, 120));
+  const byline = { authors: page(authors), affiliations: page(affiliations), authorCount: authors.length,
+    affiliationCount: affiliations.length, bylineOffset: offset, nextBylineOffset: count > end ? end : null };
+  const identity = { id: entry.id, revisionId: entry.revisionId, version: entry.version, title: citation.title,
+    ref: citation.ref, url: citation.url, ...byline };
+  if (offset) return { status: 'ok', entry: identity };
+  const full = { status: 'ok', entry: { ...entry, ...identity } };
+  if (JSON.stringify(full).length <= toolOutputLimit) return full;
+  // Preserve the evidence and valid JSON even for very long notes and bylines.
+  return { status: 'ok', truncated: true, entry: { ...identity, digest: citation.excerpt, sources: entry.sources } };
+}
+
+function matchingCredits(db: DatabaseSync, role: 'author' | 'organization', value?: string) {
+  if (!value) return;
+  const index = bylineIndex(db);
+  const key = folded(role === 'author' ? value : organizationFilterName(value));
+  const options = index[role].filter(option => option.ids.includes(value) || folded(option.name) === key
+    || role === 'author' && folded(option.name.split(' · ')[0]) === key);
+  const revisions = new Set(options.flatMap(option => [...option.revisions]));
+  // Some company filters group several specific labs under the parent name.
+  if (role === 'organization') for (const [revision, credits] of index.credits) {
+    if (credits.affiliations.some(name => folded(name) === folded(value))) revisions.add(revision);
+  }
+  return { revisions, ambiguous: role === 'author' && options.filter(option => option.revisions.size).length > 1 };
+}
+
 function text(fields: Record<string, unknown>, key: string) {
   const value = fields[key];
   assert(typeof value === 'string' && value.trim(), '缺少字段 ' + key);
@@ -98,10 +152,10 @@ function tool(name: string, description: string, properties: Record<string, unkn
       assert(args && typeof args === 'object' && !Array.isArray(args), '需要结构化操作参数。');
       const result = await run(args as Record<string, unknown>, signal);
       const output = JSON.stringify(result);
-      const content = output.length <= 18000 ? output : output.slice(0, 17600) + '\n[工具输出已截断]';
+      const content = output.length <= toolOutputLimit ? output : output.slice(0, toolOutputLimit - 400) + '\n[工具输出已截断]';
       const search = name === 'search_entries' || name === 'search_web';
-      const outcome = result as { items?: unknown[]; total?: number; error?: unknown; code?: number | null };
-      const details = search ? { matchCount: outcome.total ?? outcome.items?.length, failed: Boolean(outcome.error) }
+      const outcome = result as { items?: unknown[]; total?: number; read?: number; error?: unknown; code?: number | null };
+      const details = search ? { matchCount: outcome.total ?? outcome.items?.length, read: outcome.read, failed: Boolean(outcome.error) }
         : name === 'run_command' ? { failed: outcome.code !== 0 } : {};
       return { details, content: [{ type: 'text', text: content }] };
     },
@@ -110,8 +164,10 @@ function tool(name: string, description: string, properties: Record<string, unkn
 
 export function projectTools(db: DatabaseSync, sandbox?: ReturnType<typeof openProjectSandbox>,
   evidence: AssistantEvidence = { local: new Map(), web: new Map() },
-  onProposal?: (proposal: PendingAssistantProposal) => void): AgentTool[] {
+  onProposal?: (proposal: PendingAssistantProposal) => void, previous?: PreviousAssistantResult): AgentTool[] {
   const drafts = new Map<number, ManualPreview>();
+  const keywordReviewer = createKeywordReviewer((instructions, evidence, signal) => setupModel(db, signal)(instructions, evidence));
+  const pages = new Map<string, SearchPosition>();
   let nextDraft = 0;
   function stage(proposal: Omit<PendingAssistantProposal, 'id'>) {
     if (!onProposal) return false;
@@ -119,56 +175,134 @@ export function projectTools(db: DatabaseSync, sandbox?: ReturnType<typeof openP
     return true;
   }
   const tools = [
-    tool('search_entries', 'Search the local news library. view=today means the edition dated today in China; view=current means the latest stored edition. Default all. An edition can be missing or have incomplete source coverage. Use a short keyword or arXiv ID/URL; omit keyword for edition overviews. from/through are publication dates (YYYY-MM-DD). Cite [L1] etc. Follow up with read_entry for authors, evidence or analysis.',
-      { view: { enum: ['all', 'today', ...views] }, keyword: string, kind: { enum: ['paper', 'other'] }, from: string, through: string }, [], args => {
+    tool('search_entries', 'Search local news. edition=YYYY-MM-DD selects the original Beijing daily issue, including archived items and earlier publications. view=today/current selects today/latest stored full issue. view=inbox is the personal current list, view=unarchived is all unarchived, view=history is local history, view=archived is the archive. Default all. from/through filter publication dates only. author and organization match the saved byline, not mentions. Use short keywords or arXiv ID/URL. Coverage counts source scopes. For unpublished dates, collected has no review yet, unselected has zero selections. Continue this search with cursor=nextCursor alone while remaining>0. To continue the previous answer use resume=true alone. Cite [L1] etc.',
+      { view: { enum: searchViews }, edition: string, keyword: string, author: string, organization: string,
+        kind: { enum: ['paper', 'other'] }, from: string, through: string, cursor: string, resume: { type: 'boolean' } }, [], input => {
+        const resume = input.resume === true;
+        assert(!resume || Object.keys(input).length === 1, '接着上轮检索时只传 resume=true。');
+        const page = resume ? previous?.search : input.cursor === undefined ? undefined : pages.get(text(input, 'cursor'));
+        if (resume) assert(page && page.read < page.total, '上一轮没有可继续的检索，请重新指定范围。');
+        assert(input.cursor === undefined || page, '翻页位置无效，请在本轮重新检索。');
+        const args = { ...page?.filters, ...input };
         const view = args.view ?? 'all';
-        assert(view === 'all' || view === 'today' || views.some(candidate => candidate === view), '请选择有效的资讯范围。');
+        assert(typeof view === 'string' && searchViews.includes(view), '请选择有效的资讯范围。');
         assert(args.kind === undefined || args.kind === 'paper' || args.kind === 'other', '请选择有效的资讯类型。');
         const keyword = typeof args.keyword === 'string' ? args.keyword.trim().slice(0, 200) : '';
+        const author = args.author === undefined ? undefined : text(args, 'author');
+        const organization = args.organization === undefined ? undefined : text(args, 'organization');
+        const edition = args.edition === undefined ? undefined : dateOnly(text(args, 'edition'));
         const from = args.from === undefined ? undefined : dateOnly(text(args, 'from'));
         const through = args.through === undefined ? undefined : dateOnly(text(args, 'through'));
+        assert(!edition || ['all', 'archived', 'unarchived'].includes(view), '指定日报日期请单独使用 edition，可另按归档状态筛选。');
         assert(!from || !through || from <= through, '发布日期范围无效。');
-        const { today, timeZone, latestEdition, todayEdition } = assistantEdition(db);
-        const editionOnly = view === 'today' || view === 'current';
-        const selectedEdition = view === 'today' ? todayEdition : view === 'current' ? latestEdition : null;
+        const filters = { view, keyword, kind: args.kind, edition, author, organization, from, through };
+        if (page) assert.equal(hash(filters), hash(page.filters), '翻页时检索条件必须保持一致。');
+        const { today, timeZone, latestEdition, todayEdition, latestCollection, todayCollection } = assistantEdition(db);
+        const requested = edition && assistantEdition(db, issueWindow(edition).until);
+        const editionOnly = Boolean(edition) || view === 'today' || view === 'current';
+        const selectedEdition = requested ? requested.todayEdition : view === 'today' ? todayEdition : view === 'current' ? latestEdition : null;
         const scope = { view, today, timeZone, latestEdition, ...(editionOnly ? { selectedEdition } : {}),
+          ...(requested ? { edition, ...(requested.todayCollection ? { selectedCollection: requested.todayCollection } : {}) }
+            : view === 'today' ? (todayCollection ? { todayCollection } : {}) : (latestCollection ? { latestCollection } : {})),
+          ...(author || organization ? { byline: { author, organization } } : {}),
           ...(from || through ? { publicationDates: { from, through } } : {}) };
-        if (view === 'today' && !selectedEdition) return { scope, status: 'no_today_edition', items: [], total: 0 };
-        if (editionOnly && !selectedEdition) return { scope, status: 'no_edition', items: [], total: 0 };
-        if (selectedEdition?.entries === 0) return { scope, status: 'empty_edition', items: [], total: 0 };
-        assert(keyword || editionOnly || from || through || view !== 'all', '请输入关键词或指定检索范围。');
+        const empty = (status: string) => {
+          delete evidence.search;
+          return { scope, status, items: [], total: 0, read: 0, remaining: 0, nextCursor: null };
+        };
+        if (!page && editionOnly && !selectedEdition) return empty(view === 'today' ? 'no_today_edition' : 'no_edition');
+        if (!page && selectedEdition?.entries === 0) return empty('empty_edition');
+        assert(keyword || author || organization || args.kind || editionOnly || from || through || view !== 'all', '请输入关键词或指定检索范围。');
         const arxiv = arxivEntryId.exec(keyword);
         const requestedVersion = arxiv?.[2]?.toLowerCase();
         const eventId = arxiv ? 'arxiv:' + arxiv[1] : undefined;
-        const search = (revisionKey?: string) => views.filter(candidate => editionOnly ? candidate === 'current' : view === 'all' || candidate === view)
-          .flatMap(candidate => searchCandidates(db, candidate, {
+        const byAuthor = matchingCredits(db, 'author', author);
+        const byOrganization = matchingCredits(db, 'organization', organization);
+        const members = selectedEdition ? new Map(getReport(db, selectedEdition.date).items.map(item => [item.revision_id, item])) : undefined;
+        const unavailable = members ? [...members.values()].filter(row => row.state === 'deleted').length : 0;
+        const search = (revisionKey?: string) => {
+          const query = (candidate: typeof views[number] | 'pending', publicEditions = false) => searchCandidates(db, candidate, {
             keyword: arxiv ? undefined : keyword, onlyPapers: args.kind === 'paper', onlyOther: args.kind === 'other',
-            publicEditions: editionOnly, includeLabels: true,
-          }, { eventId, revisionKey, editionCutoff: selectedEdition?.cutoff, from, through })).sort((a, b) => b.score - a.score);
+            publicEditions, includeLabels: true,
+          }, { eventId, revisionKey, editionCutoff: selectedEdition?.cutoff, from, through });
+          const rows = members ? query('current', true) : view === 'inbox' ? query('current')
+            : view === 'all' || view === 'unarchived' ? [...query('pending'), ...query('history'), ...(view === 'all' ? query('archived') : [])]
+            : view === 'archived' ? query('archived') : query('history');
+          // Legacy skipped rows are still part of the original issue.
+          if (members && [...members.values()].some(row => row.state === 'skipped')) {
+            rows.push(...query('history').filter(row => members.get(row.revisionId)?.state === 'skipped'));
+          }
+          return rows.filter(({ revisionId }) => (!byAuthor || byAuthor.revisions.has(revisionId))
+            && (!byOrganization || byOrganization.revisions.has(revisionId))
+            && (!members || view === 'all' || view === 'today' || view === 'current'
+              || (view === 'archived') === (members.get(revisionId)?.state === 'archived')))
+            .sort((a, b) => b.score - a.score || (members ? members.get(a.revisionId)!.rank - members.get(b.revisionId)!.rank : 0));
+        };
         const matches = search(requestedVersion);
         const rows = requestedVersion && !matches.length ? search() : matches;
         const seen = new Set<string>();
         const unique = rows.filter(row => !seen.has(row.id) && seen.add(row.id));
-        const page = unique.slice(0, 12);
-        const events = getEvents(db, page.map(row => row.id));
-        const items = page.map(row => {
-          const entry = assistantEntry(db, events.get(row.id)!, row.revisionId)!;
-          const citation = remember(evidence.local, 'L', { title: entry.title, url: '/events/' + encodeURIComponent(entry.id), excerpt: entry.digest.slice(0, 360) });
-          return { ...citation, title: entry.title, excerpt: entry.digest.slice(0, 360), id: entry.id, revisionId: entry.revisionId, version: entry.version,
-            kind: entry.kind, topicId: entry.topicId, state: entry.state, publicationDate: entry.publicationDate, editions: entry.editions };
-        });
-        return { scope, status: items.length ? 'ok' : 'no_match', items, total: unique.length,
+        const fingerprint = hash([selectedEdition?.cutoff, unique]);
+        if (page) assert(page.fingerprint === fingerprint && page.total === unique.length && Number.isSafeInteger(page.read)
+          && page.read > 0 && page.read < page.total, '检索结果已变化，上次还有 ' + (page.total - page.read) + ' 条未读，请从第一页重新检索。');
+        const offset = page?.read ?? 0;
+        const rowsOnPage = unique.slice(offset, offset + searchPageSize);
+        const events = getEvents(db, rowsOnPage.map(row => row.id));
+        const nextCursor = randomUUID();
+        const result = { scope, status: unique.length ? 'ok' : 'no_match', total: unique.length, offset,
+          ...(unavailable ? { unavailable } : {}), ...(byAuthor?.ambiguous ? { ambiguousAuthor: true } : {}),
           ...(requestedVersion ? { requestedVersion, requestedVersionAvailable: matches.length > 0 } : {}) };
+        const items = [];
+        const citations = new Map(evidence.local);
+        // Keep JSON intact even when long titles make a full page exceed the tool limit.
+        let size = JSON.stringify({ ...result, items: [], read: unique.length, remaining: unique.length, nextCursor }).length;
+        for (const row of rowsOnPage) {
+          const event = events.get(row.id)!;
+          const entry = assistantEntry(db, event, row.revisionId)!;
+          const citation = remember(citations, 'L', localReference(entry, event.revisions.length > 1));
+          const member = members?.get(row.revisionId);
+          // assistantEntry normally returns only the five most recent occurrences.
+          const editions = member && selectedEdition && !entry.editions.some(row => row.issue === selectedEdition.date)
+            ? [{ issue: selectedEdition.date, section: member.section }, ...entry.editions] : entry.editions;
+          const signed = entry.kind === 'paper' ? bylineIndex(db).credits.get(row.revisionId) : undefined;
+          const item = { ...citation, version: entry.version, kind: entry.kind, topicId: entry.topicId,
+            state: entry.state, publicationDate: entry.publicationDate, editions,
+            ...(member ? { rank: member.rank, section: member.section } : {}),
+            ...(signed ? { authors: entry.authors, affiliations: entry.affiliations,
+              authorCount: signed.authors.length, affiliationCount: signed.affiliations.length } : {}) };
+          size += JSON.stringify(item).length + (items.length ? 1 : 0);
+          if (size > toolOutputLimit) {
+            assert(items.length, '检索条目过长，尚有 ' + (unique.length - offset) + ' 条未读。');
+            break;
+          }
+          evidence.local.set(citation.url, citation);
+          items.push(item);
+        }
+        const read = offset + items.length;
+        const remaining = unique.length - read;
+        if (remaining) {
+          evidence.search = { filters, fingerprint, read, total: unique.length };
+          pages.set(nextCursor, evidence.search);
+        } else delete evidence.search;
+        return { ...result, items, read, remaining, nextCursor: remaining ? nextCursor : null };
       }),
-    tool('read_entry', 'Read one saved entry and its version. Use id and revisionId from search_entries. Returns authors, publication dates, saved edition, digest, abstract and analysis; includeReading also returns the saved longer reading notes when available. Read only.',
-      { id: string, revisionId: string, includeReading: { type: 'boolean' } }, ['id'], args => {
-        const id = text(args, 'id');
+    tool('read_entry', 'Read a saved entry with id and revisionId from search_entries. For a reference from the immediately previous answer, use id=previous:L3, then cite the new ref. Returns authors, publication dates, recent editions, digest, abstract, analysis and source links. Set includeReading for longer reading notes. For longer bylines pass nextBylineOffset as bylineOffset with the same id and revisionId.',
+      { id: string, revisionId: string, includeReading: { type: 'boolean' }, bylineOffset: { type: 'integer', minimum: 0 } }, ['id'], args => {
+        const key = text(args, 'id');
+        const prior = key.startsWith('previous:') ? previous?.local?.find(row => row.ref === key.slice(9)) : undefined;
+        if (key.startsWith('previous:')) assert(prior?.id && prior.revisionId && args.revisionId === undefined,
+          '无法定位上轮引用的版本，请按论文名称或编号重新检索。');
+        const id = prior?.id ?? key;
         const arxiv = arxivEntryId.exec(id);
-        const revisionId = args.revisionId === undefined ? arxiv?.[2]?.toLowerCase() : text(args, 'revisionId');
+        const version = arxiv?.[2]?.toLowerCase();
+        const revisionId = prior?.revisionId ?? (args.revisionId === undefined ? version : text(args, 'revisionId'));
         const entry = readAssistantEntry(db, arxiv ? 'arxiv:' + arxiv[1] : id, revisionId, args.includeReading === true);
         if (!entry) return { status: 'not_found', entry: null };
-        const citation = remember(evidence.local, 'L', { title: entry.title, url: '/events/' + encodeURIComponent(entry.id), excerpt: entry.digest.slice(0, 360) });
-        return { status: 'ok', entry: { ...entry, ref: citation.ref, url: citation.url } };
+        assert(!version || entry.version === version, '链接与指定的论文版本不一致。');
+        const multiple = entry.kind === 'paper' && Boolean(db.prepare('SELECT 1 FROM event_revision r JOIN review_item i ON i.revision_id = r.id '
+          + "WHERE r.event_id = ? AND r.id <> ? AND i.state <> 'deleted' LIMIT 1").get(entry.id, entry.revisionId));
+        const citation = remember(evidence.local, 'L', localReference(entry, multiple));
+        return detailResult(db, entry, citation, args.bylineOffset ?? 0);
       }),
     tool('search_web', 'Find public web sources for explicit web searches, current facts, or gaps in local results. Send only short public keywords, never private data, local text or credentials. Cite [W1] etc. Search snippets are evidence.',
       { query: string }, ['query'], async (args, signal) => {
@@ -180,7 +314,45 @@ export function projectTools(db: DatabaseSync, sandbox?: ReturnType<typeof openP
           return { items: [], error: (error as Error).message };
         }
       }),
-    tool('project_action', 'Preview an AI Infra operation. Inputs: follow-author {name,handle}; add-label/remove-label {entry,labels}; rename-label {from,to}; backtest-keyword {topic,keyword}. If the user asks to save changes, use apply=true. Keyword changes require a passing validation before a confirmation card can be shown. The user confirms in the workbench.',
+    tool('compare_paper_keywords', 'Compare independent keyword/context pairs with existing rules on local papers. Without groups, list directions and load local reference titles and abstracts. Supply arXiv IDs or URLs in references to test recall and exclude them from independent support. Set apply=true only on explicit save requests, with an exact existing topic and just the requested groups. This prepares one confirmation card for all groups.',
+      { topic: string, references: { type: 'array', items: string, maxItems: 5 }, apply: { type: 'boolean' },
+        review: { type: 'boolean', description: 'For recommendations use true to verify actual contributions on a sample. Omit for simple recall checks. Saving always verifies.' },
+        groups: { type: 'array', maxItems: 8, items: { type: 'object', required: ['keyword'], additionalProperties: false,
+          properties: { keyword: string, context: string, acceleratorKernel: { type: 'boolean' } } } } }, [], async (args, signal) => {
+        const { report, proposal } = await assistantKeywords(db, args, signal, undefined, keywordReviewer);
+        signal?.throwIfAborted();
+        const proposed = !!proposal && stage({ kind: 'project-action', ...proposal });
+        const examples = 'results' in report ? report.results.flatMap(row =>
+          row.counterexample ? [...row.examples, row.counterexample] : row.examples) : [];
+        for (const sample of [...report.coverage, ...examples]) {
+          const excerpt = 'excerpt' in sample && typeof sample.excerpt === 'string' ? sample.excerpt : '';
+          Object.assign(sample, { ref: remember(evidence.web, 'W', { url: sample.url, title: sample.title, excerpt }).ref });
+        }
+        const response = { ...report, proposed, confirmationRequired: proposed };
+        // Keep multi-paper responses valid JSON. Preserve counts, the reference
+        // links and at least one example per combination before trimming prose.
+        const tooLong = () => JSON.stringify(response).length > toolOutputLimit - 100;
+        if (tooLong()) {
+          Object.assign(response, { partial: true });
+          for (const row of response.coverage) row.more += row.matchedGroups.splice(2).length;
+          if ('results' in response) {
+            for (const row of response.results) row.examples.splice(2);
+            if (tooLong()) for (const row of response.results) row.examples.splice(1);
+            if (tooLong()) for (const row of response.results) for (const paper of row.examples) paper.excerpt = undefined;
+          } else {
+            while (tooLong() && response.rules && response.rules.length > 1) response.rules.pop();
+            while (tooLong() && response.directions.length > 10) response.directions.pop();
+            while (tooLong() && response.references.some(p => p.abstract.length > 240)) {
+              const longest = response.references.reduce((a, b) => a.abstract.length > b.abstract.length ? a : b);
+              longest.abstract = longest.abstract.slice(0, Math.floor(longest.abstract.length * 0.8)) + '…';
+            }
+          }
+          if (tooLong()) for (const row of response.coverage) row.more += row.matchedGroups.splice(0).length;
+          if (tooLong()) return { partial: true, error: '对比结果过长，请分批查询。', proposed, confirmationRequired: proposed };
+        }
+        return response;
+      }),
+    tool('project_action', 'Preview an AI Infra operation. Inputs: follow-author {name,handle}; add-label/remove-label {entry,labels}; rename-label {from,to}; backtest-keyword {topic,keyword} appends a single term inheriting the existing context. Use compare_paper_keywords for independent groups. If the user asks to save changes, use apply=true. Keyword changes require a passing validation before a confirmation card can be shown. The user confirms in the workbench.',
       { action: { enum: ['follow-author', 'add-label', 'remove-label', 'rename-label', 'backtest-keyword'] },
         input: { type: 'object' }, apply: { type: 'boolean' } }, ['action', 'input'], async (args, signal) => {
         const change = await prepareProjectAction(db, args.action, args.input, signal);

@@ -1,6 +1,6 @@
 {
   "name": "ai-infra-news",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,7 +14,10 @@
     "package:workbench": "node scripts/package-workbench.mjs",
     "export:pages": "npm run build && node scripts/preview-pages.mjs --build-only",
     "preview:pages": "node scripts/preview-pages.mjs",
-    "test": "npm run build && node --test dist/test/*.test.js scripts/paper-award-matching.test.mjs",
+    "test": "npm run build && node --test dist/test/*.test.js scripts/*.test.mjs",
+    "awards:list": "node scripts/import-paper-awards.mjs --list",
+    "awards:update": "node src/app/award-updates.ts",
+    "awards:sync": "node --env-file-if-exists=.env scripts/import-paper-awards.mjs --sync",
     "news": "node dist/src/bin/news.js"
   },
   "devDependencies": {

@@ -5,6 +5,8 @@ import { newsTitle } from '../core/news-title.js';
 import { issueWindow } from '../core/time.js';
 import { transaction } from '../db/connection.js';
 import { seedDatabase } from './config.js';
+import { coverageManifestForRun, recordEditionCoverage, type EditionCoverage } from './edition-coverage.js';
+import { createPaperEvidenceValidator } from './paper-evidence.js';
 import { applyDecision, recordId, saveRecords, type RevisionDecision, type SourceRecord } from './publication.js';
 
 const projectKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -62,32 +64,52 @@ interface DigestImport {
   entries: DigestEntry[];
 }
 
-export function importDigests(db: DatabaseSync, value: unknown) {
+function assertEditionVersion(issue: string, entry: DigestEntry, prior: unknown) {
+  assert(prior === undefined || prior === entry.revisionKey,
+    `同一期日报不能收录同一事件的不同版本：${issue} ${entry.eventId} 已收录 ${prior}，本次为 ${entry.revisionKey}`);
+}
+
+export function importDigests(db: DatabaseSync, value: unknown, coverage?: EditionCoverage) {
   const draft = value as DigestImport;
   assert(draft?.schemaVersion === 1 && /^[a-z0-9-]+$/.test(draft.id) && typeof draft.source === 'string'
     && Array.isArray(draft.entries) && draft.entries.length, 'Invalid digest import');
   const byIssue = new Map<string, { entry: DigestEntry; section: 'new' | 'recent' }[]>();
-  const eventIds = new Set<string>();
+  const revisions = new Set<string>();
+  const issueVersions = new Map<string, string>();
+  const validatePaper = createPaperEvidenceValidator(draft.entries.flatMap(entry => [entry.primary, ...entry.references]));
   for (const entry of draft.entries) {
-    assert(typeof entry.eventId === 'string' && entry.eventId && !eventIds.has(entry.eventId), 'Duplicate or invalid digest event');
-    eventIds.add(entry.eventId);
+    assert(typeof entry.eventId === 'string' && entry.eventId, 'Invalid digest event');
+    if (entry.eventKind === 'paper') validatePaper(entry.primary, entry.summary.researchLinks);
+    const arxiv = entry.eventId.startsWith('arxiv:');
+    if (arxiv) assert(entry.eventKind === 'paper' && entry.primary.source === 'arxiv'
+      && entry.eventId === 'arxiv:' + entry.primary.externalId && entry.revisionKey === entry.primary.revisionKey,
+    'Imported arXiv paper must match its source and version');
+    const key = JSON.stringify([entry.eventId, arxiv ? entry.revisionKey : null]);
+    assert(!revisions.has(key), 'Duplicate digest event: ' + entry.eventId);
+    revisions.add(key);
     assert(Array.isArray(entry.reports) && entry.reports.length, 'Missing report dates: ' + entry.eventId);
     const issues = new Set<string>();
     for (const { issue, section } of entry.reports) {
       assert((section === 'new' || section === 'recent') && !issues.has(issue), 'Invalid or duplicate edition: ' + entry.eventId);
       issues.add(issue);
+      const member = issue + ':' + entry.eventId;
+      assertEditionVersion(issue, entry, issueVersions.get(member));
+      issueVersions.set(member, entry.revisionKey);
       const entries = byIssue.get(issue) ?? [];
       entries.push({ entry, section });
       byIssue.set(issue, entries);
     }
   }
 
+  assert(!coverage || (byIssue.size === 1 && byIssue.has(coverage.issue)), 'Coverage must belong to the imported issue');
   seedDatabase(db);
   return transaction(db, () => {
     let created = 0;
     let linked = 0;
     const findEdition = db.prepare('SELECT id FROM daily_report WHERE time_zone = ? AND cutoff_utc = ?');
     const findRevision = db.prepare('SELECT id FROM event_revision WHERE event_id = ? AND revision_key = ?');
+    const editionVersion = db.prepare(`SELECT r.revision_key FROM daily_report_item i
+      JOIN event_revision r ON r.id = i.revision_id WHERE i.report_id = ? AND i.event_id = ?`);
     const findRun = db.prepare('SELECT assessment_hash FROM assessment_record WHERE run_id = ?');
     const findRank = db.prepare('SELECT COALESCE(MAX(rank), 0) AS rank FROM daily_report_item WHERE report_id = ?');
     const addReportItem = db.prepare(
@@ -101,12 +123,34 @@ export function importDigests(db: DatabaseSync, value: unknown) {
     for (const issue of [...byIssue.keys()].sort()) {
       const selected = byIssue.get(issue)!;
       const window = issueWindow(issue);
-      const runId = 'digest:' + draft.id + ':' + issue;
       const assessment = { schemaVersion: 1, source: draft.source, issue, entries: selected };
       const assessmentHash = hash(assessment);
-      const priorRun = findRun.get(runId);
+      // Older editions predate the automatically derived X quote links. Compare
+      // their exact stored representation without relaxing any editorial field.
+      const matchesAssessment = (stored: unknown) => {
+        if (stored === assessmentHash) return true;
+        if (!coverage || draft.id !== 'daily-collector' || !selected.some(({ entry }) => entry.summary.socialSources)) return false;
+        const legacy = structuredClone(assessment);
+        for (const { entry } of legacy.entries) delete entry.summary.socialSources;
+        return stored === hash(legacy);
+      };
+      const originalRunId = 'digest:' + draft.id + ':' + issue;
+      const firstRun = findRun.get(originalRunId);
+      const originalManifest = coverage && coverageManifestForRun(db, originalRunId);
+      // A separate collection can supplement an issue. Older digests only stored the assessment hash.
+      const runId = coverage && firstRun && (originalManifest
+        ? originalManifest !== coverage.manifestHash : !matchesAssessment(firstRun.assessment_hash))
+        ? originalRunId + ':' + coverage.manifestHash : originalRunId;
+      const existingEdition = findEdition.get(window.timeZone, window.until);
+      const reportId = existingEdition ? String(existingEdition.id) : runId;
+      if (existingEdition) for (const { entry } of selected) {
+        const prior = editionVersion.get(reportId, entry.eventId);
+        assertEditionVersion(issue, entry, prior?.revision_key);
+      }
+      const priorRun = runId === originalRunId ? firstRun : findRun.get(runId);
       if (priorRun) {
-        assert.equal(priorRun.assessment_hash, assessmentHash, 'Digest edition changed under the same import ID');
+        assert(matchesAssessment(priorRun.assessment_hash), 'Digest edition changed under the same import ID: ' + issue);
+        if (coverage) recordEditionCoverage(db, coverage, runId);
         continue;
       }
       db.prepare('INSERT INTO run VALUES (?, ?, ?, ?, ?, ?)')
@@ -120,24 +164,26 @@ export function importDigests(db: DatabaseSync, value: unknown) {
         }
       }
       const aliases = saveRecords(db, runId, {
-        observedAt: new Date().toISOString(), records: [...records].map(([alias, record]) => ({ alias, record })), coverage: [],
+        observedAt: coverage?.collection.observedAt ?? new Date().toISOString(),
+        records: [...records].map(([alias, record]) => ({ alias, record })), coverage: coverage?.collection.coverage ?? [],
       });
       const manifest = { window, source: draft.source, evidence: [...records.keys()] };
       const manifestHash = hash(manifest);
       db.prepare('INSERT INTO evidence_manifest VALUES (?, 1, ?, ?)').run(runId, manifestHash, JSON.stringify(manifest));
       db.prepare('INSERT INTO assessment_record VALUES (?, ?, ?, 1, ?)')
         .run(runId, manifestHash, assessmentHash, JSON.stringify(assessment));
-      const existingEdition = findEdition.get(window.timeZone, window.until);
-      const reportId = existingEdition ? String(existingEdition.id) : runId;
       if (!existingEdition) {
         db.prepare('INSERT INTO daily_report VALUES (?, ?, ?, ?)').run(reportId, runId, window.timeZone, window.until);
       }
+      if (coverage) recordEditionCoverage(db, coverage, runId);
       let rank = Number(findRank.get(reportId)?.rank);
       for (const { entry, section } of selected) {
         const { primary, references, reports, ...fields } = entry;
         const existing = findRevision.get(entry.eventId, entry.revisionKey);
         const revisionId = existing ? String(existing.id) :
-          applyDecision(db, { ...fields, title: newsTitle(fields.title), kind: 'new_event', evidence: [recordId(primary)],
+          applyDecision(db, { ...fields, title: newsTitle(fields.title),
+            kind: entry.eventId.startsWith('arxiv:') ? 'import_arxiv_version' : 'new_event',
+            evidence: [recordId(primary)],
             targets: entry.eventKind === 'paper' ? paperProjectTargets(db, entry) : fields.targets }, aliases, window)!.revisionId;
         if (!existing) created++;
         for (const record of [primary, ...references]) {

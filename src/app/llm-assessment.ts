@@ -12,10 +12,12 @@ import { paperContributionCriterion } from './paper-relevance.js';
 import { publicSourceUrl } from './public-feed.js';
 import type { SourceRecord } from './publication.js';
 import { xPostContext } from '../core/x-post.js';
-import { paperLinks, parsePaperHtml } from './paper-reading.js';
+import { paperLinks, parsePaperHtml, readPaperReading } from './paper-reading.js';
 import { paperAwardsFromByline, verifiedPaperAwards, verifiedPaperCredits } from './paper-credits.js';
 import { readHtml, SourceHttpError } from '../collectors/arxiv.js';
+import { openAlexBylineName } from '../collectors/paper-author-sources.js';
 import { paperCareer, careerUrls } from '../collectors/paper-career.js';
+import { paperAuthorNames } from './paper-evidence.js';
 import { llmBackend, modelEnvironment } from './model-preference.js';
 export { llmBackend } from './model-preference.js';
 
@@ -106,27 +108,37 @@ export function editorialEvidence(alias: string, record: SourceRecord) {
       : typeof evidence === 'string' ? evidence.replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 1500) : '',
     authors: Array.isArray(record.payload.authors) ? record.payload.authors.filter(value => typeof value === 'string').slice(0, 20) : [],
     ...(codeRepositories.length ? { codeRepositories } : {}),
+    ...(social?.replyTo ? { replyTo: social.replyTo } : {}),
     ...(social ? { linkedContent: socialLinks(social.links).filter(url => url !== social.quotedPost?.url), ...(social.quotedPost && {
       quotedPost: { ...social.quotedPost, links: socialLinks(social.quotedPost.links) },
     }) } : {}),
     ...(record.payload.author ? { author: record.payload.author } : {}) };
 }
 
-async function paperBylines(records: SourceRecord[]) {
+export async function paperBylines(db: DatabaseSync, records: SourceRecord[], pause = () => delay(3000)) {
   const results = new Map<string, { url: string; byline: ReturnType<typeof parsePaperHtml>['byline'] }>();
-  const budget = AbortSignal.timeout(20_000);
-  const papers = records.filter(record => record.source === 'arxiv').slice(0, 5);
-  for (const [index, paper] of papers.entries()) {
-    if (index > 0) await delay(3000);
-    if (budget.aborted) break;
+  const version = db.prepare('SELECT id FROM event_revision WHERE event_id = ? AND revision_key = ?');
+  let requested = false;
+  let rateLimited = false;
+  for (const paper of records) {
+    if (paper.source !== 'arxiv' || results.has(paper.url)) continue;
     const links = paperLinks('arxiv:' + paper.externalId, paper.revisionKey);
     if (!links) continue;
     try {
       const authors = Array.isArray(paper.payload.authors) ? paper.payload.authors.filter(name => typeof name === 'string') : [];
-      const { byline } = parsePaperHtml(await readHtml(links.html, budget), authors);
+      const names = paperAuthorNames(paper);
+      const revision = version.get('arxiv:' + paper.externalId, paper.revisionKey);
+      let html = revision ? readPaperReading(db, String(revision.id))?.evidence.html : undefined;
+      if (html === undefined) {
+        if (rateLimited) continue;
+        if (requested) await pause();
+        requested = true;
+        html = parsePaperHtml(await readHtml(links.html), authors);
+      }
+      const byline = html?.byline.filter(author => names.has(openAlexBylineName(author.name))) ?? [];
       if (byline.length) results.set(paper.url, { url: links.html, byline });
     } catch (error) {
-      if (error instanceof SourceHttpError && error.status === 429) break;
+      if (error instanceof SourceHttpError && error.status === 429) rateLimited = true;
     }
   }
   return results;
@@ -158,18 +170,16 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
   const careers = new Map<string, Awaited<ReturnType<typeof paperCareer>>>();
   const queue = (review.sources.arxiv?.candidates ?? []).map(item => records.get(item.alias)!)
     .filter(record => publicSourceUrl(record.url));
-  const budget = AbortSignal.timeout(25_000);
   async function collectCareers() {
     for (const record of queue) {
-      if (budget.aborted) break;
       const history = record.payload.history as { version: string; submittedAt: string }[] | undefined;
       const firstDate = history?.find(item => item.version === 'v1')?.submittedAt?.slice(0, 10);
       const info = editorialEvidence('', record);
       if (firstDate) careers.set(record.url, await paperCareer({ id: record.externalId, title: String(record.payload.title),
-        authors: info.authors, firstDate }, budget));
+        authors: info.authors, firstDate }, AbortSignal.timeout(15_000)));
     }
   }
-  const [bylines] = await Promise.all([paperBylines(queue), collectCareers()]);
+  const [bylines] = await Promise.all([paperBylines(db, queue), collectCareers()]);
   const schema = readJson(join(root, 'config', 'daily-assessment.schema.json')) as { properties: { entries: unknown } };
   const instructions = readFileSync(join(root, 'prompts', 'daily-edition.md'), 'utf8');
   const topicIds = new Set(topics.map(topic => topic.id));
@@ -190,14 +200,22 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
         paperInterests, eventGroups: batch.groups, entriesSchema: schema.properties.entries }) },
     ], request) as { entries?: unknown[] };
     assert(Array.isArray(draft?.entries), 'LLM 必须返回 entries 数组');
-    const urls = new Set(details.flatMap(detail => [detail.url, detail.paperByline?.url,
-      ...detail.codeRepositories ?? [], ...careerUrls(detail.authorCareer), ...detail.linkedContent ?? [],
-      detail.quotedPost?.url, ...detail.quotedPost?.links ?? []]).filter(Boolean));
     for (const entry of draft.entries.map(modelEntry)) {
       assert(typeof entry.primary === 'string' && available.has(entry.primary) && Array.isArray(entry.references)
         && entry.references.every(alias => typeof alias === 'string' && available.has(alias)), 'LLM 引用了未提供的证据');
       assert((entry.eventId === undefined || (typeof entry.eventId === 'string' && entry.eventId.trim())) && topicIds.has(entry.topicId as string), 'LLM 条目使用了无效的事件或主题 ID');
-      assert(entry.summary.researchLinks.every(link => urls.has(link?.url)), 'LLM 引用了未提供的作者或论文来源');
+      const cited = new Set([entry.primary, ...entry.references]);
+      const urls = new Set(details.flatMap(detail => {
+        // A different paper can supply a version comparison or earlier work.
+        // Publication checks its author overlap and label. Never borrow its
+        // career profiles or code repository just because it shares a batch.
+        if (entry.eventKind === 'paper' && detail.source === 'arxiv' && detail.alias !== entry.primary)
+          return [detail.url, detail.paperByline?.url];
+        if (!cited.has(detail.alias)) return [];
+        return [detail.url, detail.paperByline?.url, ...detail.codeRepositories ?? [],
+          ...careerUrls(detail.authorCareer), ...detail.linkedContent ?? [], detail.quotedPost?.url, ...detail.quotedPost?.links ?? []];
+      }).filter(Boolean));
+      assert(entry.summary.researchLinks.every(link => urls.has(link?.url)), 'LLM 引用了本条目未提供的作者或论文来源');
       entries.push(entry);
     }
   }
@@ -216,7 +234,11 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
     return { ...entry, summary: { ...entry.summary,
       ...(evidence ? { authorEvidence: evidence } : {}),
       ...(authorAwards.length ? { authorAwards } : {}),
-      ...(signed.length ? { background: { ...entry.summary.background, affiliations: signed } } : {}),
+      ...(paper.source === 'arxiv' ? {
+        background: { authors: paper.payload.authors, affiliations: signed },
+        ...(!signed.length && entry.summary.background.affiliations.length
+          ? { authorBackground: '暂未核实本版论文的署名机构。' } : {}),
+      } : {}),
     } };
   }) };
   prepareDailyPublication(db, manifest, assessment);

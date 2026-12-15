@@ -22,10 +22,16 @@ function near(a, b) {
   return index < 0 || long.slice(index + 1) === short.slice(index);
 }
 
-/** @param {string} query @param {string} title @param {string} content @returns {number} */
-export function searchScore(query, title, content) {
+// An identifier names an entry. A different paper that happens to cite it must not match.
+export const arxivEntryId = /^(?:arxiv:\s*|https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|html|pdf)\/)?(\d{4}\.\d{4,5})(v[1-9]\d*)?(?:\.pdf)?\/?(?:[?#].*)?$/i;
+
+/** @param {string} query @param {string} title @param {string} content
+ * @param {string} [eventId] @param {string} [revisionKey] @returns {number} */
+export function searchScore(query, title, content, eventId = '', revisionKey = '') {
   const q = folded(query);
   if (!q) return 0;
+  const arxiv = arxivEntryId.exec(q);
+  if (arxiv) return eventId === 'arxiv:' + arxiv[1] && (!arxiv[2] || revisionKey === arxiv[2]) ? 5 : -1;
   const heading = separateScripts(folded(title));
   const text = separateScripts(folded(content));
   const score = (term) => {

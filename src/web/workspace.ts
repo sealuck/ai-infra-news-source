@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
-import { listComments, readEntryEdit, revisionEntities, saveEntry, sectionLabels, type EntryDraft, type Section } from '../app/entries.js';
+import { entitiesByRevision, listComments, readEntryEdit, readEntryEdits, revisionEntities, saveEntry, sectionLabels, type EntryDraft, type Section } from '../app/entries.js';
 import { paperLinks, readAbstractTranslation, readPaperMetadata, readPaperReading } from '../app/paper-reading.js';
 import { paperAuthorNotes, storedPaperAuthorEvidence, verifiedPaperAwards, verifiedProjectOrganizations } from '../app/paper-credits.js';
 import { publicSourceUrl } from '../app/public-feed.js';
-import { revisionCodeRepositories } from '../app/repository-tracking.js';
-import { getEvent, getEvents, listTopics, type listItems } from '../app/queries.js';
+import { entryFigures } from '../app/news-figures.js';
+import { paperSourcesByRevision, revisionCodeRepositories } from '../app/repository-tracking.js';
+import { getEvent, getEvents, listTopics, revisionEvidence, type listItems } from '../app/queries.js';
 import { folded } from '../core/search.js';
 import { hash } from '../core/json.js';
 import { newsTitle } from '../core/news-title.js';
 import { displayDigest, paperDigestParts } from '../core/news-digest.js';
-import { paperMetadata } from '../core/paper.js';
+import { paperCodeRepositories } from '../core/paper-code.js';
+import { bylineIndex } from '../app/byline-index.js';
 import type { TimeEvidence } from '../core/time.js';
 import { esc, paperCredits, paragraphs, readingLinks, readingParagraphs, safeLink } from './views.js';
 import { displaySources, paperCardSources, stripPaperSourceNotes, trimSourceFooters } from './source-links.js';
@@ -69,31 +71,31 @@ function uniqueNames(names: string[]) {
   });
 }
 
-function revisionCredits(db: DatabaseSync, event: Event, revision: Revision, draft: EntryDraft,
-  awards: ReturnType<typeof verifiedPaperAwards>) {
-  const summary = originalSummary(revision);
-  const reported = reportedCredits(object(summary.background));
-  const entities = revisionEntities(db, revision.id);
-  const reading = event.kind === 'paper' ? readPaperReading(db, revision.id)?.evidence : undefined;
-  const byline = reading?.html?.byline ?? [];
-  const publishedAuthors = reading?.metadata?.authors ?? [];
-  const authors = draft.entities?.author ?? (publishedAuthors.length ? publishedAuthors
-    : reported.authors.length ? reported.authors : byline.length ? byline.map(author => author.name) : entities.author);
-  const sourceAffiliations = [...byline.flatMap(author => author.affiliations), ...(reading?.html?.affiliations ?? [])];
-  const affiliations = draft.entities?.organization ?? (sourceAffiliations.length ? sourceAffiliations
-    : reported.affiliations.length ? reported.affiliations : entities.organization);
-  const revisionSummary = object(revision.summary);
-  const evidence = storedPaperAuthorEvidence(revisionSummary.authorEvidence, reading?.authorEvidence);
-  const cachedDate = reading?.metadata?.firstDate ?? evidence[0]?.date;
-  const stored = event.kind === 'paper' && (!cachedDate || !publishedAuthors.length) ? paperMetadata(db, event.id, revision.id) : null;
-  const date = cachedDate ?? stored?.date;
-  const signedAuthors = publishedAuthors.length ? publishedAuthors : stored?.authors ?? [];
-  const unindexed = date && signedAuthors.length ? { date, authors: signedAuthors, byline } : undefined;
-  return { authors: uniqueNames(authors), affiliations: uniqueNames(affiliations), reported,
-    authorNotes: paperAuthorNotes(event.id, evidence, awards, revisionSummary.authorAwards, unindexed) };
+function cardData(db: DatabaseSync, rows: ReturnType<typeof listItems>, events: ReturnType<typeof getEvents>) {
+  const ids = rows.map(row => row.revision_id);
+  const papers = rows.filter(row => events.get(row.event_id)?.kind === 'paper').map(row => row.revision_id);
+  return { edits: readEntryEdits(db, ids), entities: entitiesByRevision(db, ids), figures: entryFigures(db, ids),
+    credits: papers.length ? bylineIndex(db).credits : undefined, sources: paperSourcesByRevision(db, papers) };
 }
 
-function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): EntryDraft {
+type CardData = ReturnType<typeof cardData>;
+
+function revisionCredits(db: DatabaseSync, event: Event, revision: Revision, draft: EntryDraft,
+  awards: ReturnType<typeof verifiedPaperAwards>, batch?: CardData) {
+  const summary = originalSummary(revision);
+  const reported = reportedCredits(object(summary.background));
+  const entities = batch?.entities.get(revision.id) ?? revisionEntities(db, revision.id);
+  const signed = event.kind === 'paper' ? (batch?.credits ?? bylineIndex(db).credits).get(revision.id) : undefined;
+  const authors = signed?.authors ?? draft.entities?.author ?? (reported.authors.length ? reported.authors : entities.author);
+  const affiliations = signed?.affiliations ?? draft.entities?.organization
+    ?? (reported.affiliations.length ? reported.affiliations : entities.organization);
+  const revisionSummary = object(revision.summary);
+  const evidence = signed?.evidence ?? storedPaperAuthorEvidence(revisionSummary.authorEvidence);
+  return { authors: uniqueNames(authors), affiliations: uniqueNames(affiliations), reported,
+    authorNotes: paperAuthorNotes(event.id, evidence, awards, revisionSummary.authorAwards, signed?.unindexed) };
+}
+
+function originalDraft(event: Event, revision: Revision, db?: DatabaseSync, batch?: CardData): EntryDraft {
   const snapshot = object(revision.snapshot);
   const summary = originalSummary(revision);
   const background = object(summary.background);
@@ -107,7 +109,11 @@ function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): Ent
     });
     return [plain(item.name), plain(item.organization), ...works].filter(Boolean).join(' · ');
   });
-  const sources = new Map(event.evidence.map(evidence => [evidence.url, evidence.label ?? evidence.source]));
+  const paperSources = batch && event.kind === 'paper' ? batch.sources.get(revision.id) ?? [] : undefined;
+  const records = paperSources && event.revisions.length > 1
+    ? event.evidence.filter(source => paperSources.some(row => row.id === source.id))
+    : db ? revisionEvidence(db, event, revision.id) : event.evidence;
+  const sources = new Map(records.map(evidence => [evidence.url, evidence.label ?? evidence.source]));
   const references = [
     ...array(summary.results).flatMap(row => array(object(row).references)),
     ...array(background.verified).flatMap(row => [...array(object(row).references),
@@ -127,7 +133,8 @@ function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): Ent
       sources.set(ref.url, ref.label);
     }
   }
-  if (db && event.kind === 'paper') for (const repo of revisionCodeRepositories(db, revision.id, summary)) {
+  if (db && event.kind === 'paper') for (const repo of paperSources
+    ? paperCodeRepositories(summary, paperSources) : revisionCodeRepositories(db, revision.id, summary)) {
     sources.set('https://github.com/' + repo, '配套代码 · ' + repo);
   }
   const originalSources = [...sources].map(([url, label]) => ({ label, url }));
@@ -153,11 +160,11 @@ function originalDraft(event: Event, revision: Revision, db?: DatabaseSync): Ent
   };
 }
 
-export function draftFor(db: DatabaseSync, event: Event, revision: Revision) {
-  const edited = readEntryEdit(db, revision.id);
-  if (!edited) return { draft: originalDraft(event, revision, db), version: 0, actor: '' };
+export function draftFor(db: DatabaseSync, event: Event, revision: Revision, batch?: CardData) {
+  const edited = batch ? batch.edits.get(revision.id) : readEntryEdit(db, revision.id);
+  if (!edited) return { draft: originalDraft(event, revision, db, batch), version: 0, actor: '' };
   if (revision.importedDigest && !Object.hasOwn(edited.draft.sections, 'digest')) {
-    const original = originalDraft(event, revision, db);
+    const original = originalDraft(event, revision, db, batch);
     edited.draft.sections.digest = original.sections.digest;
     const links = new Map(edited.draft.sources.map(source => [source.url, source]));
     for (const source of original.sources) if (!links.has(source.url)) links.set(source.url, source);
@@ -261,14 +268,15 @@ function publicLinks(sources: EntryDraft['sources']) {
 export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems>, readOnly = false) {
   const events = getEvents(db, rows.map(row => row.event_id));
   const awards = verifiedPaperAwards(db);
+  const batch = cardData(db, rows, events);
   return rows.map(row => {
     const event = events.get(row.event_id)!;
     const revision = event.revisions.find(candidate => candidate.id === row.revision_id);
     assert(revision, 'Missing review revision');
-    const prepared = draftFor(db, event, revision);
+    const prepared = draftFor(db, event, revision, batch);
     const { draft, actor } = prepared;
     const background = object(originalSummary(revision).background);
-    const { authors, affiliations, authorNotes } = revisionCredits(db, event, revision, draft, awards);
+    const { authors, affiliations, authorNotes } = revisionCredits(db, event, revision, draft, awards, batch);
     const published = revision.published as TimeEvidence;
     const paper = event.kind === 'paper';
     const digest = displayDigest(draft.sections.digest ?? '', published, event.kind, affiliations);
@@ -292,7 +300,7 @@ export function readingCards(db: DatabaseSync, rows: ReturnType<typeof listItems
     const title = newsTitle(draft.title, event.kind);
     const sources = displaySources(readOnly ? publicLinks(draft.sources) : draft.sources, { id: event.id, title, evidence: event.evidence });
     return {
-      ...row, title, kind: event.kind, published, blocks, hasDetail: hasReadingDetail(event),
+      ...row, title, kind: event.kind, published, blocks, figure: batch.figures.get(row.revision_id), hasDetail: hasReadingDetail(event),
       sources: paper ? paperCardSources(sources, event.id, revision.revision_key) : sources,
       authors, affiliations, authorNotes,
       projectOrganizations: !paper && !affiliations.length ? verifiedProjectOrganizations(event.evidence) : [],
@@ -472,6 +480,7 @@ function addTrackingTags(input, value) {
     }
   };
   if (!input.form.elements.namedItem('version')) {
+    input.form.dataset.unsaved = '';
     for (const { name, label } of additions) appendTrackingTag(input, name, label, false);
     finish();
     input.focus({ preventScroll: true });
@@ -502,6 +511,7 @@ function removeTrackingTag(button) {
   const chip = button.closest('.label-chip-group');
   const picker = button.closest('[data-tracking-tags]').querySelector('[data-tracking-tag-add] > summary');
   if (!chip.hasAttribute('data-persisted-tracking-tag')) {
+    button.form.dataset.unsaved = '';
     chip.remove();
     picker.focus({ preventScroll: true });
     return;
@@ -594,6 +604,47 @@ onPage(document, 'submit', event => {
   if (confirmation && !window.confirm(confirmation)) event.preventDefault();
 });
 
+// Keep unsaved controls in this page only. A direction can contain several independent forms.
+function markSettingsDraft(event) {
+  const form = event.target.form;
+  if (form?.matches('[data-settings-save]:not([data-model-settings])')) form.dataset.unsaved = '';
+}
+onPage(document, 'input', markSettingsDraft);
+onPage(document, 'change', markSettingsDraft);
+
+function retainSettingsDrafts(section, replacement, submitted) {
+  const key = form => form.elements.namedItem('id')?.value
+    ? 'edit:' + form.elements.namedItem('id').value
+    : 'add:' + (form.elements.namedItem('directionId')?.value ?? '');
+  const incoming = new Map([...replacement.querySelectorAll('[data-settings-save]')].map(form => [key(form), form]));
+  for (const draft of section.querySelectorAll('[data-settings-save][data-unsaved]')) {
+    if (draft === submitted) continue;
+    const next = incoming.get(key(draft));
+    const changed = !next || next.elements.namedItem('version')?.value !== draft.elements.namedItem('version')?.value;
+    const original = draft.closest('details');
+    if (next) {
+      const owner = next.closest('details');
+      if (owner && original?.open) owner.open = true;
+      // Retain the original version so an older draft cannot overwrite a concurrent edit.
+      next.replaceWith(draft);
+    } else {
+      const orphan = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = original?.querySelector('summary strong')?.textContent ?? '未保存的输入';
+      orphan.className = 'settings-row';
+      orphan.open = true;
+      for (const button of draft.querySelectorAll('button')) button.disabled = true;
+      orphan.append(title, draft);
+      replacement.prepend(orphan);
+    }
+    const status = draft.querySelector('[data-settings-status]');
+    if (status) {
+      status.toggleAttribute('data-error', changed);
+      status.textContent = changed ? '此项已更新或移除。你的输入已保留，请先复制再刷新。' : '尚未保存';
+    }
+  }
+}
+
 onPage(document, 'submit', async event => {
   const form = event.target;
   if (event.defaultPrevented || !form.matches('[data-settings-save]')) return;
@@ -601,14 +652,14 @@ onPage(document, 'submit', async event => {
   const section = form.closest('.listing-column');
   if (section.dataset.saving) return;
   const button = event.submitter;
-  const row = form.closest('details, .settings-candidate');
+  const row = form.closest('.settings-row, .settings-candidate') ?? form.closest('details');
   const restoreFocus = document.activeElement === button;
   const data = new URLSearchParams(button ? new FormData(form, button) : new FormData(form));
   const status = form.querySelector('[data-settings-status]') ?? form.appendChild(document.createElement('span'));
   status.classList.add('repository-save-status');
   status.setAttribute('role', 'status');
   status.removeAttribute('data-error');
-  status.textContent = form.hasAttribute('data-paper-topic') && data.get('action') !== 'remove' ? '正在验证关键词…' : '正在保存…';
+  status.textContent = form.hasAttribute('data-paper-topic') && !['remove', 'disable'].includes(data.get('action')) ? '正在验证关键词…' : '正在保存…';
   section.dataset.saving = '1';
   if (button) button.disabled = true;
   try {
@@ -628,11 +679,14 @@ onPage(document, 'submit', async event => {
     const saved = row?.id ? page.getElementById(row.id) : null;
     if (row?.matches('.settings-row') && saved) saved.open = row.open;
     const focusSaved = restoreFocus && document.activeElement === document.body;
+    const editing = section.querySelector('form[data-unsaved] :focus');
+    retainSettingsDrafts(section, replacement, form);
     if (section.hasAttribute('data-watch-settings') && response.redirected) history.replaceState(history.state, '', response.url);
     section.replaceWith(replacement);
     if (anchor) window.scrollBy(0, document.getElementById(anchor.id).getBoundingClientRect().top - top);
     else window.scrollTo(0, scroll);
     mountPage();
+    if (editing?.isConnected) editing.focus({ preventScroll: true });
     if (focusSaved) {
       const control = saved?.querySelector('button[type=submit]:not(.danger)')
         ?? (anchor ? document.getElementById(anchor.id)?.querySelector('summary, button') : replacement.querySelector('h2'));
@@ -799,6 +853,34 @@ const sharedFilters = document.querySelector('[data-shared-filters]');
 if (sharedFilters) {
   const more = sharedFilters.querySelector('.filter-more');
   const tags = sharedFilters.querySelector('.tag-filter');
+  const toggle = sharedFilters.querySelector('.filter-toggle');
+  const selected = sharedFilters.querySelector('.selected-filters');
+  const sections = sharedFilters.querySelectorAll('.filter-kind, .filter-actions, .tag-filter, .filter-more');
+  toggle.setAttribute('aria-controls', [...sections].map((section, index) => section.id ||= 'filter-section-' + index).join(' '));
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+    syncListLinks();
+  });
+  function syncCompactFilters(query) {
+    const labels = query.getAll('label');
+    const count = labels.length + ['kind', 'topicId', 'organization', 'author', 'project', 'from', 'through'].filter(key => query.has(key)).length;
+    toggle.textContent = (toggle.getAttribute('aria-expanded') === 'true' ? '收起' : '筛选') + (count ? '（' + count + '）' : '');
+    if (labels.length === selected.childElementCount && labels.every((label, index) => selected.children[index].value === label)) return;
+    selected.replaceChildren(...labels.map(label => {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.value = label;
+      remove.className = 'secondary';
+      remove.setAttribute('aria-label', '取消标签筛选 ' + label);
+      remove.textContent = label + ' ×';
+      remove.addEventListener('click', () => {
+        const input = [...tags.querySelectorAll('input[name="label"]')].find(option => option.value === label);
+        if (input) input.click();
+      });
+      return remove;
+    }));
+  }
   const listPaths = new Set(['/inbox', '/history', '/archive']);
   const links = [...document.querySelectorAll('.site-nav a, [data-filter-destination]')]
     .filter(link => listPaths.has(new URL(link.href).pathname));
@@ -815,6 +897,7 @@ if (sharedFilters) {
     for (const [name, value] of new FormData(sharedFilters)) {
       if (value.trim()) query.append(name, value);
     }
+    syncCompactFilters(query);
     for (const link of links) {
       const url = new URL(link.href);
       url.search = query.toString();
@@ -1492,6 +1575,8 @@ if (agentSearch) {
   }
   input.addEventListener('input', fitComposer);
   const sizeKey = 'ai-infra-assistant-size';
+  const openKey = 'ai-infra-assistant-open';
+  const draftKey = 'ai-infra-assistant-draft';
   function parseSize(raw) {
     try {
       const stored = JSON.parse(raw || 'null');
@@ -1568,11 +1653,18 @@ if (agentSearch) {
     fitComposer();
   }
   window.addEventListener('resize', fitAssistant);
-  const openKey = 'ai-infra-assistant-open';
-  const draftKey = 'ai-infra-assistant-draft';
   const changedKey = 'ai-infra-assistant-changed';
   const snapshotKey = 'ai-infra-assistant-snapshot';
   const pendingKey = 'ai-infra-assistant-pending';
+  // Drafts and panel visibility belong to the current tab. Reuse legacy drafts once.
+  try {
+    for (const key of [draftKey, openKey]) {
+      const legacy = localStorage.getItem(key);
+      if (legacy === null || sessionStorage.getItem(key) !== null) continue;
+      sessionStorage.setItem(key, legacy);
+      localStorage.removeItem(key);
+    }
+  } catch { /* Storage may be unavailable. */ }
   const notice = panel.querySelector('.agent-status');
   const announcement = panel.querySelector('[data-agent-announcement]');
   const welcome = thread.querySelector('.agent-welcome');
@@ -1581,7 +1673,7 @@ if (agentSearch) {
   let syncing = false;
   let syncAgain = false;
   let submission;
-  let sending = false;
+  let sending;
   let retryAt = 0;
   let stopping = false;
   let focusOnOpen = false;
@@ -1589,14 +1681,25 @@ if (agentSearch) {
   const renderedTurns = new Map();
   const activeTurn = () => lastTurns.findLast(turn => !turn.result && !turn.error && turn.phase !== 'stopped');
   const followingLatest = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
+  let readingTop;
+  function revealLatestReply() {
+    const node = renderedTurns.get(lastTurns.at(-1)?.id)?.node;
+    if (node?.querySelector('.agent-answer') && node.offsetHeight > thread.clientHeight - 36) {
+      const start = node.querySelector('.agent-message').offsetHeight < thread.clientHeight / 3 ? node : node.querySelector('.agent-reply');
+      thread.scrollTop += start.getBoundingClientRect().top - thread.getBoundingClientRect().top - 18;
+    } else scrollToLatest();
+  }
   const syncError = '连接中断，正在重新连接资讯助手。';
   const submitError = '暂时无法确认是否已收到，恢复连接后会核对原请求。';
-  try {
-    const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null');
-    const url = URL.parse(pending?.url ?? '');
-    if (url?.origin === location.origin && url.pathname === '/api/agent-search' && typeof pending.id === 'string'
-      && typeof pending.question === 'string' && pending.question.trim()) submission = pending;
-  } catch { /* Optional browser storage. */ }
+  const stopError = '暂时无法确认是否已停止，恢复连接后会重试停止。';
+  function restoreSubmission() {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem(pendingKey) || 'null');
+      const url = URL.parse(pending?.url ?? '');
+      submission = url?.origin === location.origin && url.pathname === '/api/agent-search' && typeof pending.id === 'string'
+        && typeof pending.question === 'string' && pending.question.trim() ? pending : undefined;
+    } catch { /* Optional browser storage. */ }
+  }
   function rememberSubmission(value) {
     submission = value;
     try {
@@ -1604,11 +1707,14 @@ if (agentSearch) {
       else sessionStorage.removeItem(pendingKey);
     } catch { /* Optional browser storage. */ }
   }
+  function preferenceStorage(key) {
+    return key === draftKey || key === openKey ? sessionStorage : localStorage;
+  }
   function readPreference(key) {
-    try { return localStorage.getItem(key); } catch { return null; }
+    try { return preferenceStorage(key).getItem(key); } catch { return null; }
   }
   function savePreference(key, value) {
-    try { if (localStorage.getItem(key) !== value) localStorage.setItem(key, value); } catch { /* Optional browser storage. */ }
+    try { preferenceStorage(key).setItem(key, value); } catch { /* Optional browser storage. */ }
   }
   function panelOpen() { return panel.matches(':popover-open'); }
   function showPanel(open) {
@@ -1620,12 +1726,16 @@ if (agentSearch) {
     focusOnOpen = !panelOpen();
     panel.classList.toggle('agent-enter', focusOnOpen);
   });
+  panel.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') readingTop = followingLatest() ? undefined : thread.scrollTop;
+  });
   panel.addEventListener('toggle', event => {
     const open = event.newState === 'open';
     savePreference(openKey, open ? '1' : '0');
     if (open) {
       fitAssistant();
-      scrollToLatest();
+      if (readingTop === undefined) revealLatestReply();
+      else thread.scrollTop = readingTop;
       if (focusOnOpen) input.focus({ preventScroll: true });
       void syncThread();
     } else panel.classList.remove('agent-enter');
@@ -1639,7 +1749,8 @@ if (agentSearch) {
   function updateComposer() {
     const active = activeTurn();
     const busy = Boolean(submission || active || stopping);
-    const waiting = stopping || active?.phase === 'stopping';
+    const waiting = stopping || submission?.cancelRequested || active?.phase === 'stopping';
+    for (const retry of thread.querySelectorAll('.agent-retry')) retry.disabled = busy;
     button.type = busy ? 'button' : 'submit';
     button.toggleAttribute('data-agent-running', busy);
     button.disabled = waiting;
@@ -1653,7 +1764,7 @@ if (agentSearch) {
     event.preventDefault();
     if (button.type === 'submit' && input.value.trim()) agentSearch.requestSubmit();
   });
-  document.addEventListener('keydown', event => {
+  panel.addEventListener('keydown', event => {
     if (!panelOpen() || button.type !== 'button' || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
       event.key.toLowerCase() !== 'c' || event.defaultPrevented || event.isComposing) return;
     if (window.getSelection()?.toString() || (document.activeElement === input && input.selectionStart !== input.selectionEnd)) return;
@@ -1668,7 +1779,11 @@ if (agentSearch) {
     const link = document.createElement('a');
     link.href = url.href;
     link.textContent = label;
-    if (label === '[' + item.ref + ']') link.className = 'agent-citation';
+    if (label === '[' + item.ref + ']') {
+      link.className = 'agent-citation';
+      link.title = item.title;
+      link.setAttribute('aria-label', label + ' ' + item.title);
+    }
     if (!local) {
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -1692,9 +1807,12 @@ if (agentSearch) {
       results.append(row);
     }
     if (!results.children.length) return;
-    const label = document.createElement('strong');
-    label.textContent = heading;
-    reply.append(label, results);
+    const details = document.createElement('details');
+    details.className = 'agent-sources';
+    const label = document.createElement('summary');
+    label.textContent = heading + '（' + results.children.length + '）';
+    details.append(label, results);
+    reply.append(details);
   }
   function linkCitations(html, output) {
     const refs = new Map([...output.local ?? [], ...output.web ?? []].map(item => [item.ref, item]));
@@ -1703,12 +1821,16 @@ if (agentSearch) {
     const nodes = [];
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.parentElement.closest('a, code, pre, .agent-math') && /\[[LW]\d+\]/.test(node.data)) nodes.push(node);
+      if (!node.parentElement.closest('a, code, pre, .agent-math') && /\[[LW]\d+/.test(node.data)) nodes.push(node);
     }
     for (const node of nodes) {
-      node.replaceWith(...node.data.split(/(\[[LW]\d+\])/g).map((value, index) => {
-        const item = index % 2 && refs.get(value.slice(1, -1));
-        return item && referenceLink(item, item.ref.startsWith('L'), value) || document.createTextNode(value);
+      node.replaceWith(...node.data.split(/(\[[LW]\d+(?:[\s,，、]+[LW]\d+)*\])/g).flatMap((value, index) => {
+        if (!(index % 2)) return [value];
+        return value.match(/[LW]\d+/g).map(id => {
+          const item = refs.get(id);
+          const label = '[' + id + ']';
+          return item && referenceLink(item, id.startsWith('L'), label) || label;
+        });
       }));
     }
   }
@@ -1723,7 +1845,7 @@ if (agentSearch) {
       body.innerHTML = markdown.render(output.answer);
       body.classList.remove('agent-answer-plain');
       linkCitations(body, output);
-      if (following) scrollToLatest();
+      if (following) revealLatestReply();
       const formulas = body.querySelectorAll('.agent-math');
       if (!formulas.length) return;
       await loadWorkspaceKatex();
@@ -1731,7 +1853,7 @@ if (agentSearch) {
       const followMath = followingLatest();
       for (const formula of formulas) window.katex.render(formula.textContent, formula,
         { displayMode: formula.classList.contains('agent-math-display'), throwOnError: false, trust: false, maxExpand: 300, maxSize: 20 });
-      if (followMath) scrollToLatest();
+      if (followMath) revealLatestReply();
     }).catch(() => { linkCitations(body, output); });
   }
   function archiveLink(output) {
@@ -1859,12 +1981,18 @@ if (agentSearch) {
       const status = document.createElement('p');
       status.className = turn.error ? 'agent-turn-error' : 'agent-activity-status';
       status.textContent = turn.error ?? '已停止生成';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'secondary agent-retry';
+      retry.textContent = '重试';
+      retry.title = '在当前页面重新发送这条问题';
+      retry.addEventListener('click', () => startSubmission(turn.question, false));
+      status.append(' ', retry);
       reply.append(status);
     }
     if (turn.partial && !output) showAnswer(reply, { answer: turn.partial });
     proposedChanges(reply, turn);
     if (typeof output?.answer !== 'string') return [message, reply];
-    references(reply, '库内资讯', output.local, true);
     showAnswer(reply, output);
     const archived = archiveLink(output);
     if (archived) {
@@ -1873,6 +2001,7 @@ if (agentSearch) {
       link.textContent = '查看已归档条目';
       reply.append(link);
     }
+    references(reply, '库内资讯', output.local, true);
     references(reply, '网上来源', output.web, false);
     return [message, reply];
   }
@@ -1909,7 +2038,7 @@ if (agentSearch) {
     }
     previewTitle.textContent = latest ? '最近的任务' : '资讯助手';
     previewCopy.textContent = latest ? latest.question.replace(/\s+/g, ' ').slice(0, 180) : '检索资讯、整理归档或处理项目任务。';
-    if (following) scrollToLatest();
+    if (following) revealLatestReply();
   }
   async function syncThread() {
     clearTimeout(poll);
@@ -1928,9 +2057,14 @@ if (agentSearch) {
         }
       }
       if (notice.textContent === syncError) notice.textContent = '';
-      if (submission?.id === query.get('requestId')) {
-        if (snapshot.requested) receivedSubmission(submission.id);
-        else if (snapshot.requested === null && Date.now() >= retryAt) void sendSubmission();
+      if (submission && submission.id === query.get('requestId')) {
+        const turn = snapshot.requested;
+        if (submission.cancelRequested) {
+          // A lost stop response must never turn into a fresh submit, even after navigation.
+          if (turn?.result || turn?.error || turn?.phase === 'stopping' || turn?.phase === 'stopped') receivedSubmission(submission.id);
+          else if (Date.now() >= retryAt) void stopReply();
+        } else if (turn) receivedSubmission(submission.id);
+        else if (turn === null && Date.now() >= retryAt) void sendSubmission();
       }
     } catch {
       if (!notice.textContent || notice.textContent === submitError) notice.textContent = syncError;
@@ -1942,11 +2076,6 @@ if (agentSearch) {
     }
   }
   window.addEventListener('storage', event => {
-    if (event.key === openKey) showPanel(event.newValue === '1');
-    if (event.key === draftKey && event.newValue !== input.value) {
-      input.value = event.newValue ?? '';
-      fitComposer();
-    }
     if (event.key === changedKey) void syncThread();
     if (event.key === sizeKey) {
       size = parseSize(event.newValue);
@@ -1954,6 +2083,8 @@ if (agentSearch) {
     }
   });
   function restorePanel() {
+    restoreSubmission();
+    updateComposer();
     input.value = readPreference(draftKey) ?? input.value;
     showPanel(readPreference(openKey) === '1');
     fitAssistant();
@@ -1968,21 +2099,26 @@ if (agentSearch) {
   });
   window.addEventListener('online', () => { retryAt = 0; void syncThread(); });
   async function stopReply() {
-    const current = submission;
-    const requestId = current?.id ?? activeTurn()?.id;
-    if (!requestId || stopping || activeTurn()?.phase === 'stopping') return;
+    const active = activeTurn();
+    const current = submission ?? (active && { id: active.id, question: active.question, url: agentSearch.action });
+    if (!current || stopping || (active?.id === current.id && active.phase === 'stopping')) return;
+    const requestId = current.id;
+    rememberSubmission({ ...current, cancelRequested: true });
     stopping = true;
     updateComposer();
     try {
       const response = await fetch('/api/agent-search/stop', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ requestId, ...(current ? { pendingQuestion: current.question } : {}) }), keepalive: true,
+        body: JSON.stringify({ requestId, pendingQuestion: current.question }), keepalive: true,
       });
       if (!response.ok) throw new Error('暂时无法停止，请重试。');
       receivedSubmission(requestId);
       savePreference(changedKey, requestId + ':stop');
-    } catch (error) {
-      notice.textContent = error.message;
+    } catch {
+      if (submission?.id === requestId) {
+        notice.textContent = stopError;
+        retryAt = Date.now() + 5000;
+      }
     } finally {
       stopping = false;
       await syncThread();
@@ -1991,17 +2127,18 @@ if (agentSearch) {
   function receivedSubmission(id) {
     if (submission?.id !== id) return;
     rememberSubmission(undefined);
-    if (notice.textContent === submitError || notice.textContent === syncError) notice.textContent = '';
+    if (sending === id) sending = undefined;
+    if ([submitError, syncError, stopError].includes(notice.textContent)) notice.textContent = '';
   }
   async function sendSubmission() {
-    if (!submission || sending || stopping) return;
+    if (!submission || submission.cancelRequested || sending || stopping) return;
     const { id: requestId, question, url } = submission;
-    sending = true;
+    sending = requestId;
     try {
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question, requestId }), signal: AbortSignal.timeout(12000), keepalive: true });
       const output = await response.json();
-      if (submission?.id !== requestId) return;
+      if (submission?.id !== requestId || submission.cancelRequested) return;
       if (response.status === 202 && output.id === requestId) {
         receivedSubmission(requestId);
         savePreference(changedKey, requestId);
@@ -2016,29 +2153,34 @@ if (agentSearch) {
         }
       } else throw new Error(submitError);
     } catch {
-      if (submission?.id === requestId) {
+      if (submission?.id === requestId && !submission.cancelRequested) {
         notice.textContent = submitError;
         retryAt = Date.now() + 5000;
       }
     } finally {
-      sending = false;
+      if (sending === requestId) sending = undefined;
       void syncThread();
     }
   }
-  agentSearch.addEventListener('submit', event => {
-    event.preventDefault();
+  function startSubmission(question, clearDraft) {
     if (submission || sending || activeTurn() || stopping) return;
-    const question = input.value.trim();
-    if (!question) { input.value = ''; input.reportValidity(); return; }
     rememberSubmission({ id: crypto.randomUUID(), question, url: agentSearch.action });
     retryAt = 0;
     updateComposer();
     notice.textContent = '';
-    input.value = '';
-    savePreference(draftKey, '');
-    fitComposer();
+    if (clearDraft) {
+      input.value = '';
+      savePreference(draftKey, '');
+      fitComposer();
+    }
     input.focus({ preventScroll: true });
     void sendSubmission();
+  }
+  agentSearch.addEventListener('submit', event => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question) { input.value = ''; input.reportValidity(); return; }
+    startSubmission(question, true);
   });
   try {
     const cached = JSON.parse(sessionStorage.getItem(snapshotKey) || 'null');

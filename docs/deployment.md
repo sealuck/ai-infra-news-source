@@ -12,13 +12,15 @@ npm run export:pages -- 2026-11-09 2026-12-02 --include-archives --include-label
 npm run preview:pages -- 2026-11-09 2026-12-02 4343 --include-archives --include-labels
 ```
 
-`export:pages` 会先编译，导出完成后输出本机目录。预览默认监听 `127.0.0.1:4343`，打开 `http://127.0.0.1:4343/ai-infra-news/`。两个入口默认读取 `var/review-preview/nov23.sqlite`，可用 `--db PATH` 指定其他数据库。
+`export:pages` 会先编译，导出完成后输出本机目录。预览默认监听 `127.0.0.1:4343`，打开 `http://127.0.0.1:4343/ai-infra-news/`。两个入口默认读取工作台的数据库，可用 `--db PATH` 指定其他数据库。
 
 导出包含当日资讯、历史资讯、按批加载的列表和论文详情直链。需要包含已归档条目或标签时，分别传入 `--include-archives` 和 `--include-labels`。公开版支持搜索和多标签筛选，公开标签为只读。编辑、评论、归档备注及采集和模型凭据留在工作台。导出从数据库的只读快照渲染页面。
 
-如需本机动态只读服务，可运行 `npm run news -- serve-public-preview --db var/review-preview/nov23.sqlite --from 2026-11-09 --through 2026-12-02`，打开 `http://127.0.0.1:4330/inbox`。
+如需本机动态只读服务，可运行 `npm run news -- serve-public-preview --from 2026-11-09 --through 2026-12-02`，打开 `http://127.0.0.1:4330/inbox`。
 
 ## 更新 GitHub Pages
+
+站点导出同时生成 `data/awards/manifest.json`、各年度 JSON 和 `highlights.json`。发布前确认维护者的 `config/paper-awards.json` 和 `config/paper-credit-highlights.json` 是经审核的版本。公共数据文件只包含奖项、公开来源、作者及其匹配 ID、机构名单和显示名。生成器不读取用户覆盖文件或更新缓存。将清单与数据一起部署，保留原始字节，避免换行转换造成哈希不符。只更新本机目录不会自动发布。
 
 在本机检查导出的当日资讯、历史分页、归档标签筛选和论文详情。明确要发布时，将验证后的静态产物作为一整套更新发布仓库默认分支的 `reader/`。现有 Pages 工作流部署这个目录。只同步源码时提交到私有源码仓库。日常采集与入库脚本只更新本机。
 
@@ -62,14 +64,14 @@ npm run preview:pages -- 2026-11-09 2026-12-02 4343 --include-archives --include
 复制 `.env.example` 为 `.env`、填写你自己的值，然后从已有采集清单生成评估文件。
 
 ```sh
-node --env-file=.env dist/src/bin/news.js assess-daily --db var/review-preview/nov23.sqlite --file outputs/daily-manifest-2026-12-01.json --output outputs/daily-assessment-2026-12-01.json
-npm run news -- publish-daily --db var/review-preview/nov23.sqlite --file outputs/daily-manifest-2026-12-01.json --assessment outputs/daily-assessment-2026-12-01.json
+node --env-file=.env dist/src/bin/news.js assess-daily --file outputs/daily-manifest-2026-12-01.json --output outputs/daily-assessment-2026-12-01.json
+npm run news -- publish-daily --file outputs/daily-manifest-2026-12-01.json --assessment outputs/daily-assessment-2026-12-01.json
 ```
 
 `assess-daily` 输出候选总数、实际发送数与入选数。模型收到通过筛选的公开材料片段、可用主题及近期已发布的标题，用于撰写短评和去重。它没有文件或联网工具。程序包入清单和策略哈希，并校验模型引用的证据、时间、主题和重复事件。模型只生成评估，独立执行 `publish-daily` 才入库。若需高置信度的论文单位、原文核验或全量评估，可以继续用原先的 Codex 或人工审核流程。
 
 可用 `node --env-file-if-exists=.env dist/src/bin/news.js model-backend` 检查日报将使用哪种后端。命令只输出后端名称。
 
-本地「资讯助手」复用这些模型配置。普通模式可以检索、归档、关注作者、调整资讯标签和回测关键词，使用原有 Node 环境即可启动。后端会接收请求和工具返回的相关内容。启动时可用 `node --env-file-if-exists=.env dist/src/bin/news.js serve --db var/review-preview/nov23.sqlite` 读取 `.env`。改代码和测试使用 [可选开发模式](project-agent-tools.md#可选开发模式)。
+本地「资讯助手」复用这些模型配置。普通模式可以检索、归档、关注作者、调整资讯标签和回测关键词，使用原有 Node 环境即可启动。后端会接收请求和工具返回的相关内容。启动时可用 `node --env-file-if-exists=.env dist/src/bin/news.js serve` 读取 `.env`。改代码和测试使用 [可选开发模式](project-agent-tools.md#可选开发模式)。
 
 `.env`、`var/`、`outputs/` 和 `work/` 已被忽略。首次公开源码仓库前仍应核对 Git 已追踪的文件及历史。源码采用 Apache-2.0 许可证。 [LICENSE](../LICENSE) · [NOTICE](../NOTICE)

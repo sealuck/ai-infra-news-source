@@ -5,11 +5,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { root, transaction } from '../db/connection.js';
+import { setAwardAuto, updateAwards } from '../app/award-updates.js';
+import { refreshInstitutions } from '../app/paper-credits.js';
 import { DEFAULT_HISTORY_MONTHS, getEvent, historyFilters, historyMonths, latestEdition, listHistoryPage, listItems, listTopics, type Filters, type ReviewListState } from '../app/queries.js';
 import { beijingDate } from '../core/time.js';
 import { folded } from '../core/search.js';
-import { loadPaperInterests, savePaperTopic } from '../app/paper-interests.js';
-import { assertPaperKeywordEvidence, verifyPaperTopic } from '../app/paper-backtest.js';
+import { loadPaperInterests, paperDirections, savePaperTopic } from '../app/paper-interests.js';
+import { assertPaperKeywordEvidence, keywordReplayStats, verifyPaperTopic } from '../app/paper-backtest.js';
 import { editableWatchTargets, removeWatchTarget, saveWatchTarget } from '../app/watch-settings.js';
 import { changeTrackingTags } from '../app/tracking-tags.js';
 import { decideRepository, removeTrackedRepository, saveTrackedRepository } from '../app/repository-tracking.js';
@@ -115,7 +117,7 @@ function nextHistoryPage(query: URLSearchParams, next: string | null) {
 }
 
 function topicLabels(db: DatabaseSync) {
-  const labels = new Map(listTopics(db).map(topic => [topic.id, topic.label]));
+  const labels = new Map(listTopics(db, true).map(topic => [topic.id, topic.label]));
   return (id: string) => String(labels.get(id) ?? id);
 }
 
@@ -140,12 +142,11 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
     + '<input type="search" aria-label="查找' + title + '" placeholder="输入' + title + '名称">'
     + '<div class="picker-options"></div><p class="picker-empty muted" role="status" hidden>没有匹配的选项</p>'
     + '</div></details></div>';
-  const labels = listLabels(db);
-  const archived = state === 'archived';
+  const showTags = !readOnly || filter.includeLabels;
+  const labels = showTags ? listLabels(db) : [];
   const tagOptions = '<div data-filter-labels>' + labels.map(tag => '<label class="filter-checkbox"><input type="checkbox" name="label" value="'
     + esc(tag) + '"' + (filter.labels?.some(value => folded(value) === folded(tag)) ? ' checked' : '') + '>' + esc(tag) + '</label>').join('') + '</div>';
   const tagVisibility = labels.length ? '' : ' hidden';
-  const showTags = archived || !readOnly || filter.includeLabels;
   const tags = showTags ? '<section class="tag-filter" aria-labelledby="tag-filter-title"' + tagVisibility
     + '><h2 id="tag-filter-title">按标签</h2>' + tagOptions + '</section>' : '';
   const field = (name: string, title: string, type: string, placeholder = '') =>
@@ -154,13 +155,16 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
   const history = state === 'history';
   const extraActive = panelOpen(query, 'filterPanel', Boolean(filter.topic || filter.organization || filter.author || filter.project
     || query.get('from') || query.get('through')));
-  const search = '<form class="filters" method="get" data-shared-filters>'
+  const search = '<form class="filters" method="get" id="list-filters" data-shared-filters>'
     + '<input type="hidden" name="filterPanel" value="' + (extraActive ? 'open' : 'closed') + '">'
     + '<input type="hidden" name="labelPanel" value="' + (showTags && labels.length ? 'open' : 'closed') + '">'
     + (months !== undefined || query.has('months') ? '<input type="hidden" name="months" value="' + esc(months ?? query.get('months')) + '">' : '')
     + '<div class="filter-primary">'
-    + field('keyword', '关键词', 'search', '搜索标题或正文')
-    + '<label>类型<select name="kind"><option value="">全部</option>'
+    + '<label class="filter-search"><span>关键词</span><input type="search" name="keyword" value="' + esc(query.get('keyword'))
+    + '" placeholder="搜索标题或正文" enterkeyhint="search"></label>'
+    + '<button type="button" class="filter-toggle" aria-expanded="false" hidden>筛选</button>'
+    + '<div class="selected-filters"></div>'
+    + '<label class="filter-kind">类型<select name="kind"><option value="">全部</option>'
     + '<option value="paper"' + (filter.onlyPapers ? ' selected' : '') + '>论文</option>'
     + '<option value="other"' + (filter.onlyOther ? ' selected' : '') + '>其他</option></select></label>'
     + '<div class="filter-actions"><button type="submit">筛选</button><a href="'
@@ -178,18 +182,18 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
     ? '<button class="secondary" type="submit" value="restore" disabled>取消归档</button>'
       + '<button class="secondary danger" type="submit" value="delete" disabled>删除所选</button>'
     : '<label>归档备注<input name="note" maxlength="1000"></label><button type="submit" value="archive" disabled>归档所选</button>';
-  const edition = state === 'current' && !readOnly ? latestEdition(db) : null;
+  const edition = !readOnly && state === 'current' ? latestEdition(db) : null;
   const date = edition ? beijingDate(edition) : '';
   const listContext = date ? '<span class="edition-date">最新一期 <time datetime="' + esc(date) + '">' + esc(date) + '</time></span>'
     : '<span>' + (state === 'current' ? '暂无已采集期次' : esc(reviewTitles[state])) + '</span>';
-  const interests = loadPaperInterests(db);
-  const paperScope = state !== 'archived' && filter.onlyPapers && interests.enabled
+  const interests = !readOnly && state === 'current' && filter.onlyPapers ? loadPaperInterests(db) : null;
+  const paperScope = interests?.enabled
     ? '<span class="list-scope">论文范围：' + interests.topicRoots.map(root => esc(label(root))).join('、') + '</span>' : '';
   const batchForm = !readOnly && rows.length
     ? '<form id="review-list" class="list-batch" data-review="list"><div class="actions" data-review-actions hidden>' + actions
       + '<details class="tag-add label-add batch-label-add" data-batch-labels><summary>给所选加标签</summary><div class="tag-picker label-picker">'
       + labelPickerFields(true) + '</div></details>'
-      + '</div><p class="status" role="status"></p></form>' : '';
+      + '</div><div class="status" role="status"></div></form>' : '';
   const searchQuery = new URLSearchParams(listQuery);
   searchQuery.set('scope', state);
   if (months !== undefined) searchQuery.set('months', String(months));
@@ -204,20 +208,29 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
   const pagination = next ? '<div class="history-pagination"><a href="' + esc(next) + '" data-history-next>加载更多</a>'
     + '<p role="status" data-history-status></p></div>' : '';
   const math = Boolean(next) || entries.some(entry => entry.blocks.some(block => /[$]|\\[\[(]/.test(block.text)));
+  const allHistory = filter.itemId ? '<p class="muted"><a href="/history">查看全部历史资讯</a></p>' : '';
   const layout = '<div class="listing-layout"><aside class="filter-sidebar" aria-label="资讯筛选">' + search
-    + '</aside><div class="listing-column">' + batchForm + list + pagination + '</div></div>';
+    + '</aside><div class="listing-column">' + allHistory + batchForm + list + pagination + '</div></div>';
   return page(reviewTitles[state], layout + (readOnly ? '' : labelChoices(labels)), {
     math, activeList: state, listQuery, readOnly, assistantQuery: searchQuery.toString(), assistantContext: paperScope + listContext,
   });
 }
 
-function eventPage(db: DatabaseSync, id: string, listQuery: string, readOnly = false): { redirect: string } | { html: string } {
+function historyEntry(itemId: string) {
+  const id = encodeURIComponent(itemId);
+  return '/history?entry=' + id + '#review-' + id;
+}
+
+function eventPage(db: DatabaseSync, id: string, listQuery: string, readOnly = false, showLabels = true): { redirect: string } | { html: string } {
   const event = getEvent(db, id);
   if (!hasReadingDetail(event)) {
     const latest = event.revisions.at(-1)!;
-    const first = event.reports.find(report => report.revisionId === latest.id);
+    const report = event.reports.findLast(item => item.revisionId === latest.id);
+    if (!readOnly && !report && latest.state === 'pending' && listItems(db, 'history', { itemId: latest.item_id }).length) {
+      return { redirect: historyEntry(latest.item_id) };
+    }
     const edition = latestEdition(db);
-    const historical = latest.state === 'skipped' || (first && edition && first.issue < beijingDate(edition));
+    const historical = latest.state === 'skipped' || (report && edition && report.issue < beijingDate(edition));
     const path = latest.state === 'archived' ? '/archive' : historical ? '/history' : '/inbox';
     return { redirect: path + listQuery + '#review-' + encodeURIComponent(latest.item_id) };
   }
@@ -232,7 +245,7 @@ function eventPage(db: DatabaseSync, id: string, listQuery: string, readOnly = f
   const paperActions = kimi ? '<div class="paper-actions">' + kimi + '</div>' : '';
   const editions = event.reports.length ? '<p class="muted">日报收录 ' + event.reports.map(report =>
     esc(report.issue) + (report.section === 'new' ? '（本期新增）' : '')).join(' · ') + '</p>' : '';
-  const tags = listLabels(db, id);
+  const tags = showLabels ? listLabels(db, id) : [];
   const labels = readOnly ? readOnlyLabels(tags) : labelControls(id, tags);
   const metadata = editions + labels + (readOnly ? '' : paperActions);
   const headerTools = paperId && metadata ? '<div class="paper-meta">' + metadata + '</div>' : metadata;
@@ -262,11 +275,16 @@ async function body(req: IncomingMessage) {
 async function decisions(db: DatabaseSync, req: IncomingMessage) {
   const input = await body(req);
   assert(Array.isArray(input?.items) && input.items.length > 0 && input.items.length <= 50, 'Expected 1 to 50 items');
-  return decideBatch(db, input.items);
+  const results = decideBatch(db, input.items);
+  if (!results.some(row => row.ok && row.state === 'pending')) return results;
+  const current = new Set(listItems(db, 'current').map(row => row.id));
+  return results.map(row => row.ok && row.state === 'pending'
+    ? { ...row, restoredUrl: current.has(row.itemId) ? '/inbox#review-' + encodeURIComponent(row.itemId) : historyEntry(row.itemId) }
+    : row);
 }
 
 export function createReviewServer(db: DatabaseSync, port: number, {
-  readOnly = false, publicHost, publicLabels = false, projectAgent, setupAnalysis = analyzeSetup, enrichWatchAuthors = true,
+  readOnly = false, publicHost, publicLabels, projectAgent, setupAnalysis = analyzeSetup, enrichWatchAuthors = true,
   paperKeywordHistory,
 }: {
   readOnly?: boolean; publicHost?: string; publicLabels?: boolean;
@@ -316,10 +334,14 @@ export function createReviewServer(db: DatabaseSync, port: number, {
     }
     const url = new URL(req.url ?? '/', 'http://' + expected[0]);
     try {
+      // Legacy snapshots expose labels on archived entries and detail pages only.
+      const archivedOrDetail = url.pathname === '/archive' || url.pathname.startsWith('/events/');
+      const showLabels = !readOnly || (publicLabels ?? archivedOrDetail);
       if (readOnly) {
+        if (!showLabels) url.searchParams.delete('label');
         if (req.method !== 'GET') return json(res, 405, { error: 'Method unsupported' });
         if (!['/', '/inbox', '/history', '/archive', '/app.js', '/api/history/page'].includes(url.pathname)
-          && !url.pathname.startsWith('/events/') && !url.pathname.startsWith('/assets/katex/')) {
+          && !url.pathname.startsWith('/events/') && !url.pathname.startsWith('/assets/katex/') && !url.pathname.startsWith('/assets/figures/')) {
           return json(res, 404, { error: 'Page not found' });
         }
       }
@@ -425,12 +447,18 @@ export function createReviewServer(db: DatabaseSync, port: number, {
           assert(!projectAgentBusy, '项目代理正在处理上一条任务。');
           projectAgentBusy = true;
           try {
-            const history = assistant.latest().flatMap(turn => {
+            const turns = assistant.latest();
+            const history = turns.flatMap(turn => {
               const changes = turn.proposals?.filter(proposal => proposal.state === 'applied').map(proposal => proposal.title) ?? [];
               if (!changes.length && (!turn.result || turn.phase === 'stopped')) return [];
               return [{ question: turn.question, result: turn.result?.answer.slice(0, 2400) ?? '', ...(changes.length ? { changes } : {}) }];
             }).slice(-4);
-            return await projectAgent(JSON.stringify({ question, view: scope, filters: sharedListQuery(url.searchParams), history }), run);
+            // Only the immediately preceding completed turn can resume a search.
+            // Never accept cursors or evidence supplied by the browser or model.
+            const prior = turns.findLast(turn => turn.id !== activeAssistant?.turn.id);
+            const previous = prior?.result && !prior.phase ? { search: prior.result.search, local: prior.result.local } : undefined;
+            return await projectAgent(JSON.stringify({ question, view: scope, filters: sharedListQuery(url.searchParams), history }),
+              { ...run, previous });
           } finally { projectAgentBusy = false; }
         };
         if (input.requestId === undefined) return json(res, 200, await execute());
@@ -507,9 +535,9 @@ export function createReviewServer(db: DatabaseSync, port: number, {
           if (!(error instanceof assert.AssertionError)) throw error;
           return send(res, 400, settingsPage(db, new URL(watchCandidatesPath, url).searchParams, undefined, error.message), 'text/html', 'same-origin');
         }
-        if (action === 'approve') watchEnrichment?.wake();
+        if (action === 'approve' || action === 'confirm-x') watchEnrichment?.wake();
         const query = url.searchParams.get('q');
-        res.writeHead(303, { Location: watchCandidatesPath + '&reviewed=' + action
+        res.writeHead(303, { Location: watchCandidatesPath + '&reviewed=' + (action === 'confirm-x' ? 'approve' : action)
           + (query ? '&q=' + encodeURIComponent(query.slice(0, 120)) : ''), 'Cache-Control': 'no-store' }); res.end(); return;
       }
       if (url.pathname === '/configure' && req.method === 'POST') {
@@ -517,7 +545,22 @@ export function createReviewServer(db: DatabaseSync, port: number, {
         const tab = url.searchParams.get('tab');
         const next = new URLSearchParams({ tab: tab === 'papers' || tab === 'model' || tab === 'repositories' || tab === 'setup' ? tab : 'watch', saved: '1' });
         try {
-          if (tab === 'setup') {
+          if (tab === 'awards') {
+            next.set('tab', 'awards');
+            const action = form.get('action');
+            if (action === 'update') {
+              try {
+                next.set('result', await updateAwards(root));
+                refreshInstitutions();
+              } catch {
+                assert.fail('更新失败，继续使用本地奖项库。请稍后重试。');
+              }
+            } else {
+              assert(action === 'auto', '请选择奖项库操作。');
+              setAwardAuto(root, form.get('auto') === 'on');
+              next.set('result', 'saved');
+            }
+          } else if (tab === 'setup') {
             if (form.get('action') === 'analyze') {
               if (setupJob?.status === 'running') {
                 res.writeHead(303, { Location: '/configure?tab=setup&job=' + setupJob.id, 'Cache-Control': 'no-store' });
@@ -547,7 +590,9 @@ export function createReviewServer(db: DatabaseSync, port: number, {
               return;
             }
             assert(form.get('action') === 'apply', '请选择分析或应用。');
-            applySetup(db, form);
+            const { skippedRules, pendingAccounts } = applySetup(db, form);
+            if (pendingAccounts) next.set('pendingAccounts', String(pendingAccounts));
+            if (skippedRules) next.set('skippedRules', String(skippedRules));
             watchEnrichment?.wake();
             if (setupJob?.status !== 'running') setupJob = undefined;
           } else if (tab === 'model') {
@@ -576,9 +621,13 @@ export function createReviewServer(db: DatabaseSync, port: number, {
             if (form.get('action') === 'remove') {
               next.delete('saved');
               next.set('removed', '1');
+              const owner = db.prepare('SELECT direction_id FROM paper_direction_rule WHERE topic_id = ?').get(id)?.direction_id;
+              if (typeof owner === 'string' && paperDirections(db).some(direction => direction.id === owner)) next.set('direction', owner);
             } else {
               next.set('direction', id);
               if (verification.results.length) next.set('verified', '1');
+              if (verification.comparison) next.set('replay', keywordReplayStats(verification));
+              if (verification.incomplete) next.set('incomplete', '1');
             }
           } else if (tab === 'repositories' && url.searchParams.get('view') === 'candidates') {
             decideRepository(db, form);
@@ -630,6 +679,12 @@ export function createReviewServer(db: DatabaseSync, port: number, {
         return json(res, 200, url.searchParams.has('choices') ? { ...result, choices: listLabels(db) } : result);
       }
       if (req.method !== 'GET') return json(res, 405, { error: 'Method unsupported' });
+      const figure = /^\/assets\/figures\/([a-f0-9]{64})\.(jpg|png|webp)$/.exec(url.pathname);
+      if (figure) {
+        const asset = db.prepare('SELECT bytes FROM entry_figure WHERE digest=? AND format=? LIMIT 1').get(figure[1], figure[2]);
+        if (!(asset?.bytes instanceof Uint8Array)) return json(res, 404, { error: 'Image not found' });
+        return send(res, 200, Buffer.from(asset.bytes), figure[2] === 'jpg' ? 'image/jpeg' : 'image/' + figure[2]);
+      }
       if (url.pathname === '/api/workbench') {
         return json(res, 200, { app: 'ai-infra', sameDatabase: !!databaseId && req.headers['x-workbench-database'] === databaseId });
       }
@@ -641,7 +696,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
         function mountPage() {
           pageLifetime?.abort();
           const signal = (pageLifetime = new AbortController()).signal;
-          const onPage = (target, type, handler) => target.addEventListener(type, handler, { signal });`
+          const onPage = (target, type, handler, options) => target.addEventListener(type, handler, { ...options, signal });`
         + client + workspaceClient + collectionSetupClient + '\n}\nmountPage();\n'
         + (readOnly ? '' : assistantMarkdownClient + assistantClient + navigationClient), 'text/javascript');
       const katexPrefix = '/assets/katex/';
@@ -682,13 +737,15 @@ export function createReviewServer(db: DatabaseSync, port: number, {
         const query = url.searchParams;
         const months = listState === 'history' ? historyPreference(req, query) : undefined;
         const requested = filters(query);
-        if (readOnly && listState !== 'archived') {
-          if (!publicLabels) requested.labels = [];
-          requested.includeLabels = publicLabels;
-          requested.publicEditions = true;
+        if (readOnly) {
+          requested.includeLabels = showLabels;
+          requested.publicEditions = listState !== 'archived';
         }
         const cutoff = readOnly ? latestEdition(db) : null;
-        const filter = listState === 'history' ? historyFilters(requested, months, cutoff ? beijingDate(cutoff) : undefined) : requested;
+        // A local restore link must survive pagination and a shorter saved history window.
+        if (!readOnly && listState === 'history' && query.get('entry')) requested.itemId = query.get('entry')!;
+        const filter = listState === 'history' && !requested.itemId
+          ? historyFilters(requested, months, cutoff ? beijingDate(cutoff) : undefined) : requested;
         if (historyFragment) {
           const { rows, total, next } = listHistoryPage(db, filter, query.get('after') ?? undefined);
           const html = rows.length ? cards(readingCards(db, rows, readOnly), topicLabels(db), true, sharedListQuery(query), readOnly) : '';
@@ -703,7 +760,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
       }
       if (url.pathname.startsWith('/api/events/')) return json(res, 200, getEvent(db, decodeURIComponent(url.pathname.slice(12))));
       if (url.pathname.startsWith('/events/')) {
-        const entry = eventPage(db, decodeURIComponent(url.pathname.slice(8)), sharedListQuery(url.searchParams), readOnly);
+        const entry = eventPage(db, decodeURIComponent(url.pathname.slice(8)), sharedListQuery(url.searchParams), readOnly, showLabels);
         if ('redirect' in entry) {
           if (!readOnly && req.headers['x-workspace-navigation'] === '1') {
             res.writeHead(204, { 'X-Workspace-Redirect': entry.redirect, 'Cache-Control': 'no-store' }); res.end(); return;
@@ -722,6 +779,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
   });
   if (!verifier) return server;
   let timer: NodeJS.Timeout;
+  server.on('error', () => { if (!server.listening) assistant?.close(); });
   server.on('listening', () => {
     verifier.wake();
     watchEnrichment?.wake();
@@ -734,6 +792,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
     clearInterval(timer);
     verifier.stop();
     watchEnrichment?.close();
+    assistant?.close();
   });
   return server;
 }

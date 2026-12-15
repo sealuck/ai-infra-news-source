@@ -47,6 +47,7 @@ Windows 和 Linux 使用同一份安装 ZIP。启动器要求 Node.js 24.14.1 �
 
 | 功能 | 所需服务和配置 |
 | --- | --- |
+| 论文奖项更新 | 内置数据可离线使用。自动检查和手动更新只需能访问 GitHub Pages，无需模型或 API 密钥。[更新方式](commands.md#更新公共奖项库) |
 | 静态阅读站 | 本地 `npm run export:pages` 生成静态文件。当前发布渠道是 GitHub Pages，需要发布仓库和 Pages 工作流的权限。访客使用浏览器打开静态站。 [发布流程](deployment.md#更新-github-pages) |
 | Web Analytics 上报 | 在 Cloudflare 创建 Web Analytics 站点，填写 `CLOUDFLARE_WEB_ANALYTICS_SITE_TOKEN`。这是写入公开 HTML 的站点令牌。 [上报配置](deployment.md#查看访问统计) |
 | 公开访问统计实时刷新 | 部署 Cloudflare Worker，绑定 `READER_STATS` KV 和每 5 分钟的 Cron。Worker 的私有配置包括 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_WEB_ANALYTICS_SITE_TAG`、带 `Account Analytics: Read` 权限的 `CLOUDFLARE_ANALYTICS_API_TOKEN`。导出时 `AI_NEWS_ANALYTICS_ENDPOINT` 指向公开 `/stats.json`。可用 Wrangler 或 Cloudflare 管理界面部署。当前频率每天最多 288 次计划刷新，每次成功后写入一次 KV，实际用量还包括统计页读取。 [Worker 限额](https://developers.cloudflare.com/workers/platform/limits/) · [KV 限额](https://developers.cloudflare.com/kv/platform/limits/) |

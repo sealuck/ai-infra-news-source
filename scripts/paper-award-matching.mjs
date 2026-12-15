@@ -59,7 +59,9 @@ export function verify(record, work) {
   const variants = authorships.map(author => [author.raw_author_name, author.author?.display_name].filter(Boolean));
   const sameLength = record.authors?.length === names.length;
   const allowInitials = Boolean(exact && sameLength);
-  const matchesAt = (name, index) => variants[index].some(variant => samePersonName(name, variant, allowInitials));
+  const matchesAt = (name, index) => variants[index].some(variant => samePersonName(name, variant, allowInitials)
+    || (exact && Object.hasOwn(record.authorAliases ?? {}, name)
+      && samePersonName(record.authorAliases[name], variant, false)));
   const sameByline = sameLength && record.authors.every((name, index) => matchesAt(name, index));
   const sameYear = work.publication_year === (record.paperYear ?? record.year);
   const missingIndexYear = work.publication_year == null && record.paperYear && record.paperUrl && names.length > 1;

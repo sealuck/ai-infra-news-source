@@ -4,10 +4,23 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { arxivKey, doiKey, textKey, titleKey, verify } from './paper-award-matching.mjs';
+import { fetchAwards, reconcileAwards, venues } from './annual-paper-awards.mjs';
+import { awardKey, matchesAwardByline } from './award-coverage.mjs';
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   'metadata-only': { type: 'boolean' }, 'identifiers-only': { type: 'boolean' }, 'recheck-partial': { type: 'boolean' },
+  sync: { type: 'boolean' }, 'append-only': { type: 'boolean' }, year: { type: 'string' }, venue: { type: 'string' },
+  'dry-run': { type: 'boolean' }, list: { type: 'boolean' },
 } });
+const syncing = values.sync;
+const append = values['append-only'];
+assert(!append || positionals.length, 'Append-only requires an input file');
+assert(!syncing || !positionals.length, 'Do not mix automatic discovery and manual imports');
+assert(values.sync || !(values.year || values.venue), 'Use --sync with --year or --venue');
+assert(!values.venue || venues.includes(values.venue), 'Supported venues: ' + venues.join(', '));
+const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const year = Number(values.year ?? today.slice(0, 4));
+assert(Number.isInteger(year) && year >= 2000 && year <= 2100, 'Invalid award year');
 const target = new URL('../config/paper-awards.json', import.meta.url);
 const read = async path => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
 const publicHttps = value => {
@@ -31,13 +44,19 @@ function recordFrom(row) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(row.announcedOn ?? '') && row.announcedOn.startsWith(`${year}-`)) record.announcedOn = row.announcedOn;
   const authors = Array.isArray(row.authors) ? row.authors.filter(name => typeof name === 'string' && name.trim()).map(name => name.trim()) : [];
   if (authors.length) record.authors = authors;
+  if (row.authorAliases) {
+    // Only manually reviewed aliases, keyed by the name in the announcement.
+    assert((record.arxivId || record.doi) && Object.entries(row.authorAliases).every(([name, alias]) =>
+      authors.includes(name) && typeof alias === 'string' && alias.trim()), 'Invalid author alias or missing paper identifier');
+    record.authorAliases = row.authorAliases;
+  }
   return record;
 }
 
 const recordKey = record => [
   textKey(record.venue),
   record.year,
-  textKey(record.award.replace(/\s+award$/i, '')),
+  awardKey(record.award),
   textKey(record.title),
 ].join('/');
 const openAlexKey = process.env.OPENALEX_API_KEY?.trim();
@@ -63,7 +82,14 @@ function isIncomplete(record) {
 }
 
 function keepVerifiedMatch(record, match) {
-  if (match && (!record.workIndex || match.matchedAuthors.length > record.matchedAuthors.length)) Object.assign(record, match);
+  if (!match) return;
+  if (!record.workIndex) { Object.assign(record, match); return; }
+  if (record.workIndex !== match.workIndex) return;
+  const previous = record.matchedAuthors ?? [];
+  // An index refresh may omit IDs that were independently confirmed. Keep their evidence.
+  const additions = match.matchedAuthors.filter(author => !previous.some(old =>
+    old.id === author.id || textKey(old.name) === textKey(author.name)));
+  if (additions.length) record.matchedAuthors = [...previous, ...additions];
 }
 
 const memo = new Map();
@@ -155,18 +181,70 @@ async function resolveTitleBatches(pending) {
 }
 
 const saved = await read(target);
-const catalogue = new Map(saved.map(record => [recordKey(record), record]));
+if (values.list) {
+  assert(!syncing && !positionals.length, 'List is read-only');
+  const inventory = [...Map.groupBy(saved, r => r.venue)].map(([venue, records]) => {
+    records.sort((a,b) => b.year - a.year);
+    return { venue, latestYear: records[0].year, total: records.length,
+      recent: records.filter(r => r.year >= year - 1).map(r => ({
+        year: r.year, award: r.award, title: r.title, incomplete: isIncomplete(r),
+      })),
+      sourceHints: [...new Set(records.map(r => r.sourceUrl))].slice(0, 3) };
+  });
+  console.log(JSON.stringify(inventory, null, 2));
+  process.exit(0);
+}
+// Keep the original snapshot intact for change detection during a standalone recheck.
+const catalogue = new Map(saved.map(record => [recordKey(record), structuredClone(record)]));
 const submitted = new Set();
+const inputs = [], sources = [], conflicts = [];
+let errors = 0;
+if (syncing) {
+  const batches = await Promise.all((values.venue ? [values.venue] : venues).map(async venue => {
+    try {
+      const rows = await fetchAwards(venue, year);
+      const reconciled = reconcileAwards(saved, rows);
+      return { venue, year, count: rows.length, ...reconciled };
+    } catch (error) {
+      return { venue, year, error: error.message };
+    }
+  }));
+  for (const { accepted, conflicts: flagged, ...status } of batches) {
+    sources.push(status);
+    if (status.error) { errors++; continue; }
+    inputs.push(accepted);
+    conflicts.push(...flagged);
+  }
+}
 for (const file of positionals) {
   const input = await read(file);
   assert(Array.isArray(input), 'Award import must be a JSON array');
+  inputs.push(input);
+}
+for (const input of inputs) {
   for (const item of input) {
     const record = recordFrom(item);
     const key = recordKey(record);
+    if (append) {
+      assert(saved.some(r => r.venue === record.venue), 'Use the exact venue name from --list');
+      assert(record.authors?.length && record.authors.length === item.authors.length, 'Missing award byline');
+      const prior = [...catalogue.values()].find(r => r.venue === record.venue && r.year === record.year &&
+        awardKey(r.award) === awardKey(record.award) &&
+        (titleKey(r.title) === titleKey(record.title) || record.doi && r.doi === record.doi ||
+          record.arxivId && r.arxivId === record.arxivId || record.paperUrl && r.paperUrl === record.paperUrl));
+      if (prior) {
+        if (titleKey(prior.title) !== titleKey(record.title) || !matchesAwardByline(prior, record)
+          || ['doi', 'arxivId', 'announcedOn', 'paperUrl'].some(field =>
+          record[field] && prior[field] && JSON.stringify(record[field]) !== JSON.stringify(prior[field]))) {
+          conflicts.push({ venue: record.venue, year: record.year, title: record.title, award: record.award });
+        }
+        continue;
+      }
+    }
     submitted.add(key);
     const existing = catalogue.get(key);
     const merged = { ...existing, ...record };
-    if (existing && ['doi', 'arxivId', 'paperUrl', 'paperTitle', 'paperYear', 'authors'].some(field => JSON.stringify(existing[field]) !== JSON.stringify(merged[field]))) {
+    if (existing && ['doi', 'arxivId', 'paperTitle', 'paperYear', 'authors', 'authorAliases', ...(!syncing ? ['paperUrl'] : [])].some(field => JSON.stringify(existing[field]) !== JSON.stringify(merged[field]))) {
       delete merged.workIndex;
       delete merged.matchedAuthors;
     }
@@ -175,9 +253,9 @@ for (const file of positionals) {
 }
 
 const pending = [...catalogue].flatMap(([key, record]) =>
-  (!record.workIndex || values['recheck-partial'] && isIncomplete(record)) && (!positionals.length || submitted.has(key)) ? [record] : []);
-let errors = 0;
-if (!values['metadata-only'] && pending.length) {
+  (!record.workIndex || (syncing || values['recheck-partial']) && isIncomplete(record))
+  && ((!syncing && !positionals.length) || submitted.has(key)) ? [record] : []);
+if (!values['metadata-only'] && pending.length && (openAlexKey || !syncing)) {
   assert(openAlexKey, 'Set OPENALEX_API_KEY or use --metadata-only to add records for later resolution');
   errors += await resolveIdentifierBatches(pending);
   const unresolved = pending.filter(record => isIncomplete(record) && (record.workIndex || paperDois(record).length));
@@ -195,12 +273,28 @@ if (!values['metadata-only'] && pending.length) {
 
 const output = [...catalogue.values()].sort((a, b) => a.venue.localeCompare(b.venue) || b.year - a.year
   || a.award.localeCompare(b.award) || a.title.localeCompare(b.title));
-const temp = new URL(`./paper-awards.${randomUUID()}.tmp`, target);
-try {
-  await writeFile(temp, JSON.stringify(output, null, 2) + '\n', { flag: 'wx' });
-  await rename(temp, target);
-} finally {
-  await rm(temp, { force: true });
+async function save(file, data) {
+  const temp = new URL(`./paper-awards.${randomUUID()}.tmp`, file);
+  try {
+    await writeFile(temp, JSON.stringify(data, null, 2) + '\n', { flag: 'wx' });
+    await rename(temp, file);
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
-console.log(JSON.stringify({ records: output.length, matched: output.filter(record => record.workIndex).length,
-  venues: [...new Set(output.map(record => record.venue))], errors }));
+const before = new Map(saved.map(r => [recordKey(r), r]));
+const changed = output.filter(r => JSON.stringify(r) !== JSON.stringify(before.get(recordKey(r))));
+const result = { records: output.length, matched: output.filter(record => record.workIndex).length,
+  added: output.length - saved.length, changed: changed.length, errors,
+  ...(syncing || append ? { date: today, sources, conflicts, pending: pending.filter(isIncomplete).map(r => ({
+    venue: r.venue, year: r.year, title: r.title, verified: r.matchedAuthors?.length ?? 0, authors: r.authors?.length ?? 0,
+  })), metadataOnly: !openAlexKey || Boolean(values['metadata-only']) } : { venues: [...new Set(output.map(record => record.venue))] }) };
+if (!values['dry-run']) {
+  if (changed.length) {
+    assert(output.length >= saved.length && before.size === saved.length, 'Duplicate keys in the existing award catalogue');
+    assert.deepEqual(await read(target), saved, 'Award catalogue changed during sync, retry');
+    await save(target, output);
+  }
+}
+console.log(JSON.stringify(result));
+if (syncing && errors) process.exitCode = 1;

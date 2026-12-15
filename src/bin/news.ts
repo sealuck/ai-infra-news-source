@@ -9,21 +9,25 @@ import { importSetupPaperIndex } from '../app/setup-paper-index.js';
 import { collectPapers, configuredCategories, getManifest, publishPapers } from '../app/live.js';
 import { exportArchive } from '../app/export.js';
 import { exportPublicFeed } from '../app/public-feed.js';
+import { enrichNewsFigures } from '../app/news-figures.js';
 import { publicSnapshot } from '../app/public-snapshot.js';
 import { assessDailyWithLlm, editorialEvidence, llmBackend, llmSettings } from '../app/llm-assessment.js';
 import { modelEnvironment } from '../app/model-preference.js';
 import { importDigests } from '../app/import-digests.js';
 import { collectDaily, configuredSources, dailyCollectionConfig, publishDaily, readDailyCollectionConfig, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
 import { previewKimi, readKimiPreview } from '../app/kimi-preview.js';
-import { enrichPaperReadings, paperLinks, readPaperMetadata, readPaperReading, saveAbstractTranslation, startPaperReadingWorker } from '../app/paper-reading.js';
+import { enrichPaperReadings, paperLinks, paperVerificationStatus, readPaperMetadata, readPaperReading, saveAbstractTranslation, startPaperReadingWorker } from '../app/paper-reading.js';
 import { listComments, listLabels, readEntryEdit, saveEntry } from '../app/entries.js';
 import { hash, readJson, writeJsonFile } from '../core/json.js';
+import { workbenchLocation } from '../core/workbench-location.js';
 import { createReviewServer } from '../web/server.js';
 import { getEvent, getReport, historyFilters, historyMonths, listItems, listTopics } from '../app/queries.js';
 import { replay } from '../app/replay.js';
 import { decide, isReviewAction } from '../app/review.js';
 import { loadFixture } from '../collectors/replay.js';
 import { openDatabase, root } from '../db/connection.js';
+import { monthlyAwards } from '../app/award-updates.js';
+import { refreshInstitutions } from '../app/paper-credits.js';
 import { loadPaperInterests } from '../app/paper-interests.js';
 import { enqueueMissingWatchOrcids } from '../app/watch-enrichment.js';
 import { pendingPaperRepairs, applyPaperRepairs, repairPapersWithLlm } from '../app/paper-repair.js';
@@ -31,8 +35,7 @@ import { prepareProjectAction } from '../app/project-actions.js';
 import { runProjectAgent } from '../app/project-agent.js';
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ['init', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
-const liveCommands = new Set(['register-daily', 'collect', 'manifest', 'publish', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'translate-abstract', 'kimi-preview', 'serve', 'export', 'export-public', 'search', 'edit-entry', 'import-digests', 'import-arxiv-metadata']);
+const commands = ['init', 'workbench-location', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'enrich-figures', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
 const optionNames = ['db', 'fixture', 'issue', 'event', 'topic', 'from', 'through', 'months', 'organization',
   'author', 'project', 'keyword', 'item', 'action', 'version', 'request', 'note', 'assessment', 'limit', 'port', 'host', 'output', 'file', 'revision', 'collection-config'] as const;
 
@@ -50,6 +53,7 @@ async function main() {
     options: {
       ...singleOptions,
       apply: { type: 'boolean' },
+      status: { type: 'boolean' },
       'project-dev': { type: 'boolean' },
       setup: { type: 'boolean' },
       label: { type: 'string', multiple: true },
@@ -84,9 +88,24 @@ async function main() {
     } finally { db.close(); }
     return;
   }
-  const collectionDatabase = option('db') ? resolve(option('db')!) : join(root, 'var', 'review-preview', 'nov23.sqlite');
+  const requestedPath = option('db');
+  const explicitDatabase = requestedPath && requestedPath !== ':memory:' ? resolve(requestedPath) : requestedPath;
+  const workbench = () => workbenchLocation(root, { db: explicitDatabase, port: option('port') });
+  if (values.status) {
+    assert(command === 'enrich-papers', '--status is only supported by enrich-papers');
+    const db = new DatabaseSync(workbench().database, { readOnly: true });
+    try {
+      process.stdout.write(JSON.stringify(paperVerificationStatus(db, option('issue')), null, 2) + '\n');
+    } finally { db.close(); }
+    return;
+  }
+  if (command === 'workbench-location') {
+    const location = workbench();
+    process.stdout.write(JSON.stringify({ ...location, port: location.port ?? 4317 }) + '\n');
+    return;
+  }
   if (command === 'model-backend') {
-    const env = modelEnvironment(collectionDatabase);
+    const env = modelEnvironment(workbench().database);
     const backend = llmBackend(env);
     if (backend !== 'codex') llmSettings(env);
     process.stdout.write(backend + '\n');
@@ -95,7 +114,7 @@ async function main() {
   if (command === 'serve-public-preview') {
     const port = Number(option('port') ?? 4330);
     assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid port');
-    const snapshot = publicSnapshot(collectionDatabase, required('from'), required('through'));
+    const snapshot = publicSnapshot(workbench().database, required('from'), required('through'));
     try {
       const server = createReviewServer(snapshot, port, { readOnly: true });
       await new Promise<void>((finish, fail) => {
@@ -111,7 +130,7 @@ async function main() {
   if (command === 'export-collection-config') {
     const issue = required('issue');
     const output = resolve(required('output'));
-    const db = new DatabaseSync(collectionDatabase, { readOnly: true });
+    const db = new DatabaseSync(workbench().database, { readOnly: true });
     try {
       db.exec('BEGIN');
       const config = dailyCollectionConfig(issue, db);
@@ -123,24 +142,25 @@ async function main() {
   if (command === 'collect-daily') {
     const issue = required('issue');
     const output = resolve(option('output') ?? join(root, 'outputs', 'daily-manifest-' + issue + '.json'));
-    const database = option('db');
     const configFile = option('collection-config');
-    assert(!configFile || (!database && !values.release?.length && !option('limit')), 'Collection snapshots cannot be combined with --db, --release or --limit');
+    assert(!configFile || (requestedPath === undefined && !values.release?.length && !option('limit')), 'Collection snapshots cannot be combined with --db, --release or --limit');
     const snapshot = configFile ? readDailyCollectionConfig(issue, readJson(resolve(configFile))) : undefined;
-    const db = !snapshot && existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
+    const database = snapshot ? undefined : workbench().database;
+    const db = database && existsSync(database) ? openDatabase(database) : undefined;
     let sources;
     try { sources = snapshot?.sources ?? configuredSources(db); }
     finally { db?.close(); }
     sources.releaseUrls = values.release;
     const result = await collectDaily(issue, output, Number(option('limit') ?? sources.paperTracking?.interests.retrieval.pageSize ?? 50), sources);
     if (database) {
-      const candidateDb = openDatabase(resolve(database));
+      const candidateDb = openDatabase(database);
       try { registerDailyCandidates(candidateDb, readJson(output)); } finally { candidateDb.close(); }
     }
     process.stdout.write(JSON.stringify({ ...result, ...(snapshot && { configHash: snapshot.configHash }) }, null, 2) + '\n');
     return;
   }
   if (command === 'review-daily') {
+    const collectionDatabase = workbench().database;
     const db = existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
     let review;
     const limit = option('limit');
@@ -185,11 +205,7 @@ async function main() {
     return;
   }
   const fixture = command === 'replay' ? loadFixture(option('fixture')) : undefined;
-  const requestedPath = option('db');
-  const dbPath = requestedPath === ':memory:' ? ':memory:'
-    : requestedPath ? resolve(requestedPath)
-      : liveCommands.has(command) ? join(root, 'var', 'news.sqlite')
-      : join(root, 'var', 'replay', (fixture?.id ?? 'november-2026') + '.sqlite');
+  const dbPath = fixture ? explicitDatabase ?? join(root, 'var', 'replay', fixture.id + '.sqlite') : workbench().database;
   const db = openDatabase(dbPath);
   const itemFilters = {
     topic: option('topic'), from: option('from'), through: option('through'),
@@ -245,8 +261,18 @@ async function main() {
         result = getManifest(db, required('issue')); break;
       case 'register-daily':
         result = registerDailyCandidates(db, readJson(resolve(required('file')))); break;
-      case 'publish-daily':
-        result = publishDaily(db, readJson(resolve(required('file'))), readJson(resolve(required('assessment')))); break;
+      case 'publish-daily': {
+        const published = publishDaily(db, readJson(resolve(required('file'))), readJson(resolve(required('assessment'))));
+        result = published;
+        // Optional work after commit. An unavailable blog must not undo a published edition.
+        for (const issue of published.issues) {
+          try { result = { ...published, figures: await enrichNewsFigures(db, issue) }; }
+          catch { process.stderr.write('本期已入库，配图未完成，可用 enrich-figures --issue ' + issue + ' 重试。\n'); }
+        }
+        break;
+      }
+      case 'enrich-figures':
+        result = await enrichNewsFigures(db, option('issue')); break;
       case 'publish':
         result = publishPapers(db, required('issue'), readJson(resolve(required('assessment')))); break;
       case 'translate-abstract':
@@ -259,7 +285,7 @@ async function main() {
       }
       case 'serve': {
         const host = option('host') ?? '127.0.0.1';
-        const port = Number(option('port') ?? 4317);
+        const port = workbench().port ?? 4317;
         assert(host === '127.0.0.1', 'The review server listens on 127.0.0.1');
         assert(Number.isInteger(port) && port > 0 && port <= 65535, 'Invalid port');
         seedDatabase(db);
@@ -274,6 +300,9 @@ async function main() {
             server.once('close', finish);
             server.listen(port, host, () => {
               stopReading = startPaperReadingWorker(db);
+              void monthlyAwards(root).then(result => {
+                if (result === 'updated') refreshInstitutions();
+              }).catch(() => console.warn('未能检查公共奖项库，继续使用本地数据。'));
               process.stdout.write('Review: http://' + host + ':' + port + '/inbox\n');
               if (values.setup) process.stdout.write(setupPageTitle + ' http://' + host + ':' + port + '/configure?tab=setup\n');
             });

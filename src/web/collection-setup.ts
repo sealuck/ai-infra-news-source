@@ -1,4 +1,5 @@
 import { arxivCategoryNames } from '../app/arxiv-categories.js';
+import type { KeywordComparison } from '../app/keyword-comparison.js';
 import { maxSetupReferenceChars, setupKeywordChoice, setupPageTitle, setupPaperRepositories, type analyzeSetup, type setupSnapshot, type setupSelection } from '../app/collection-setup.js';
 import { setupPaperUrl } from '../collectors/arxiv-setup.js';
 import { folded } from '../core/search.js';
@@ -26,21 +27,47 @@ function keywordPair(terms: string[], context: string[] = []) {
   return '关键词 ' + terms.join('、') + ' · 语境词 ' + (context.join('、') || '无');
 }
 
-function keywordGroups(analysis: Analysis) {
+function keywordGroups(analysis: Analysis, comparison?: KeywordComparison) {
   const groups = new Map<string, string[]>();
-  for (const item of analysis.keywords) {
+  const ranked = comparison?.choices.map(match => ({ index: match.index, match }))
+    ?? analysis.keywords.map((_, index) => ({ index, match: undefined }));
+  for (const { index, match } of ranked) {
+    const item = analysis.keywords[index];
     const direction = item.term;
     const choices = groups.get(direction) ?? [];
-    choices.push(option('keyword', setupKeywordChoice(item),
+    const samples = match?.examples ?? [];
+    const support = (match?.support ?? []).filter(paper => !samples.some(sample => paper.id === sample.id));
+    const links = (papers: typeof samples, name: string) => papers.slice(0, 3).map(paper =>
+      '<small>' + name + ' · ' + evidenceLink(setupPaperUrl(paper), paper.title) + '</small>').join('');
+    const description = [match?.reason, item.independent + ' 篇独立论文支持',
+      match?.archived ? '命中已归档论文 ' + match.archived + ' 篇' : '',
+      match?.added ? '单独新增 ' + match.added + ' 个版本' : '',
+      match?.overlap && !match.existing ? '已覆盖 ' + match.overlap + ' 个版本' : '',
+      item.rule?.artifact ? '仅匹配加速器算子论文' : '',
+      item.authorProvided ? '论文作者关键词' : !match && item.samples ? '从参考论文提取' : '',
+      item.archiveIncomplete ? '不限日期检索未完成' : ''].filter(Boolean).join(' · ');
+    const choice = option('keyword', setupKeywordChoice(item),
       keywordPair(item.rule?.terms ?? [item.term], item.rule?.requiresAny),
-      [item.independent + ' 篇独立论文支持', item.rule?.artifact ? '仅匹配加速器算子论文' : '',
-        item.fromInterest ? item.fromInput ? '兴趣词' : '兴趣术语' : '',
-        item.authorProvided ? '论文作者关键词' : item.samples ? '从参考论文提取' : '',
-        item.archiveIncomplete ? '不限日期检索未完成' : ''].filter(Boolean).join(' · ')));
+      description, match?.checked ?? true);
+    choices.push(samples.length || support.length ? '<div>' + choice
+      + '<details class="setup-option-evidence"><summary>查看论文依据</summary>'
+      + links(samples, '新增候选') + links(support, item.supportPapers ? '评审通过' : '旧草稿命中样本') + '</details></div>' : choice);
     groups.set(direction, choices);
   }
   return [...groups].map(([direction, choices]) => '<fieldset class="setup-keyword-group">'
     + '<legend>' + esc(direction) + '</legend><div class="setup-keyword-choices">' + choices.join('') + '</div></fieldset>');
+}
+
+function keywordSummary(analysis: Analysis, comparison?: KeywordComparison) {
+  if (!analysis.keywords.length) return '<p class="settings-help">本轮没有找到达到样本要求的关键词。</p>';
+  if (!comparison?.considered) return '';
+  // Choices are grouped by direction in the form. Index by checkbox value, not by display order.
+  const versions = Object.fromEntries(comparison.choices.map(({ index, versionKeys }) =>
+    [setupKeywordChoice(analysis.keywords[index]), versionKeys]));
+  const archive = comparison.choices.some(item => item.archived) ? '，另核对 ' + comparison.archiveCount + ' 篇已归档论文' : '';
+  return '<div class="settings-help"><strong><output aria-live="polite" data-setup-versions="' + esc(JSON.stringify(versions))
+    + '"></output></strong><div>对照现有规则回放 ' + comparison.considered + ' 个近期版本' + archive
+    + '，已排除参考论文。新增包含仅命中摘要的版本。</div></div>';
 }
 
 function report(analysis: Analysis) {
@@ -104,10 +131,10 @@ function report(analysis: Analysis) {
     + '</div></details>';
 }
 
-function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis) {
+function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis, comparison?: KeywordComparison) {
   const boards = (analysis?.suggestedCategories ?? selection.categories)
     .map(code => option('arxivCategory', code, code, arxivCategoryNames.get(code)));
-  const keywords = analysis ? keywordGroups(analysis) : [];
+  const keywords = analysis ? keywordGroups(analysis, comparison) : [];
   const clueLink = (clue: { title: string; url?: string }) => clue.url ? evidenceLink(clue.url, clue.title) : esc(clue.title);
   const keywordNote = (terms: string[]) => terms.length ? '<small>关联词 · ' + esc(terms.join(' · ')) + '</small>' : '';
   const keywordKey = (term: string) => folded(term).replace(/[\s-]+/g, '');
@@ -124,16 +151,19 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis) {
     return keywordOptions.filter(({ labels, keys }) => labels.some(label => terms.includes(label))
       || keys.some(key => legacyTerms.includes(key))).map(({ choice }) => choice);
   }
-  const tracked = new Map(snapshot.repositories.map(item => [item.repository.toLowerCase(), item.repository]));
+  const tracked = new Map(snapshot.repositories.map(item => [folded(item.repository), item]));
   const followed = new Map(snapshot.authors.flatMap(item => item.identities.filter(identity => identity.namespace === 'x')
-    .map(identity => [identity.value.toLowerCase(), item.id] as const)));
+    .map(identity => [identity.value.toLowerCase(), item] as const)));
+  const pausedHint = ' · 已停用，勾选后重新启用';
   const paperProjects = setupPaperRepositories(analysis?.checked ?? []);
   const suggested = new Map(analysis?.suggestedRepositories.map(item => [folded(item.repository), item]));
   function projectOption(repository: string, project: string, description: string, evidence: string, keywords: string[] = []) {
     const key = folded(repository);
     const existing = tracked.get(key);
-    return '<div>' + option(existing ? 'repository' : 'newRepository', existing ?? repository, project, description,
-      true, 'repository:' + key, keywords) + '<div class="setup-option-evidence">' + evidence + '</div></div>';
+    const paused = existing?.enabled === false;
+    return '<div>' + option(existing ? 'repository' : 'newRepository', existing?.repository ?? repository, project,
+      description + (paused ? pausedHint : ''), !paused, (paused ? 'paused:' : '') + 'repository:' + key, keywords)
+      + '<div class="setup-option-evidence">' + evidence + '</div></div>';
   }
   const declared = [...paperProjects.values()].map(repo => {
     const item = suggested.get(folded(repo.key));
@@ -158,11 +188,13 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis) {
       .concat(selection.newRepositories.map(item => option('newRepository', item, item)));
   const accounts = analysis ? analysis.socialAccounts.map(item => {
     const key = item.handle.toLowerCase();
-    const existing = followed.get(key);
+    const existing = item.verified ? followed.get(key) : undefined;
     const field = existing ? 'author' : item.kind === 'organization' ? 'newOrganization' : 'newAuthor';
-    const value = existing ?? item.name + ' | @' + item.handle;
-    const title = '@' + item.handle + (item.verified ? '' : ' · 归属待核对');
-    const choice = option(field, value, item.name, title, true, 'account:' + key, linkedKeywords(item));
+    const value = existing?.id ?? item.name + ' | @' + item.handle;
+    const paused = existing?.trackingEnabled === false;
+    const title = '@' + item.handle + (!item.verified ? ' · 归属待核对，勾选后仅加入待审核' : paused ? pausedHint : '');
+    const choice = option(field, value, item.name, title, item.verified === true && !paused,
+      (paused ? 'paused:' : '') + (item.verified ? 'account:' : 'pending:') + key, linkedKeywords(item));
     const links = [evidenceLink('https://x.com/' + item.handle, 'X 主页'),
       ...(item.profile && !item.profile.startsWith('https://x.com/') ? [evidenceLink(item.profile, '账号依据')] : [])];
     const evidence = item.evidence.map(source => '<small>' + esc(source.role) + ' · ' + evidenceLink(source.url, source.title) + '</small>').join('');
@@ -176,8 +208,7 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis) {
   return '<section class="setup-review" aria-labelledby="setup-review-title"><h3 id="setup-review-title">采集建议</h3>'
     + '<div class="settings-list">'
     + group('arXiv RSS 板块', boards)
-    + group('论文方向与关键词', keywords, analysis && !keywords.length
-      ? '<p class="settings-help">本轮没有找到达到样本要求的关键词。</p>' : '')
+    + group('论文方向与关键词', keywords, analysis ? keywordSummary(analysis, comparison) : '')
     + group('关注项目', repositories, repoNote)
     + (analysis || accounts.length ? group('社媒账号', accounts, accounts.length ? ''
       : '<p class="settings-help">本轮没有可勾选的账号。</p>') : '')
@@ -185,7 +216,8 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis) {
     + '<div class="settings-save"><button name="action" value="apply" type="submit">应用勾选项</button></div>';
 }
 
-export function collectionSetupForm(snapshot: Snapshot, selection: Selection, analysis?: Analysis, job?: { id: string }, draftId?: string) {
+export function collectionSetupForm(snapshot: Snapshot, selection: Selection, analysis?: Analysis, job?: { id: string }, draftId?: string,
+  comparison?: KeywordComparison) {
   return '<div class="settings-section-head"><h2>' + setupPageTitle + '</h2></div>'
     + '<form method="post" action="/configure?tab=setup" class="setup-form" data-collection-setup>'
     + '<input type="hidden" name="version" value="' + esc(snapshot.version) + '">'
@@ -203,7 +235,7 @@ export function collectionSetupForm(snapshot: Snapshot, selection: Selection, an
     + '<p class="settings-help setup-status' + (job ? ' visually-hidden' : '') + '" role="status"'
     + (job ? ' data-setup-job="' + esc(job.id) + '">分析中' : '>') + '</p>'
     + '</div><button name="action" value="analyze" type="submit"' + (job ? ' disabled>分析中' : '>分析并验证') + '</button></div></div></div>'
-    + (analysis || selection.confirmed ? review(snapshot, selection, analysis) : '') + '</form>';
+    + (analysis || selection.confirmed ? review(snapshot, selection, analysis, comparison) : '') + '</form>';
 }
 
 export const collectionSetupClient = String.raw`
@@ -236,6 +268,18 @@ for (const setup of document.querySelectorAll('[data-collection-setup]')) {
     const choices = [...setup.querySelectorAll('.setup-review input[type="checkbox"]')];
     const keyFor = input => input.dataset.setupChoice || input.name + ':' + input.value;
     const keywords = new Map(choices.filter(input => input.name === 'keyword').map(input => [input.value, input]));
+    const summary = setup.querySelector('[data-setup-versions]');
+    const versions = summary && JSON.parse(summary.dataset.setupVersions);
+    function updateSummary() {
+      if (!summary) return;
+      const selected = [...keywords.values()].filter(input => input.checked);
+      const hits = selected.flatMap(input => versions[input.value] ?? []);
+      const added = new Set(hits).size;
+      const repeated = hits.length - added;
+      summary.textContent = !selected.length ? '未选择关键词组'
+        : '已选 ' + selected.length + ' 组，' + (selected.length > 1 ? '合并后' : '') + '新增 ' + added + ' 个论文版本'
+          + (repeated ? '，已去除 ' + repeated + ' 次重复命中' : '');
+    }
     const links = new Map(choices.filter(input => input.dataset.setupKeywords).map(input => [
       input, JSON.parse(input.dataset.setupKeywords).map(term => keywords.get(term)).filter(Boolean)
     ]));
@@ -251,13 +295,17 @@ for (const setup of document.querySelectorAll('[data-collection-setup]')) {
     const restore = input => { input.checked = changed.get(keyFor(input)) ?? defaultChoice(input); };
     for (const input of choices) if (!links.has(input)) restore(input);
     for (const input of links.keys()) restore(input);
+    updateSummary();
     onPage(setup, 'change', event => {
       const input = event.target;
       if (!choices.includes(input)) return;
       const key = keyFor(input);
       if (input.checked === defaultChoice(input)) changed.delete(key);
       else changed.set(key, input.checked);
-      if (input.name === 'keyword') for (const recommendation of links.keys()) restore(recommendation);
+      if (input.name === 'keyword') {
+        for (const recommendation of links.keys()) restore(recommendation);
+        updateSummary();
+      }
       try { sessionStorage.setItem(storageKey, JSON.stringify({ id: draftId, choices: [...changed] })); } catch {}
     });
   }

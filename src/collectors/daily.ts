@@ -6,7 +6,7 @@ import { decodeHtml, discover, fetchPaper, plainText, readHtml, SourceHttpError 
 import { collectInterestPapers } from './paper-search.js';
 import type { PaperTracking } from '../app/paper-interests.js';
 import { trackedRepository } from '../core/paper-code.js';
-import { xPostContext } from '../core/x-post.js';
+import { xPostContext, xReplyParent } from '../core/x-post.js';
 
 type Window = ReturnType<typeof issueWindow>;
 type Json = Record<string, unknown>;
@@ -75,6 +75,24 @@ function postInstant(id: string) {
   return new Date(time).toISOString();
 }
 
+function verifiedXPost(tweet: Json, account: string, id: string, provenance: Json) {
+  const author = object(tweet.author);
+  const handle = asText(author.screen_name);
+  assert(asText(tweet.id) === id && handle.toLowerCase() === account.toLowerCase(), 'FxTwitter identity mismatch');
+  assert(typeof tweet.text === 'string', 'Missing verified post text');
+  assert(typeof tweet.created_timestamp === 'number' && Number.isFinite(tweet.created_timestamp), 'Missing FxTwitter timestamp');
+  const published = timestamp(new Date(tweet.created_timestamp * 1000).toISOString());
+  assert(published?.precision === 'instant' && published.utc.slice(0, 19) === postInstant(id).slice(0, 19), 'FxTwitter timestamp mismatch');
+  const context = xPostContext(tweet);
+  const links = [...context.links, context.replyTo, context.quotedPost?.url]
+    .filter((link): link is string => link !== undefined);
+  return sourceRecord('x', account, id, 'https://x.com/' + handle + '/status/' + id, published,
+    { author: handle, name: author.name, text: tweet.text, raw_text: tweet.raw_text, urls: tweet.urls, entities: tweet.entities, links,
+      reply: Boolean(tweet.replying_to || tweet.replying_to_status) || tweet.reply === true || provenance.reply === true,
+      replying_to: tweet.replying_to, replying_to_status: tweet.replying_to_status,
+      quote: tweet.quote, media: tweet.media, verifiedAt: new Date().toISOString(), ...provenance });
+}
+
 export function parseMirror(html: string) {
   const posts = [...html.matchAll(/<div class="timeline-item[\s\S]*?(?=<div class="timeline-item|<div class="show-more|$)/g)].flatMap(([block]) => {
     const post = block.match(/class="tweet-link"[^>]*href="\/([A-Za-z0-9_]+)\/status\/(\d+)["#?]/);
@@ -109,21 +127,9 @@ async function timeline(account: string, mirrors: string[], window: Window, read
   const maxPages = 5;
 
   function savePost(tweet: Json, id: string, provenance: Json) {
-    const author = object(tweet.author);
-    const handle = asText(author.screen_name);
-    assert(asText(tweet.id) === id && owns(handle), 'FxTwitter identity mismatch');
-    assert(typeof tweet.text === 'string', 'Missing verified post text');
-    assert(typeof tweet.created_timestamp === 'number' && Number.isFinite(tweet.created_timestamp), 'Missing FxTwitter timestamp');
-    const published = timestamp(new Date(tweet.created_timestamp * 1000).toISOString());
-    assert(inWindow(published, window) && published.utc.slice(0, 19) === postInstant(id).slice(0, 19), 'FxTwitter timestamp mismatch');
-    const context = xPostContext(tweet);
-    const links = [...context.links, (tweet.replying_to as Json | null)?.url, context.quotedPost?.url]
-      .filter(link => typeof link === 'string' && link.startsWith('https://'));
-    add(sourceRecord('x', account, id, 'https://x.com/' + handle + '/status/' + id, published,
-      { author: handle, name: author.name, text: tweet.text, raw_text: tweet.raw_text, urls: tweet.urls, entities: tweet.entities, links,
-        reply: Boolean(tweet.replying_to) || provenance.reply === true, replying_to: tweet.replying_to,
-        quote: tweet.quote, media: tweet.media,
-        verifiedAt: new Date().toISOString(), ...provenance }));
+    const record = verifiedXPost(tweet, account, id, provenance);
+    assert(inWindow(record.published, window), 'FxTwitter post outside the issue window');
+    add(record);
     unresolved.delete(id);
     verified.add(id);
   }
@@ -497,6 +503,40 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
         url => readSource(url, undefined, deadline, true), add, progress, true));
       coverage.push(retry.error ? { ...retry, error: 'X account retry: ' + retry.error } : retry);
     }, 2);
+
+    // The issue window applies to the reply, never to the post it responds to.
+    // Snapshot the timeline records so a fetched parent doesn't start a crawl.
+    const posts = records.filter(record => record.source === 'x');
+    async function readPost(author: string, id: string) {
+      const verifyUrl = 'https://api.fxtwitter.com/' + author + '/status/' + id;
+      const response = object(await readJson(read, verifyUrl));
+      return verifiedXPost(object(response.tweet), author, id, { verifyUrl });
+    }
+    // A timeline can flag a reply without returning its target. Try the
+    // individual status before declaring a gap; never infer it from mentions.
+    const incomplete = posts.filter(post => post.payload.reply && !xReplyParent(post.payload));
+    await bounded(incomplete, post => scan('x-reply-context', post.scope + '/status/' + post.externalId, async () => {
+      if (!asText(post.payload.verifyUrl).endsWith('/status/' + post.externalId)) {
+        const detail = await readPost(post.scope, post.externalId);
+        if (xReplyParent(detail.payload)) post.payload = detail.payload;
+      }
+      assert(xReplyParent(post.payload), 'Missing direct reply target for ' + post.url);
+    }), 3);
+    const known = new Set(posts.map(post => post.externalId));
+    const parents = new Map<string, NonNullable<ReturnType<typeof xReplyParent>>>();
+    for (const post of posts) {
+      const parent = xReplyParent(post.payload);
+      if (!parent) continue;
+      if (postInstant(parent.id) >= postInstant(post.externalId)) {
+        coverage.push({ source: 'x-reply-context', scope: post.scope + '/status/' + post.externalId, status: 'failed',
+          cursor: null, error: 'Reply target must predate the reply: ' + parent.url });
+        continue;
+      }
+      if (!known.has(parent.id)) parents.set(parent.id, parent);
+    }
+    await bounded([...parents.values()], parent => scan('x-reply-context', parent.author + '/status/' + parent.id, async () => {
+      add(await readPost(parent.author, parent.id));
+    }), 3);
   })();
 
   const feeds = bounded(sources.feeds, feed => scan('official-feed', feed.name, async () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { seedDatabase } from '../src/app/config.js';
-import { getEvent, getReport, historyFilters, listItems } from '../src/app/queries.js';
+import { getEvent, getReport, historyFilters, listHistoryPage, listItems } from '../src/app/queries.js';
 import { importDigests } from '../src/app/import-digests.js';
 import { replay } from '../src/app/replay.js';
 import { decide } from '../src/app/review.js';
@@ -122,10 +122,18 @@ test('digest import preserves edition membership and does not duplicate entries'
   const current = listItems(db, 'current');
   assert.equal(current.length, 13);
   assert(current.some(item => item.event_id === 'arxiv:2611.26268' && item.topic_id === 'runtime'));
-  assert.equal(listItems(db, 'history', historyFilters({}, 3, '2026-11-23')).length, 56);
+  const range = historyFilters({}, 3, '2026-11-23');
+  assert.equal(listItems(db, 'history', range).length, 57);
   const vllm = getEvent(db, 'github-release:vllm-project/vllm@v0.34.0');
   assert.equal(vllm.revisions.length, 1);
   assert.equal(vllm.reports.length, 3);
+  for (const publicEditions of [false, true]) {
+    const history = (from: string, through: string) => listHistoryPage(db, { from, through, publicEditions })
+      .rows.filter(row => row.event_id === 'github-release:vllm-project/vllm@v0.34.0')
+      .map(row => [row.included_on, row.report_section]);
+    assert.deepEqual(history('2026-11-18', '2026-11-18'), [['2026-11-18', 'recent']]);
+    assert.deepEqual(history('2026-11-17', '2026-11-19'), [['2026-11-17', 'new']]);
+  }
   assert.deepEqual(listItems(db, 'pending', { project: 'digest:project|arknife' }), []);
   assert.deepEqual(listItems(db, 'pending', { project: 'digest:project|kernelopt' }).map(item => item.event_id), ['arxiv:2609.30059']);
   assert.deepEqual(listItems(db, 'pending', { project: 'digest:project|obaleth' }).map(item => item.event_id), ['arxiv:2611.18145']);

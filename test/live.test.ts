@@ -228,7 +228,7 @@ test('the ordinary project assistant exposes news tools without a development te
     seedDatabase(db);
     const proposals: PendingAssistantProposal[] = [];
     const tools = projectTools(db, undefined, undefined, proposal => proposals.push(proposal));
-    assert.deepEqual(tools.map(tool => tool.name), ['search_entries', 'read_entry', 'search_web', 'project_action', 'prepare_archive', 'apply_archive']);
+    assert.deepEqual(tools.map(tool => tool.name), ['search_entries', 'read_entry', 'search_web', 'compare_paper_keywords', 'project_action', 'prepare_archive', 'apply_archive']);
     const operation = tools.find(tool => tool.name === 'project_action')!;
     const args = { action: 'follow-author', input: { name: 'Ordinary Mode', handle: 'ordinary_mode' } };
     await operation.execute('preview', args);
@@ -902,6 +902,7 @@ test('X merges a paginated replies timeline with mirrors and audits unverified p
     if (address.hostname === 'mirror.test') {
       return [reply, mirrorOnly, unavailable, old].map(id => '<div class="timeline-item"><a class="tweet-link" href="/example/status/' + id + '"></a></div>').join('');
     }
+    if (address.pathname.endsWith('/status/17')) throw new SourceHttpError(404, url, null);
     if (address.pathname.endsWith('/' + mirrorOnly)) return JSON.stringify({ tweet: status(mirrorOnly, start + 2000) });
     assert(address.pathname.endsWith('/' + unavailable));
     throw new SourceHttpError(404, url, null);
@@ -914,6 +915,95 @@ test('X merges a paginated replies timeline with mirrors and audits unverified p
   assert.equal(captured.coverage[0].status, 'partial');
   assert.match(captured.coverage[0].error!, new RegExp(unavailable + '.*404'));
   assert.equal(calls.filter(url => url.endsWith('/' + unavailable)).length, 2);
+  assert.equal(calls.filter(url => url.endsWith('/status/17')).length, 1);
+  const gap = captured.coverage.find(item => item.source === 'x-reply-context');
+  assert.equal(gap?.status, 'failed');
+  assert.match(gap?.error ?? '', /404/);
+});
+
+test('daily X sends an older original and its replies to the same review batch regardless of age', async t => {
+  const window = issueWindow('2026-12-13');
+  const start = Date.parse(window.from);
+  const status = (screen_name: string, seconds: number, text: string, parent?: string) => {
+    const instant = start + seconds * 1000;
+    return { id: ((BigInt(instant) - 1288834974657n) << 22n).toString(),
+      created_timestamp: instant / 1000, author: { screen_name }, text, replying_to: parent && { url: parent } };
+  };
+  const age = 400 * 86_400;
+  const ancestor = status('another', -age - 1, 'Earlier note');
+  const parent = status('developer', -age, 'New deployment uses a local accelerator for model training.',
+    'https://x.com/another/status/' + ancestor.id);
+  const parentUrl = 'https://x.com/developer/status/' + parent.id;
+  const replies = [status('vendor', 1, 'Congrats!', parentUrl),
+    { ...status('vendor', 2, '👏'), replying_to: 'developer', replying_to_status: parent.id }];
+  const calls: string[] = [];
+  const batch = await scanDaily({
+    repositories: [], accounts: ['vendor'], mirrors: [], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    if (url.includes('/profile/')) return JSON.stringify({ code: 200, results: replies });
+    calls.push(url);
+    assert.equal(url, 'https://api.fxtwitter.com/developer/status/' + parent.id);
+    return JSON.stringify({ tweet: parent });
+  });
+  assert.equal(calls.length, 1);
+  const original = batch.records.find(record => record.externalId === parent.id)!;
+  assert.equal(original.scope, 'developer');
+  assert.equal(original.payload.author, 'developer');
+  assert.deepEqual(original.published, { precision: 'instant', utc: new Date(start - age * 1000).toISOString() });
+  assert.equal(editorialEvidence('reply', batch.records[0]).replyTo, parentUrl);
+  const manifest = createDailyManifest(window, batch);
+  const review = reviewDaily(manifest, null);
+  assert.equal(review.sources.x.total, 3);
+  assert.deepEqual(review.eventGroups.map(group => group.length), [3]);
+  assert.equal(batch.coverage.find(item => item.source === 'x-reply-context')?.status, 'complete');
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture-model', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:8080/v1/',
+    AI_NEWS_LLM_MAX_CANDIDATES: '1' });
+  const result = await assessDailyWithLlm(db, manifest, options, async (_url, init) => {
+    const { messages } = JSON.parse(String(init?.body));
+    const { candidates } = JSON.parse(messages[1].content) as { candidates: ReturnType<typeof editorialEvidence>[] };
+    const evidence = candidates.find(row => row.url === parentUrl);
+    assert.equal(evidence?.author, 'developer');
+    assert.equal(evidence?.evidence, parent.text);
+    assert.deepEqual(evidence?.published, original.published);
+    assert.equal(candidates.filter(row => row.replyTo === parentUrl).length, 2);
+    return Response.json({ choices: [{ message: { content: '{"entries":[]}' } }] });
+  });
+  assert.equal(result.sent, 3);
+});
+
+test('X recovers a missing reply target from status details and reports unresolved replies without guessing', async () => {
+  const window = issueWindow('2026-12-13');
+  const post = (offset: number, author: string, text: string) => {
+    const ms = Date.parse(window.from) + offset * 1000;
+    return { id: ((BigInt(ms) - 1288834974657n) << 22n).toString(), created_timestamp: ms / 1000,
+      author: { screen_name: author }, text };
+  };
+  const parent = post(-30 * 86_400, 'researcher', 'GPU kernel speedup');
+  const comment = { ...post(1, 'vendor', 'What was the batch size?'), reply: true };
+  const missing = { ...post(2, 'vendor', '@another Congrats!'), reply: true };
+  const reads: string[] = [];
+  const batch = await scanDaily({
+    repositories: [], accounts: ['vendor'], mirrors: [], categories: [], paperAuthors: [], feeds: [],
+  }, window, 1, async url => {
+    if (url.includes('/profile/')) return JSON.stringify({ code: 200, results: [comment, missing] });
+    reads.push(url);
+    if (url.endsWith('/' + comment.id)) return JSON.stringify({ tweet: {
+      ...comment, replying_to: { screen_name: 'researcher', status: parent.id },
+    } });
+    if (url.endsWith('/' + missing.id)) return JSON.stringify({ tweet: missing });
+    return JSON.stringify({ tweet: parent });
+  });
+  assert.equal(reads.length, 3);
+  assert(reads.includes('https://api.fxtwitter.com/researcher/status/' + parent.id));
+  const detail = editorialEvidence('reply', batch.records.find(r => r.externalId === comment.id)!);
+  assert.equal(detail.replyTo, 'https://x.com/researcher/status/' + parent.id);
+  assert.deepEqual(detail.linkedContent, []);
+  const review = reviewDaily(createDailyManifest(window, batch), null);
+  assert.deepEqual(review.eventGroups.map(group => group.length).sort(), [1, 2]);
+  assert.deepEqual(review.gaps.map(gap => [gap.source, gap.scope]), [['x-reply-context', 'vendor/status/' + missing.id]]);
 });
 
 test('daily X retries failed accounts and resumes partial timelines without duplicating verified posts', async () => {
@@ -1247,7 +1337,8 @@ test('collection settings drive the daily source list, topic review, and publica
     id: '2611.1150' + index + 'v1', title: 'Fixture Mapping for Tensor ' + suffix, abstract: 'We present a mapping method.',
   }));
   const server = createReviewServer(db, 0, { enrichWatchAuthors: false,
-    paperKeywordHistory: async checks => ({ papers: new Map(checks.map(check => [check.label, support])), incomplete: false }) });
+    paperKeywordHistory: async checks => ({ papers: new Map(checks.map(check => [check.label,
+      support.map(paper => ({ ...paper, title: check.terms[0] + ' for LLVM: ' + paper.title }))])), incomplete: false }) });
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -1287,7 +1378,7 @@ test('collection settings drive the daily source list, topic review, and publica
     assert.equal((await save('papers', { id: compiler.id, version: hash(legacyCompiler), terms: 'compiler' })).status, 400);
     const restoredDirection = await save('papers', { label: '编译器', terms: compiler.terms.join('\n') });
     assert.equal(restoredDirection.status, 303);
-    assert.match(restoredDirection.headers.get('location')!, /direction=compiler#/);
+    assert.match(restoredDirection.headers.get('location')!, /direction=compiler&verified=1/);
     assert.equal((await save('watch', { name: 'Collection Fixture', kind: 'organization', enabled: 'on', x: '@fixture_watch', 'arxiv-author': 'Test Researcher', note: '关注编译研究', customCategory: 'PyTorch, Apache TVM' })).status, 303);
     const added = editableWatchTargets(db).find(item => item.name === 'Collection Fixture');
     assert(added);
@@ -1348,7 +1439,8 @@ test('collection settings drive the daily source list, topic review, and publica
     assert.match(directionPage, /<button type="submit">保存<\/button>/);
     assert.match(directionPage, /name="action" value="remove"[^>]*data-confirm-remove="[^"]+">删除<\/button>/);
     const policy = configuredSources(db).paperTracking!.interests;
-    const topic = policy.topics.find(row => row.id.startsWith('compiler/custom-'))!;
+    const topic = policy.topics.find(row => row.id.startsWith('research-interests/custom-'))!;
+    assert.equal(db.prepare('SELECT parent_id FROM topic WHERE id = ?').get(topic.id)?.parent_id, 'research-interests');
     assert.equal(topic.terms.length, 1);
     assert.notEqual(paperInterestHash(policy), paperInterestHash(oldPolicy));
     const title = 'Fixture Mapping for Tensor Operations';

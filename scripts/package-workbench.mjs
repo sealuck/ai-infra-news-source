@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -12,7 +13,8 @@ const lock = readJson(join(root, 'package-lock.json'));
 const npm = process.env.npm_execpath;
 assert(npm, '请通过 npm run package:workbench 执行构建。');
 
-const resultDir = resolve(root, 'var', 'install-release');
+const { values } = parseArgs({ options: { 'output-dir': { type: 'string' } } });
+const resultDir = resolve(root, values['output-dir'] ?? 'var/install-release');
 mkdirSync(resultDir, { recursive: true });
 const temp = mkdtempSync(join(resultDir, 'build-'));
 const name = 'ai-infra-workbench-' + pkg.version;
@@ -80,12 +82,15 @@ try {
   includeFiles('prompts', '.md');
   includeFiles('docs', '.md');
   for (const file of ['README.md', 'LICENSE', 'NOTICE', '.env.example', 'install.cmd', 'install.sh', 'scripts/start-workbench.mjs',
-    'scripts/import-paper-awards.mjs', 'scripts/paper-award-matching.mjs']) include(file);
+    'run-daily-news.cmd', 'run-daily-news.ps1', 'scripts/restore-edition-coverage.mjs',
+    'scripts/import-paper-awards.mjs', 'scripts/paper-award-matching.mjs', 'scripts/annual-paper-awards.mjs',
+    'scripts/award-coverage.mjs']) include(file);
   include('docs/install.md', 'INSTALL.md');
   include('docs/dependencies.md', 'DEPENDENCIES.md');
   writeFileSync(join(stage, 'package.json'), JSON.stringify({
     name: pkg.name, version: pkg.version, private: true, license: pkg.license, type: pkg.type,
     engines: { node: '>=24.14.1 <25' }, dependencies: pkg.dependencies,
+    scripts: { 'awards:update': 'node dist/src/app/award-updates.js' },
   }, null, 2) + '\n');
   const dataFiles = ['config/paper-awards.json', 'config/paper-credit-highlights.json'];
   const catalogue = readJson(join(stage, dataFiles[0]));
@@ -105,8 +110,10 @@ try {
     JSON.stringify({ version: pkg.version, dependencies, paperAwards, data }, null, 2) + '\n');
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'scripts/start-workbench.mjs', '--check'],
     { cwd: stage, stdio: 'inherit' });
+  execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/src/bin/news.js', 'workbench-location'],
+    { cwd: stage });
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e',
-    'await import("./dist/src/web/server.js"); await import("./dist/src/app/project-agent.js"); await import("./scripts/paper-award-matching.mjs");'],
+    'await import("./dist/src/web/server.js"); await import("./dist/src/app/project-agent.js"); await import("./scripts/annual-paper-awards.mjs");'],
     { cwd: stage, stdio: 'inherit' });
 
   let uncompressed = 0;

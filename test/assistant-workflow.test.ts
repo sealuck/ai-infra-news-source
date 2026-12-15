@@ -12,6 +12,8 @@ import { configuredSources } from '../src/app/daily.js';
 import { followAuthor } from '../src/app/project-actions.js';
 import { openDatabase } from '../src/db/connection.js';
 import { createReviewServer } from '../src/web/server.js';
+import { spawnSync } from 'node:child_process';
+import { assistantTurnStore } from '../src/web/assistant-turns.js';
 
 async function listen(server: ReturnType<typeof createReviewServer>) {
   await once(server.listen(0, '127.0.0.1'), 'listening');
@@ -32,6 +34,56 @@ async function listen(server: ReturnType<typeof createReviewServer>) {
     async turn(requestId: string) { return (await (await fetch(base + '?requestId=' + requestId)).json()).requested; },
   };
 }
+
+test('an unrelated writable instance cannot invalidate live proposals, even on another port', async t => {
+  const temp = mkdtempDisposableSync(join(tmpdir(), 'ai-infra-live-'));
+  const path = join(temp.path, 'active.sqlite');
+  const first = openDatabase(path);
+  const second = openDatabase(path);
+  t.after(() => { second.close(); first.close(); temp.remove(); });
+  const id = randomUUID();
+  const service = await listen(createReviewServer(first, 0, { enrichWatchAuthors: false,
+    projectAgent: async (_task, { onProposal }) => {
+      onProposal?.({ ...followAuthor(first, 'Still Active', '@still_live'), kind: 'project-action', id });
+      return { answer: '请确认' };
+    } }));
+  const request = randomUUID();
+  try {
+    await service.submit(request, '关注 Still Active');
+    assert.equal((await service.turn(request)).proposals[0].state, 'pending');
+    assert.throws(() => createReviewServer(second, 4318), /工作台.*运行/);
+    const preview = await listen(createReviewServer(second, 0, { readOnly: true }));
+    await preview.close();
+    assert.equal((await service.turn(request)).proposals[0].state, 'pending');
+    assert.equal((await (await service.change(request, id)).json()).proposal.state, 'applied');
+  } finally { await service.close(); }
+  const restarted = await listen(createReviewServer(second, 0, { enrichWatchAuthors: false }));
+  await restarted.close();
+});
+
+test('the workbench lock is process-wide and released on abnormal exit', t => {
+  const dir = mkdtempDisposableSync(join(tmpdir(), 'ai-infra-owner-'));
+  const path = join(dir.path, 'active.sqlite');
+  const db = openDatabase(path);
+  t.after(() => { db.close(); dir.remove(); });
+  const script = `
+    import { DatabaseSync } from 'node:sqlite';
+    import { assistantTurnStore } from '${new URL('../src/web/assistant-turns.js', import.meta.url)}';
+    const store = assistantTurnStore(new DatabaseSync(process.argv[1]));
+    store.add({id:'interrupted',question:'test',phase:'thinking'}, true);
+    process.exit(17);`;
+  const run = () => spawnSync(process.execPath, ['--input-type=module', '-e', script, path],
+    { encoding: 'utf8', windowsHide: true, timeout: 10_000 });
+  const first = assistantTurnStore(db);
+  try {
+    assert.match(run().stderr, /工作台.*运行/);
+    assert.equal(first.get('interrupted'), undefined);
+  } finally { first.close(); }
+  assert.equal(run().status, 17);
+  const recovered = assistantTurnStore(db);
+  try { assert.match(recovered.get('interrupted')!.error!, /中断/); }
+  finally { recovered.close(); }
+});
 
 test('assistant confirms exactly once and keeps receipts and request IDs across a service restart', async t => {
   const temp = mkdtempDisposableSync(join(tmpdir(), 'ai-infra-assistant-'));

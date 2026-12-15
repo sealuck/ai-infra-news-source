@@ -7,7 +7,7 @@ import { hash, parseJson } from '../core/json.js';
 import { paperMetadata } from '../core/paper.js';
 import { issueWindow } from '../core/time.js';
 import { transaction } from '../db/connection.js';
-import { mergeVerifiedPaperCredits, verifiedPaperCredits, type PaperAuthorEvidence, type SignedPaperAuthor } from './paper-credits.js';
+import { mergeVerifiedPaperCredits, paperAuthorNotes, storedPaperAuthorEvidence, verifiedPaperAwards, verifiedPaperCredits, type PaperAuthorEvidence, type SignedPaperAuthor } from './paper-credits.js';
 
 type Byline = SignedPaperAuthor & { affiliations: string[] };
 type PaperHtml = { byline: Byline[]; sections: { title: string; anchor: string }[]; affiliations?: string[] };
@@ -16,6 +16,20 @@ interface PaperReading {
   html?: PaperHtml | null;
   authorEvidence?: PaperAuthorEvidence | null;
   authorEvidencePending?: boolean;
+  verification?: PaperVerification;
+}
+
+type Check = 'pending' | 'verified' | 'partial' | 'unmatched' | 'unavailable';
+type PaperVerification = {
+  authors: Check; affiliations: Check; identities: Check; awards: Check;
+  checkedAt?: string; authorCount: number; identifiedCount: number; awardCount: number;
+};
+
+function identifiedAuthors(authors: string[], evidence: PaperAuthorEvidence[]) {
+  const names = authors.map(name => arxivAuthorText(name).toLowerCase());
+  const identities = evidence.flatMap(item => item.identities);
+  return names.filter((name, i) => names.indexOf(name) === i && names.lastIndexOf(name) === i
+    && new Set(identities.filter(row => arxivAuthorText(row.name).toLowerCase() === name).map(row => row.authorId)).size === 1).length;
 }
 
 export function paperLinks(eventId: string, version: string) {
@@ -28,9 +42,13 @@ export function paperLinks(eventId: string, version: string) {
 export function readPaperReading(db: DatabaseSync, revisionId: string) {
   const row = db.prepare('SELECT evidence_json, last_error FROM paper_reading WHERE revision_id = ?').get(revisionId);
   if (!row) return null;
-  const evidence = parseJson(String(row.evidence_json)) as PaperReading;
+  return { evidence: parsePaperReading(String(row.evidence_json)), delayed: row.last_error !== null };
+}
+
+export function parsePaperReading(json: string) {
+  const evidence = parseJson(json) as PaperReading;
   if (evidence.html) evidence.html = reconcilePaperByline(evidence.html, evidence.metadata?.authors ?? []);
-  return { evidence, delayed: row.last_error !== null };
+  return evidence;
 }
 
 export function readPaperMetadata(db: DatabaseSync, eventId: string, revisionId: string) {
@@ -197,6 +215,37 @@ export function parsePaperHtml(html: string, authors: readonly string[] = []): P
   return reconcilePaperByline({ byline, sections }, authors);
 }
 
+const readingTargets = `
+  FROM event_revision r JOIN event e ON e.id = r.event_id
+  JOIN review_item i ON i.revision_id = r.id
+  LEFT JOIN paper_reading p ON p.revision_id = r.id
+  WHERE e.kind = 'paper' AND i.state <> 'deleted'
+    AND ($cutoff IS NULL OR EXISTS (SELECT 1 FROM daily_report_item item JOIN daily_report report ON report.id = item.report_id
+      WHERE item.revision_id = r.id AND report.time_zone = 'Asia/Shanghai' AND report.cutoff_utc = $cutoff))`;
+
+export function paperVerificationStatus(db: DatabaseSync, issue?: string) {
+  let catalog: ReturnType<typeof verifiedPaperAwards> | undefined;
+  return db.prepare(`SELECT r.event_id, r.revision_key, p.retry_after_utc,
+    CASE WHEN json_type(p.evidence_json, '$.verification') IS NULL THEN p.evidence_json END AS legacy,
+    json_extract(r.summary_json, '$.authorEvidence') AS initial_evidence,
+    json_extract(r.summary_json, '$.authorAwards') AS initial_awards,
+    json_extract(p.evidence_json, '$.verification') AS checks
+    ${readingTargets} ORDER BY r.rowid DESC`).all({ $cutoff: issue ? issueWindow(issue).until : null }).map(row => {
+    const eventId = String(row.event_id);
+    const version = String(row.revision_key);
+    const fallback = paperLinks(eventId, version) ? 'pending' : 'unavailable';
+    // Older jobs may already have bylines while waiting for indexing.
+    // Derive their status locally without advancing the retry time.
+    const cached = row.legacy ? parsePaperReading(String(row.legacy)) : undefined;
+    const verification = row.checks ? parseJson(String(row.checks)) as PaperVerification
+      : cached?.metadata ? verificationFor(eventId, cached, cached.metadata.firstDate,
+        storedPaperAuthorEvidence(row.initial_evidence && parseJson(String(row.initial_evidence))),
+        row.initial_awards && parseJson(String(row.initial_awards)), catalog ??= verifiedPaperAwards(db))
+      : { authors: fallback, affiliations: fallback, identities: fallback, awards: fallback };
+    return { eventId, version, verification, retryAfter: row.retry_after_utc };
+  });
+}
+
 function takeJobs(db: DatabaseSync, issue?: string) {
   const now = new Date();
   const claimedUntil = new Date(now.getTime() + 120_000).toISOString();
@@ -204,22 +253,19 @@ function takeJobs(db: DatabaseSync, issue?: string) {
   return transaction(db, () => {
     const ready = db.prepare(`
       SELECT r.id, r.event_id, r.revision_key, p.evidence_json,
-        json_type(r.summary_json, '$.authorEvidence.notes[0]') = 'object' AS credits_ready
-      FROM event_revision r JOIN event e ON e.id = r.event_id
-      JOIN review_item i ON i.revision_id = r.id
-      LEFT JOIN paper_reading p ON p.revision_id = r.id
-      WHERE e.kind = 'paper' AND i.state <> 'deleted'
-        AND ($cutoff IS NULL OR EXISTS (SELECT 1 FROM daily_report_item item JOIN daily_report report ON report.id = item.report_id
-          WHERE item.revision_id = r.id AND report.time_zone = 'Asia/Shanghai' AND report.cutoff_utc = $cutoff))
+        json_extract(r.summary_json, '$.authorEvidence') AS initial_evidence,
+        json_extract(r.summary_json, '$.authorAwards') AS initial_awards
+      ${readingTargets}
         AND r.event_id GLOB 'arxiv:[0-9][0-9][0-9][0-9].[0-9][0-9][0-9][0-9]*'
         AND (p.revision_id IS NULL OR p.retry_after_utc <= $now
-          OR (p.retry_after_utc IS NULL AND json_type(p.evidence_json, '$.authorEvidence') IS NULL
-            AND json_type(r.summary_json, '$.authorEvidence.notes[0]') IS NULL))
+          OR (p.retry_after_utc IS NULL AND json_type(p.evidence_json, '$.verification') IS NULL))
       ORDER BY r.rowid DESC
     `).all({ $now: now.toISOString(), $cutoff: cutoff }).flatMap(row => {
       const eventId = String(row.event_id);
       const links = paperLinks(eventId, String(row.revision_key));
-      return links ? [{ revisionId: String(row.id), eventId, links, claimedUntil, creditsReady: Boolean(row.credits_ready),
+      return links ? [{ revisionId: String(row.id), eventId, links, claimedUntil,
+        initial: storedPaperAuthorEvidence(row.initial_evidence && parseJson(String(row.initial_evidence))),
+        awards: row.initial_awards && parseJson(String(row.initial_awards)),
         cached: row.evidence_json ? parseJson(String(row.evidence_json)) as PaperReading : {} }] : [];
     }).slice(0, 3);
     const claim = db.prepare(`
@@ -231,7 +277,8 @@ function takeJobs(db: DatabaseSync, issue?: string) {
   });
 }
 
-async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cached, claimedUntil, creditsReady }: ReturnType<typeof takeJobs>[number]) {
+async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cached, claimedUntil, initial, awards }: ReturnType<typeof takeJobs>[number],
+  catalog: ReturnType<typeof verifiedPaperAwards>) {
   const stored = paperMetadata(db, eventId, revisionId);
   const metadata = async () => {
     if (cached.metadata) return cached.metadata;
@@ -257,9 +304,12 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   const errors = [meta, html].flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []);
   const hour = 60 * 60_000;
   let retryCreditsAfter = 0;
-  if (!creditsReady && (cached.authorEvidence === undefined || cached.authorEvidencePending) && cached.metadata) {
+  const authors = cached.metadata?.authors ?? [];
+  const firstDate = stored?.date ?? cached.metadata?.firstDate;
+  const initialCount = identifiedAuthors(authors, initial);
+  const ready = authors.length > 0 && initialCount === authors.length;
+  if (!ready && (cached.authorEvidence === undefined || cached.authorEvidencePending) && cached.metadata) {
     const { title, authors } = cached.metadata;
-    const firstDate = stored?.date ?? cached.metadata.firstDate;
     if (firstDate && authors.length) {
       const career = await paperCareer({ id: eventId.slice(6), doi: stored?.doi ?? undefined, title, authors, firstDate },
         AbortSignal.timeout(15_000), fetch, { representative: true });
@@ -275,19 +325,45 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
       cached.authorEvidencePending = undefined;
     }
   }
+  cached.verification = { ...verificationFor(eventId, cached, firstDate, initial, awards, catalog), checkedAt: new Date().toISOString() };
   const retryAfter = errors.length ? hour : retryCreditsAfter;
   const retry = retryAfter ? new Date(Date.now() + retryAfter).toISOString() : null;
   const update = db.prepare('UPDATE paper_reading SET evidence_json = ?, retry_after_utc = ?, last_error = ? WHERE revision_id = ? AND retry_after_utc = ?');
   update.run(JSON.stringify(cached), retry, errors.join('\n') || null, revisionId, claimedUntil);
-  return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry) };
+  return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry), verification: cached.verification };
+}
+
+function verificationFor(eventId: string, cached: PaperReading, firstDate: string | undefined, initial: PaperAuthorEvidence[],
+  awards: unknown, catalog: ReturnType<typeof verifiedPaperAwards>): PaperVerification {
+  const authors = cached.metadata?.authors ?? [];
+  const evidence = [...initial, ...storedPaperAuthorEvidence(cached.authorEvidence)];
+  const identifiedCount = identifiedAuthors(authors, evidence);
+  const identities: Check = !authors.length ? cached.metadata ? 'unavailable' : 'pending'
+    : identifiedCount === authors.length ? 'verified' : identifiedCount ? 'partial'
+    : cached.authorEvidencePending ? 'pending' : firstDate ? 'unmatched' : 'unavailable';
+  const byline = cached.html?.byline ?? [];
+  const notes = paperAuthorNotes(eventId, evidence, catalog, awards,
+    firstDate && authors.length ? { date: firstDate, authors, byline } : undefined);
+  const awardCount = [...notes.values()].filter(item => item.awardInfo && authors.some(name =>
+    arxivAuthorText(name).toLowerCase() === arxivAuthorText(item.name).toLowerCase())).length;
+  return {
+    authorCount: authors.length, identifiedCount, awardCount, identities,
+    authors: authors.length ? 'verified' : cached.metadata ? 'unavailable' : 'pending',
+    affiliations: cached.html === undefined ? 'pending' : cached.html === null ? 'unavailable'
+      : byline.some(person => person.affiliations.length) || cached.html.affiliations?.length ? 'verified' : 'unmatched',
+    awards: awardCount ? 'verified' : identities === 'verified' ? 'unmatched'
+      : cached.authorEvidencePending || !cached.metadata || cached.html === undefined ? 'pending' : identities === 'partial' ? 'partial' : 'unavailable',
+  };
 }
 
 export async function enrichPaperReadings(db: DatabaseSync, shouldContinue = () => true, maxBatches = Infinity, issue?: string) {
   const results = [];
+  let catalog: ReturnType<typeof verifiedPaperAwards> | undefined;
   for (let batch = 0; batch < maxBatches && shouldContinue(); batch++) {
     const jobs = takeJobs(db, issue);
     if (!jobs.length) break;
-    results.push(...await Promise.all(jobs.map(job => enrichPaper(db, job))));
+    const awards = catalog ??= verifiedPaperAwards(db);
+    results.push(...await Promise.all(jobs.map(job => enrichPaper(db, job, awards))));
   }
   return results;
 }

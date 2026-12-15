@@ -21,13 +21,17 @@ export function setupPaperIndex(db: DatabaseSync) {
     ON CONFLICT(paper_id) DO UPDATE SET title=excluded.title, abstract=excluded.abstract,
       submitted=excluded.submitted, metadata_json=excluded.metadata_json`);
   return {
-    search(terms: string[]): SetupPaper[] {
-      const variants = new Set(terms.flatMap(term => {
+    search(terms: string[], context: string[] = []): SetupPaper[] {
+      const variants = (values: string[]) => [...new Set(values.flatMap(term => {
         const words = term.match(/[a-z0-9]+/gi) ?? [];
         return words.length ? ['(' + words.map(word => '"' + word + '"').join(' AND ') + ')'] : [];
-      }));
-      if (!variants.size) return [];
-      return find.all([...variants].join(' OR ')).map(row => ({
+      }))].join(' OR ');
+      const queries = variants(terms);
+      const contexts = variants(context);
+      if (!queries || context.length && !contexts) return [];
+      // Narrow the FTS pool before LIMIT. The caller still verifies that
+      // both phrases occur in the same sentence and concern the paper's work.
+      return find.all(contexts ? '(' + queries + ') AND (' + contexts + ')' : queries).map(row => ({
         ...JSON.parse(String(row.metadata_json)) as Omit<SetupPaper, 'title' | 'abstract' | 'submitted'>,
         title: String(row.title), abstract: String(row.abstract), submitted: typeof row.submitted === 'string' ? row.submitted : null,
       }));

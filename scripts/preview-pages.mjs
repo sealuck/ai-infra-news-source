@@ -5,15 +5,20 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { publicSnapshot } from '../dist/src/app/public-snapshot.js';
-import { DEFAULT_HISTORY_MONTHS, historyPageSize, listHistoryPage, listItems, listTopics } from '../dist/src/app/queries.js';
+import { DEFAULT_HISTORY_MONTHS, historyPageSize, latestEdition, listHistoryPage, listItems, listTopics } from '../dist/src/app/queries.js';
+import { beijingDate } from '../dist/src/core/time.js';
 import { targetOptions } from '../dist/src/app/entries.js';
+import { bylineIndex } from '../dist/src/app/byline-index.js';
+import { entrySearchIndex } from '../dist/src/app/entry-search.js';
 import { writeJsonFile } from '../dist/src/core/json.js';
+import { workbenchLocation } from '../dist/src/core/workbench-location.js';
 import { root } from '../dist/src/db/connection.js';
 import { createReviewServer } from '../dist/src/web/server.js';
 import { cards } from '../dist/src/web/views.js';
 import { readingCards } from '../dist/src/web/workspace.js';
 import { analyticsPage, validateAnalyticsSnapshot } from '../dist/src/web/analytics.js';
 import { fetchPublicAnalytics } from './public-analytics.mjs';
+import { awardRelease } from '../dist/src/app/award-updates.js';
 
 const { positionals: [from, through, portArg], values } = parseArgs({
   allowPositionals: true,
@@ -43,7 +48,7 @@ const analyticsToken = values['build-only'] ? process.env.CLOUDFLARE_WEB_ANALYTI
 assert(!analyticsToken || /^[a-f\d]{32}$/i.test(analyticsToken), 'Expected the Cloudflare Web Analytics site token from the HTML snippet');
 const analytics = analyticsToken ? '<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon=\''
   + JSON.stringify({ token: analyticsToken, spa: false }) + '\'></script>' : '';
-const privateContent = /(?:github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,}|sk-(?:proj-|svcacct-)?[a-z0-9_-]{20,}|https?:\/\/(?:localhost|127\.0\.0\.1|(?:www\.)?chatgpt\.com\/)|[a-z]:[\\/]+users[\\/])/i;
+const privateContent = /(?:github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,}|\bsk-(?:proj-|svcacct-)?[a-z0-9_-]{20,}|https?:\/\/(?:localhost|127\.0\.0\.1|(?:www\.)?chatgpt\.com\/)|[a-z]:[\\/]+users[\\/])/i;
 const analyticsEndpoint = process.env.AI_NEWS_ANALYTICS_ENDPOINT?.trim();
 let localAnalytics = false;
 if (analyticsEndpoint) {
@@ -80,8 +85,8 @@ async function initialAnalyticsSnapshot() {
   catch { /* The current export still has a valid snapshot. */ }
   return latest;
 }
+const { database } = workbenchLocation(root, { db: values.db ? resolve(values.db) : values.db });
 const analyticsSnapshot = await initialAnalyticsSnapshot();
-const database = values.db ? resolve(values.db) : join(root, 'var', 'review-preview', 'nov23.sqlite');
 const db = publicSnapshot(database, from, through, { includeArchives, includeLabels });
 await mkdir(join(root, 'var'), { recursive: true });
 const output = await mkdtemp(join(root, 'var', 'pages-preview-'));
@@ -133,8 +138,20 @@ async function writePage(path, html) {
 }
 
 const scopeOptions = { publicEditions: true, includeLabels };
-const scopes = { current: listItems(db, 'current', scopeOptions), history: [], archived: listItems(db, 'archived') };
+const scopes = { current: listItems(db, 'current', scopeOptions), history: [], archived: listItems(db, 'archived', { includeLabels }) };
 try {
+  const cutoff = latestEdition(db);
+  const historyIssues = new Map();
+  for (const row of db.prepare(`
+    SELECT item.revision_id, date(report.cutoff_utc, '+8 hours') AS date, item.rank, item.section
+    FROM daily_report_item item JOIN daily_report report ON report.id = item.report_id
+    WHERE report.time_zone = 'Asia/Shanghai' AND report.cutoff_utc < ?
+    ORDER BY report.cutoff_utc, item.rank
+  `).all(cutoff)) {
+    const issues = historyIssues.get(row.revision_id) ?? [];
+    issues.push(row);
+    historyIssues.set(row.revision_id, issues);
+  }
   let cursor;
   do {
     const page = listHistoryPage(db, { ...scopeOptions, from: '0001-01-01', through }, cursor);
@@ -144,48 +161,74 @@ try {
 
   const topics = new Map(listTopics(db).map(topic => [topic.id, topic]));
   const eventKinds = new Map(db.prepare('SELECT id, kind FROM event').all().map(row => [row.id, row.kind]));
-  const targetAliases = new Map();
-  for (const [role, kinds] of [['organization', ['organization', 'team']], ['author', ['person']], ['project', ['project']]]) {
-    for (const option of targetOptions(db, kinds)) {
-      for (const id of option.ids) targetAliases.set(role + '\0' + id, option.ids);
+  const targets = new Map();
+  const signatures = bylineIndex(db);
+  const documents = entrySearchIndex(db);
+  for (const role of ['organization', 'author']) {
+    for (const option of signatures[role]) for (const revision of option.revisions) {
+      const target = targets.get(revision) ?? {};
+      (target[role] ??= []).push(...option.ids);
+      targets.set(revision, target);
     }
   }
-  const targets = new Map();
-  for (const row of db.prepare("SELECT revision_id, role, target_id FROM effective_revision_target WHERE role IN ('organization','author','project')").all()) {
+  const projectAliases = new Map();
+  for (const option of targetOptions(db, ['project'])) for (const id of option.ids) projectAliases.set(id, option.ids);
+  for (const row of db.prepare("SELECT revision_id, target_id FROM effective_revision_target WHERE role = 'project'").all()) {
     const target = targets.get(row.revision_id) ?? {};
-    (target[row.role] ??= []).push(...(targetAliases.get(row.role + '\0' + row.target_id) ?? [row.target_id]));
+    (target.project ??= []).push(...(projectAliases.get(row.target_id) ?? [row.target_id]));
     targets.set(row.revision_id, target);
   }
   const detailIds = new Set();
+  const figures = new Set();
   const paperTitles = new Map();
   for (const [scope, rows] of Object.entries(scopes)) {
     const records = [];
+    const renderCard = entry => relocate(cards([entry], id => String(topics.get(id)?.label ?? id), scope === 'history', '', true));
     for (let start = 0; start < rows.length; start += historyPageSize) {
       const batch = rows.slice(start, start + historyPageSize);
       const chunk = start / historyPageSize;
       const entries = readingCards(db, batch, true);
       const fragments = entries.map(entry => {
+        if (entry.figure) figures.add(entry.figure.src);
         if (entry.hasDetail) detailIds.add(entry.event_id);
         if (entry.hasDetail && /^arxiv:\d{4}\.\d{4,5}$/.test(entry.event_id)) {
           const path = base + eventPath(entry.event_id);
           if (!paperTitles.has(path)) paperTitles.set(path, entry.title);
         }
-        return relocate(cards([entry], id => String(topics.get(id)?.label ?? id), scope === 'history', '', true));
+        return renderCard(entry);
       });
-      await write('data/' + scope + '-' + chunk + '.json', JSON.stringify(fragments));
       batch.forEach((row, index) => {
         const ancestry = [];
+        const doc = documents.get(row.revision_id);
         for (let id = row.topic_id; id; id = topics.get(id)?.parent_id) ancestry.push(id);
+        // Keep one search record per revision. Reprints can have a different date, rank and section.
+        const issues = scope === 'history' ? historyIssues.get(row.revision_id) : undefined;
+        const reprints = issues?.slice(1).map(({ date, rank, section }) => {
+          const card = renderCard({ ...entries[index], included_on: date, report_section: section });
+          return { date, rank, index: fragments.push(card) - 1 };
+        });
         records.push({
           chunk, index, kind: eventKinds.get(row.event_id), date: scope === 'history' ? row.included_on : row.date,
-          title: row.title, text: JSON.stringify(row.summary) + ' ' + row.reason_to_read,
+          ...(issues ? { rank: issues[0].rank } : {}),
+          ...(reprints?.length ? { reprints } : {}),
+          title: row.title, text: [doc?.text, ...row.labels].join(' '),
+          ...(doc?.eventId.startsWith('arxiv:') ? { eventId: doc.eventId, revisionKey: doc.revisionKey } : {}),
           topics: ancestry, labels: row.labels, targets: targets.get(row.revision_id) ?? {},
         });
       });
+      await write('data/' + scope + '-' + chunk + '.json', JSON.stringify(fragments));
     }
-    await write('data/' + scope + '.json', JSON.stringify({ through, defaultMonths: DEFAULT_HISTORY_MONTHS, pageSize: historyPageSize, records }));
+    // The export range can end after the latest edition. Match the rendered page's default history window.
+    await write('data/' + scope + '.json', JSON.stringify({ through: scope === 'history' ? beijingDate(cutoff) : through,
+      defaultMonths: DEFAULT_HISTORY_MONTHS, pageSize: historyPageSize, includeLabels, records }));
   }
 
+  for (const src of figures) {
+    assert(/^\/assets\/figures\/[a-f0-9]{64}\.(?:jpg|webp|png)$/.test(src));
+    const response = await fetch(rendererUrl + src, { redirect: 'error' });
+    assert.equal(response.status, 200, 'Could not export ' + src);
+    await write(src.slice(1), Buffer.from(await response.arrayBuffer()));
+  }
   for (const [path, scope] of listRoutes) {
     const html = relocate(await render(path)).replace('<body class="listing-page">', '<body class="listing-page" data-pages-list="' + scope + '">')
       .replace('data-history-next', 'data-pages-next')
@@ -199,6 +242,7 @@ try {
     await write('data/analytics-titles.json', JSON.stringify(Object.fromEntries(paperTitles)));
     await write('analytics-client.js', await readFile(join(root, 'scripts', 'analytics-client.js'), 'utf8'));
   }
+  for (const [name, content] of awardRelease(root)) await write('data/awards/' + name, content);
   await write('app.js', await render('/app.js'));
   await cp(join(root, 'dist', 'public', 'search.js'), join(output, 'search.js'));
   await cp(join(root, 'scripts', 'pages-preview-client.js'), join(output, 'pages-client.js'));
@@ -221,7 +265,7 @@ if (values['build-only']) process.exit(0);
 
 const mime = new Map([['.html', 'text/html; charset=utf-8'], ['.js', 'text/javascript; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'], ['.json', 'application/json; charset=utf-8'], ['.woff2', 'font/woff2'],
-  ['.woff', 'font/woff'], ['.ttf', 'font/ttf']]);
+  ['.woff', 'font/woff'], ['.ttf', 'font/ttf'], ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.webp', 'image/webp']]);
 const server = createServer(async (req, res) => {
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end();

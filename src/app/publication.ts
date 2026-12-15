@@ -34,6 +34,8 @@ export interface RevisionDecision {
   summary: Record<string, unknown>;
 }
 export type Decision = RevisionDecision | { kind: 'add_evidence'; eventId: string; evidence: string[] };
+// Digest imports may arrive out of order. Live and replay decisions must still supply their predecessor.
+type ImportedPaper = Omit<RevisionDecision, 'kind'> & { kind: 'import_arxiv_version' };
 
 function requiredText(value: unknown, field: string): asserts value is string {
   assert(typeof value === 'string' && value.trim(), 'Missing ' + field);
@@ -76,9 +78,24 @@ export function saveRecords(db: DatabaseSync, runId: string, input: Collection) 
   return aliases;
 }
 
+function arxivPosition(db: DatabaseSync, eventId: string, version: string) {
+  const number = (key: string) => {
+    assert(/^v[1-9]\d*$/.test(key) && Number.isSafeInteger(Number(key.slice(1))), 'Invalid arXiv version: ' + key);
+    return Number(key.slice(1));
+  };
+  const incoming = number(version);
+  const revisions = db.prepare('SELECT id, revision_key, previous_revision_id FROM event_revision WHERE event_id = ?')
+    .all(eventId).map(row => ({ id: String(row.id), previous: row.previous_revision_id, n: number(String(row.revision_key)) }))
+    .sort((a, b) => a.n - b.n);
+  assert(revisions.every((row, index) => row.previous === (revisions[index - 1]?.id ?? null)), 'Inconsistent revision history: ' + eventId);
+  const previous = revisions.findLast(r => r.n < incoming);
+  const next = revisions.find(r => r.n > incoming);
+  return { previous: previous?.id ?? null, next: next?.id };
+}
+
 export function applyDecision(
   db: DatabaseSync,
-  decision: Decision,
+  decision: Decision | ImportedPaper,
   aliases: ReturnType<typeof saveRecords>,
   window: ReturnType<typeof issueWindow>,
 ) {
@@ -98,7 +115,8 @@ export function applyDecision(
     return null;
   }
 
-  assert(decision.kind === 'new_event' || decision.kind === 'material_revision', 'Unsupported fixture decision');
+  assert(decision.kind === 'new_event' || decision.kind === 'material_revision' || decision.kind === 'import_arxiv_version',
+    'Unsupported fixture decision');
   requiredText(decision.revisionKey, 'revisionKey');
   requiredText(decision.title, 'title');
   requiredText(decision.topicId, 'topicId');
@@ -120,7 +138,18 @@ export function applyDecision(
   }
 
   let previousId: string | null = null;
-  if (decision.kind === 'new_event') {
+  let nextId: string | undefined;
+  if (decision.kind === 'import_arxiv_version') {
+    const source = evidence[0].record;
+    assert(db.isTransaction && decision.eventKind === 'paper' && (!event || event.kind === 'paper') && source.source === 'arxiv'
+      && decision.eventId === 'arxiv:' + source.externalId && decision.revisionKey === source.revisionKey,
+    'Imported arXiv paper must match its source and version');
+    const position = arxivPosition(db, decision.eventId, decision.revisionKey);
+    previousId = position.previous;
+    nextId = position.next;
+    // Release the unique predecessor slot before splicing a historical version into the chain.
+    if (nextId) db.prepare('UPDATE event_revision SET previous_revision_id = NULL WHERE id = ?').run(nextId);
+  } else if (decision.kind === 'new_event') {
     assert(!event && decision.previousKey === undefined, 'Event already exists: ' + decision.eventId);
   } else {
     assert(event?.kind === decision.eventKind, 'Unknown event or changed event kind');
@@ -144,6 +173,10 @@ export function applyDecision(
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(id, decision.eventId, decision.revisionKey, previousId, decision.topicId, decision.title,
     JSON.stringify(decision.summary), decision.reasonToRead, publishedJson, effectiveDate(published));
+  if (nextId) {
+    db.prepare('UPDATE event_revision SET previous_revision_id = ? WHERE id = ?').run(id, nextId);
+    if (!previousId) db.prepare('UPDATE event SET first_published_json = ? WHERE id = ?').run(publishedJson, decision.eventId);
+  }
 
   const addRevisionEvidence = db.prepare('INSERT INTO revision_evidence VALUES (?, ?) ON CONFLICT DO NOTHING');
   for (const item of evidence) {

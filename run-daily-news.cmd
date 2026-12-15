@@ -6,6 +6,6 @@ if errorlevel 1 (
   pwsh.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0run-daily-news.ps1" %*
 )
 if errorlevel 1 (
-  pause
+  if "%~1"=="" pause
   exit /b 1
 )
