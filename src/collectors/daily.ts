@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
+import { dailyRequests, type Recovery } from './daily-requests.js';
 import type { Collection, SourceRecord } from '../app/publication.js';
 import { sectionFor, utcInstant, type issueWindow, type TimeEvidence } from '../core/time.js';
 import { decodeHtml, discover, fetchPaper, plainText, readHtml, SourceHttpError } from './arxiv.js';
@@ -62,7 +62,10 @@ function grouped<T>(items: T[], size: number) {
 }
 
 async function bounded<T>(items: T[], task: (item: T) => Promise<void>, concurrency = 4) {
-  for (const group of grouped(items, concurrency)) await Promise.all(group.map(task));
+  const remaining = items.values();
+  await Promise.all(Array.from({ length: Math.min(items.length, concurrency) }, async () => {
+    for (const item of remaining) await task(item);
+  }));
 }
 
 function inWindow(time: TimeEvidence | null, window: Window): time is Extract<TimeEvidence, { precision: 'instant' }> {
@@ -250,77 +253,27 @@ function xmlField(item: string, tag: string) {
 
 function unbox(value = '') { return value.trim().replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1'); }
 
-export async function scanDaily(sources: Sources, window: Window, limit: number, transport: Read = readHtml) {
+export async function scanDaily(sources: Sources, window: Window, limit: number, transport: Read = readHtml,
+  recovery: Recovery = { cooldowns: new Map(), pending: [] }) {
   const records: SourceRecord[] = [];
   const coverage: Coverage[] = [];
   const started = performance.now();
-  const timeBudget = 100_000;
-  const deadline = AbortSignal.timeout(timeBudget);
-  const requests: Record<string, number> = {};
-  const retries: Record<string, number> = {};
-  const cooldowns = new Map<string, { until: number; error: SourceHttpError }>();
-  async function readSource(url: string, budget?: AbortSignal, sharedDeadline?: AbortSignal, waitForCooldown = false) {
-    const address = new URL(url);
-    const host = address.hostname;
-    const signal = sharedDeadline && budget ? AbortSignal.any([sharedDeadline, budget]) : budget ?? sharedDeadline;
-    // Search and repository APIs have independent GitHub quotas.
-    const githubSearch = host === 'api.github.com' && address.pathname === '/search/issues';
-    const quota = githubSearch ? host + '/search' : host;
-    let attempted = false;
-    async function attempt() {
-      if (sharedDeadline?.aborted) throw new Error('Daily request time budget reached at ' + url);
-      budget?.throwIfAborted();
-      let cooldown = cooldowns.get(quota);
-      while (cooldown && cooldown.until > Date.now()) {
-        const remaining = cooldown.until - Date.now();
-        if (!waitForCooldown || performance.now() - started + remaining >= timeBudget) throw cooldown.error;
-        await delay(remaining, undefined, { signal });
-        cooldown = cooldowns.get(quota);
-      }
-      attempted = true;
-      requests[host] = (requests[host] ?? 0) + 1;
-      try { return await transport(url, signal); }
-      catch (error) {
-        if (error instanceof SourceHttpError && (error.status === 429 || (error.status === 403 && error.retryAfterMs !== undefined))) {
-          const wait = (error.retryAfterMs ?? 3000) + (error.githubQuotaExhausted ? 250 : 0);
-          cooldowns.set(quota, { until: Date.now() + wait, error });
-        }
-        throw error;
-      }
-    }
-    try { return await attempt(); }
-    catch (error) {
-      // Paper metadata manages its own timeout retries across sequential batches.
-      if (!sharedDeadline) throw error;
-      if (host === 'api.github.com' && error instanceof SourceHttpError && error.githubQuotaExhausted && !signal?.aborted) {
-        const wait = Math.max(0, (cooldowns.get(quota)?.until ?? Date.now()) - Date.now()) + 25;
-        if (performance.now() - started + wait + 1000 >= timeBudget) throw error;
-        if (attempted) retries[host] = (retries[host] ?? 0) + 1;
-        await delay(wait, undefined, { signal });
-        return attempt();
-      }
-      if (!attempted || signal?.aborted) throw error;
-      const pause = error instanceof SourceHttpError ? error.retryAfterMs ?? (error.status === 429 ? 3000 : 500) : 500;
-      const wait = host.endsWith('arxiv.org') ? Math.max(pause, 3000) : pause;
-      const transient = error instanceof SourceHttpError ? error.status === 429 || error.status >= 500
-        : error instanceof Error && ['AbortError', 'TimeoutError', 'TypeError'].includes(error.name);
-      if (!transient || wait > 4000 || (retries[host] ?? 0) >= 2) throw error;
-      retries[host] = (retries[host] ?? 0) + 1;
-      await delay(wait, undefined, { signal });
-      return attempt();
-    }
-  }
-  const read: Read = (url, budget) => readSource(url, budget, deadline);
-  const readPaperMetadata: Read = (url, budget) => readSource(url, budget);
+  const deadline = AbortSignal.timeout(100_000);
+  const { run, requests, retries, read, readPaperMetadata } = dailyRequests(transport, recovery, deadline);
   const add: AddRecord = record => { records.push(record); };
   type Gap = { cursor?: string | null; error?: string };
   async function capture(source: string, scope: string, task: () => Promise<Gap | void>): Promise<Coverage> {
-    try {
-      const result = await task();
-      return { source, scope, status: result?.error ? 'partial' : 'complete', cursor: result?.cursor ?? null, error: result?.error ?? null };
-    } catch (error) {
-      return { source, scope, status: 'failed', cursor: null, error: String(error) };
+    async function execute(): Promise<Coverage> {
+      try {
+        const result = await task();
+        return { source, scope, status: result?.error ? 'partial' : 'complete', cursor: result?.cursor ?? null, error: result?.error ?? null };
+      } catch (error) {
+        return { source, scope, status: 'failed', cursor: null, error: String(error) };
+      }
     }
+    // The legacy per-paper lookup belongs to the enclosing discovery job.
+    if (source === 'arxiv') return execute();
+    return run(source, scope, execute, row => row.status === 'complete');
   }
   async function scan(source: string, scope: string, task: () => Promise<Gap | void>) {
     coverage.push(await capture(source, scope, task));
@@ -369,7 +322,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
         return { cursor, error: 'GitCode pagination reached the request limit' };
       });
     }
-    await Promise.all([list('releases'), ...(trackPullRequests ? [list('pulls')] : [])]);
+    await Promise.all([...(recovery.onlyGitcodePR ? [] : [list('releases')]), ...(trackPullRequests ? [list('pulls')] : [])]);
   });
 
   const api = 'https://api.github.com';
@@ -480,7 +433,8 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   }), 2);
 
   const social = (async () => {
-    if (!sources.accounts.length) return;
+    if (!sources.accounts.length && !recovery.replies?.length) return;
+    if (recovery.replies) records.push(...recovery.replies);
     const firstPass = AbortSignal.timeout(65_000);
     const unfinished = new Map<string, { row: Coverage; progress: TimelineProgress }>();
     await bounded(sources.accounts, async account => {
@@ -495,12 +449,12 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
     });
     await bounded(sources.accounts.filter(account => unfinished.has(account)), async account => {
       const { row, progress } = unfinished.get(account)!;
-      if (deadline.aborted) {
+      if (deadline.aborted || recovery.pending.some(x => x.source === 'x' && x.scope === account)) {
         coverage.push(row);
         return;
       }
       const retry = await capture('x', account, () => timeline(account, sources.mirrors, window,
-        url => readSource(url, undefined, deadline, true), add, progress, true));
+        read, add, progress, true));
       coverage.push(retry.error ? { ...retry, error: 'X account retry: ' + retry.error } : retry);
     }, 2);
 
@@ -583,11 +537,11 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
     }, 2);
   });
 
-  const papers = (async () => {
+  const papers = run('papers', 'discovery', async () => {
     if (sources.paperTracking) {
       const seeds = {
         ready: Promise.all([releaseVerification, merges, gitcode]),
-        available: () => records.filter(record => record.source !== 'arxiv'),
+        available: () => [...records, ...(recovery.seeds ?? [])].filter(record => record.source !== 'arxiv'),
       };
       const found = await collectInterestPapers(sources.paperTracking, window, seeds, read, sources.paperCategories,
         transport === readHtml, readPaperMetadata);
@@ -613,7 +567,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
       if (sectionFor(effective, window) !== 'future') add({ ...paper, published: effective,
         payload: { ...paper.payload, announcementDate: entry.announced ?? null, windowBasis: paper.submitted ? 'submission' : 'announcement' } });
     }), 6);
-  })();
+  }, () => false);
 
   await Promise.all([releaseVerification, merges, gitcode, papers]);
   return { records, coverage, metrics: { seconds: Math.round(performance.now() - started) / 1000, requests, retries } };

@@ -4,6 +4,7 @@ AI Infra 日报采集论文、开源仓库更新和研究者动态，支持本�
 
 | 文档 | 内容 |
 | --- | --- |
+| [系统架构图](architecture.md) | [交互式模块依赖](architecture.html)、采集与核验、评分与模型复核、关键词验证，附 [draw.io 源文件](architecture.drawio) |
 | [安装与升级](install.md) | Windows、Linux、Node.js、端口、数据库迁移、模型配置和源码构建 |
 | [工作台使用指南](workbench.md) | 信源扩展、资讯检索、论文详情、归档、奖项与机构高亮 |
 | [命令参考](commands.md) | 本地查询、数据导入、奖项维护、采集和离线回放 |

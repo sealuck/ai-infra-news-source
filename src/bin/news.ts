@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { retryDue, retryNotice } from '../app/collection-retry.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,6 +16,7 @@ import { enrichNewsFigures } from '../app/news-figures.js';
 import { publicSnapshot } from '../app/public-snapshot.js';
 import { assessDailyWithLlm, editorialEvidence, llmBackend, llmSettings } from '../app/llm-assessment.js';
 import { modelEnvironment } from '../app/model-preference.js';
+import { paperReviewCatalog, paperReviewContext, reviewDirectionIndex } from '../app/paper-review.js';
 import { importDigests } from '../app/import-digests.js';
 import { collectDaily, configuredSources, dailyCollectionConfig, publishDaily, readDailyCollectionConfig, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
 import { previewKimi, readKimiPreview } from '../app/kimi-preview.js';
@@ -35,9 +39,19 @@ import { prepareProjectAction } from '../app/project-actions.js';
 import { runProjectAgent } from '../app/project-agent.js';
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ['init', 'workbench-location', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'enrich-figures', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
+const commands = ['init', 'workbench-location', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'retry-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'enrich-figures', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
 const optionNames = ['db', 'fixture', 'issue', 'event', 'topic', 'from', 'through', 'months', 'organization',
   'author', 'project', 'keyword', 'item', 'action', 'version', 'request', 'note', 'assessment', 'limit', 'port', 'host', 'output', 'file', 'revision', 'collection-config'] as const;
+
+function ensureRetryWorker(database: string, message?: string) {
+  if (!message) return;
+  process.stderr.write(message + '\n');
+  if (database === ':memory:') return;
+  const worker = spawn(process.execPath, [process.argv[1], 'retry-daily', '--db', database],
+    { detached: true, windowsHide: true, stdio: 'ignore' });
+  worker.on('error', () => console.warn('后台补采未启动，工作台启动后将继续。'));
+  worker.unref();
+}
 
 async function main() {
   if (!command || command === '--help') {
@@ -143,20 +157,20 @@ async function main() {
     const issue = required('issue');
     const output = resolve(option('output') ?? join(root, 'outputs', 'daily-manifest-' + issue + '.json'));
     const configFile = option('collection-config');
-    assert(!configFile || (requestedPath === undefined && !values.release?.length && !option('limit')), 'Collection snapshots cannot be combined with --db, --release or --limit');
+    assert(!configFile || (!values.release?.length && !option('limit')), 'Collection snapshots cannot be combined with --release or --limit');
     const snapshot = configFile ? readDailyCollectionConfig(issue, readJson(resolve(configFile))) : undefined;
-    const database = snapshot ? undefined : workbench().database;
-    const db = database && existsSync(database) ? openDatabase(database) : undefined;
-    let sources;
-    try { sources = snapshot?.sources ?? configuredSources(db); }
-    finally { db?.close(); }
-    sources.releaseUrls = values.release;
-    const result = await collectDaily(issue, output, Number(option('limit') ?? sources.paperTracking?.interests.retrieval.pageSize ?? 50), sources);
-    if (database) {
-      const candidateDb = openDatabase(database);
-      try { registerDailyCandidates(candidateDb, readJson(output)); } finally { candidateDb.close(); }
-    }
-    process.stdout.write(JSON.stringify({ ...result, ...(snapshot && { configHash: snapshot.configHash }) }, null, 2) + '\n');
+    const database = workbench().database;
+    const db = openDatabase(database);
+    try {
+      if (snapshot) assert(snapshot.configHash === dailyCollectionConfig(issue, db).configHash,
+        '采集配置与当前资讯库不一致，请重新导出配置');
+      const sources = snapshot?.sources ?? configuredSources(db);
+      sources.releaseUrls = values.release;
+      const result = await collectDaily(issue, output, Number(option('limit') ?? sources.paperTracking?.interests.retrieval.pageSize ?? 50), sources, db);
+      if (!snapshot) registerDailyCandidates(db, readJson(output));
+      ensureRetryWorker(database, result.retry);
+      process.stdout.write(JSON.stringify({ ...result, ...(snapshot && { configHash: snapshot.configHash }) }, null, 2) + '\n');
+    } finally { db.close(); }
     return;
   }
   if (command === 'review-daily') {
@@ -164,7 +178,12 @@ async function main() {
     const db = existsSync(collectionDatabase) ? openDatabase(collectionDatabase) : undefined;
     let review;
     const limit = option('limit');
-    try { review = reviewDaily(readJson(resolve(required('file'))), limit === undefined ? null : Number(limit), option('project'), loadPaperInterests(db)); }
+    try {
+      const interests = loadPaperInterests(db);
+      const audit = reviewDaily(readJson(resolve(required('file'))), limit === undefined ? null : Number(limit), option('project'), interests);
+      review = { ...audit, enabledDirections: reviewDirectionIndex(paperReviewCatalog(db, interests)),
+        paperReviewContext: db ? paperReviewContext(db, interests, audit.paperReviewQueue, audit.window.until) : [] };
+    }
     finally { db?.close(); }
     const output = option('output');
     if (output) {
@@ -178,7 +197,12 @@ async function main() {
       const visible = new Set(Object.values(sources).flatMap(source => source.candidates.map(item => item.alias)));
       const eventGroups = review.eventGroups.filter(group => group.length > 1 && group.some(alias => visible.has(alias)));
       process.stdout.write(JSON.stringify({ window, manifestHash, policyHash: policy.hash, paperPolicyHash: paperPolicy.hash,
-        sources, eventGroups, notices, gaps: gaps.map(({ source, scope, status }) => ({ source, scope, status })) }, null, 2) + '\n');
+        sources, eventGroups, paperReviewQueue: review.paperReviewQueue.map(item => item.alias),
+        paperReviewContext: review.paperReviewContext,
+        enabledDirections: review.enabledDirections,
+        paperReviewMatches: review.paperReviewQueue.map(({ alias, topics, terms, crossSentence }) =>
+          ({ alias, topics, terms, crossSentence })),
+        notices, gaps: gaps.map(({ source, scope, status }) => ({ source, scope, status })) }, null, 2) + '\n');
     } else process.stdout.write(JSON.stringify(review, null, 2) + '\n');
     return;
   }
@@ -199,9 +223,14 @@ async function main() {
     const file = resolve(required('file'));
     const output = resolve(required('output'));
     assert(output !== file && !existsSync(output), 'Choose a new evidence manifest output path');
-    const { manifest, ...result } = await verifyDailyReleases(readJson(file), values.release ?? []);
-    writeJsonFile(output, manifest);
-    process.stdout.write(JSON.stringify({ output, ...result }, null, 2) + '\n');
+    const database = workbench().database;
+    const db = openDatabase(database);
+    try {
+      const { manifest, ...result } = await verifyDailyReleases(readJson(file), values.release ?? [], db);
+      writeJsonFile(output, manifest);
+      ensureRetryWorker(database, result.retry);
+      process.stdout.write(JSON.stringify({ output, ...result }, null, 2) + '\n');
+    } finally { db.close(); }
     return;
   }
   const fixture = command === 'replay' ? loadFixture(option('fixture')) : undefined;
@@ -283,6 +312,25 @@ async function main() {
         assert(values.paper?.length === 1, 'Expected --paper <versioned arXiv ID>');
         result = await previewKimi(db, values.paper[0]); break;
       }
+      case 'retry-daily': {
+        // Headless daily runs have no workbench process. Scope leases coordinate
+        // this short-lived worker with any local server using the same database.
+        const lock = new DatabaseSync(dbPath + '.retry.lock');
+        try {
+          try { lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE'); }
+          catch (error) {
+            if (error instanceof Error && 'errcode' in error && error.errcode === 5) return;
+            throw error;
+          }
+          while (retryNotice(db)) {
+            await retryDue(db, () => configuredSources(db));
+            const next = db.prepare('SELECT min(max(due,lease_until)) due FROM collection_retry').get()?.due;
+            if (typeof next !== 'number') break;
+            await sleep(Math.min(60_000, Math.max(1000, next - Date.now())));
+          }
+        } finally { lock.close(); }
+        return;
+      }
       case 'serve': {
         const host = option('host') ?? '127.0.0.1';
         const port = workbench().port ?? 4317;
@@ -293,6 +341,13 @@ async function main() {
         const development = values['project-dev'] === true;
         if (development) (await import('../app/project-sandbox.js')).checkProjectSandbox();
         const server = createReviewServer(db, port, { projectAgent: (task, run) => runProjectAgent(task, db, { ...run, development }) });
+        const retryStop = new AbortController();
+        let retrying: Promise<void> | undefined;
+        function checkRetry() {
+          if (!retrying) retrying = retryDue(db, () => configuredSources(db), undefined, retryStop.signal)
+            .catch(() => console.warn('补采队列暂时不可用，稍后重试。')).finally(() => { retrying = undefined; });
+        }
+        let retryTimer: NodeJS.Timeout | undefined;
         let stopReading: (() => Promise<void>) | undefined;
         try {
           await new Promise<void>((finish, fail) => {
@@ -300,6 +355,8 @@ async function main() {
             server.once('close', finish);
             server.listen(port, host, () => {
               stopReading = startPaperReadingWorker(db);
+              checkRetry();
+              retryTimer = setInterval(checkRetry, 15_000).unref();
               void monthlyAwards(root).then(result => {
                 if (result === 'updated') refreshInstitutions();
               }).catch(() => console.warn('未能检查公共奖项库，继续使用本地数据。'));
@@ -308,6 +365,9 @@ async function main() {
             });
           });
         } finally {
+          clearInterval(retryTimer);
+          retryStop.abort();
+          await retrying;
           await stopReading?.();
         }
         return;

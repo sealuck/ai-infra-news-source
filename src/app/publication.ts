@@ -14,6 +14,19 @@ export interface SourceRecord {
   submitted: TimeEvidence | null;
   payload: Record<string, unknown>;
 }
+
+// arXiv's scheduled RSS batch belongs to (from, until], even when the
+// announcement is exactly at the cutoff. Other timestamps remain [from, until).
+export function recordSection(record: SourceRecord, window: ReturnType<typeof issueWindow>) {
+  if (record.source !== 'arxiv' || record.payload.windowBasis !== 'announcement' || !record.payload.rssAnnouncement)
+    return sectionFor(record.published, window);
+  const rss = record.payload.rssAnnouncement as { announced: string; type: string; url: string };
+  assert(record.revisionKey === 'v1' && rss.type === 'new' && rss.url?.startsWith('https://rss.arxiv.org/rss/')
+    && record.published.precision === 'instant' && record.published.utc === rss.announced
+    && record.submitted?.precision === 'instant' && record.submitted.utc <= rss.announced
+    && record.submitted.utc < window.until, 'Invalid first arXiv announcement');
+  return rss.announced > window.until ? 'future' : rss.announced > window.from ? 'new' : 'recent';
+}
 export interface Collection {
   metrics?: { seconds: number; requests: Record<string, number>; retries: Record<string, number> };
   observedAt: string;
@@ -104,7 +117,7 @@ export function applyDecision(
   const evidence = [...new Set(decision.evidence)].map(alias => {
     const entry = aliases.get(alias);
     assert(entry, 'Decision references a record absent from this run: ' + alias);
-    assert(sectionFor(entry.record.published, window) !== 'future', 'Evidence is after the issue cutoff: ' + alias);
+    assert(recordSection(entry.record, window) !== 'future', 'Evidence is after the issue cutoff: ' + alias);
     return entry;
   });
   const addEventEvidence = db.prepare('INSERT INTO event_evidence VALUES (?, ?) ON CONFLICT DO NOTHING');
@@ -163,7 +176,8 @@ export function applyDecision(
     previousId = previous.id;
   }
 
-  const published = evidence.map(item => item.record.published).sort(compareTime)[0];
+  const earliest = evidence.map(item => item.record).sort((a, b) => compareTime(a.published, b.published))[0];
+  const published = earliest.published;
   const publishedJson = JSON.stringify(published);
   const id = hash([decision.eventId, decision.revisionKey]);
   if (!event) db.prepare('INSERT INTO event VALUES (?, ?, ?)').run(decision.eventId, decision.eventKind, publishedJson);
@@ -186,5 +200,5 @@ export function applyDecision(
   const addTarget = db.prepare('INSERT INTO revision_target VALUES (?, ?, ?)');
   for (const target of decision.targets) addTarget.run(id, target.id, target.role);
   db.prepare('INSERT INTO review_item (id, revision_id) VALUES (?, ?)').run(id, id);
-  return { eventId: decision.eventId, revisionId: id, section: sectionFor(published, window) };
+  return { eventId: decision.eventId, revisionId: id, section: recordSection(earliest, window) };
 }

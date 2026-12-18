@@ -1,4 +1,5 @@
 import { arxivAuthorText, arxivWorkId, openAlexBylineName, openAlexSignedByline } from './paper-author-sources.js';
+import { SourceHttpError } from './arxiv.js';
 import { paperSearchPage } from './paper-search.js';
 
 type Author = { id?: string; display_name?: string; orcid?: string };
@@ -22,7 +23,7 @@ export type IndexedPaperAuthor = { name: string; authorId: string; paper: string
 type CareerAuthor = { name: string; profile?: string; homepage?: string; matching?: string;
   works: { title: string; url: string; date: string; venue?: string; position: number;
     arxivId?: string; citations?: number; venueType?: string; indexUrl?: string }[] };
-type Career = { authors: CareerAuthor[]; identities?: IndexedPaperAuthor[]; gap?: string; retry?: boolean; awaitingIndex?: boolean };
+type Career = { authors: CareerAuthor[]; identities?: IndexedPaperAuthor[]; gap?: string; retry?: boolean; awaitingIndex?: boolean; rateLimitMs?: number };
 
 async function indexedCareer(paper: CareerPaper,
   budget: AbortSignal, request: typeof fetch, representative: boolean) {
@@ -35,6 +36,7 @@ async function indexedCareer(paper: CareerPaper,
       signal: AbortSignal.any([budget, AbortSignal.timeout(5000)]),
     });
     if (response.status === 404) return null;
+    if (response.status === 429) throw new SourceHttpError(429, url.origin, response.headers?.get('Retry-After'));
     if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + url.hostname);
     return response.json();
   }
@@ -125,6 +127,9 @@ async function indexedCareer(paper: CareerPaper,
     return { authors, identities, gap: authors.some(author => author.works.length)
       ? undefined : '索引未返回可按作者 ID 和日期确认的早期作品' };
   } catch (error) {
+    if (error instanceof SourceHttpError && error.status === 429) return {
+      authors, identities, retry: true, rateLimitMs: error.retryAfterMs ?? 30_000, gap: '作者资料查询触发限流',
+    };
     return { authors, identities, retry: true, gap: '作者资料查询未完成：' + String(error) };
   }
 }

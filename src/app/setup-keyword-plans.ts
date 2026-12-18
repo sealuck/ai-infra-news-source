@@ -41,8 +41,9 @@ const maxReferenceTopics = 4;
 const maxReferenceRules = 6;
 export const referenceTopicInstructions =
   'For each exact paper ID, identify up to four materially different contributions worth following across multiple papers. '
-  + 'Cover independent technical aspects in the source, such as the generation workflow, search or optimization loop, selection or routing, '
-  + 'and experience reuse when those are separate contributions. Use separate topic labels and rule groups for them. '
+  + 'Identify the primary technical problem first. Treat solvers, routing, knowledge reuse and evaluation procedures as supporting mechanisms '
+  + 'unless the paper explicitly presents independent advances to those mechanisms. Do not promote them to standalone research directions. '
+  + 'For a title of the form "X with Y" or "X via Y", follow X. Keep Y only in a rule paired with the technical object of X. '
   + 'Keep a narrow paper focused if it really has only one contribution. '
   + 'Use the shortest established name for the research problem, system being built, or compilation target, even if the wording is absent from the paper. '
   + 'A single word is valid when specific. Keep a domain qualifier when the bare term would match unrelated fields. '
@@ -51,6 +52,7 @@ export const referenceTopicInstructions =
   + 'A verified compiler for distributed architectures belongs under "compilation for distributed architectures". '
   + 'Use collection-level labels and retain method details when they distinguish a contribution. '
   + 'For each topic, extract two to four distinct complete search rules together from the original title and contribution sentences. '
+  + 'Include the shortest specific problem phrase from the title as its own rule, even when a longer phrase describes the experiment. '
   + 'Use different technical objects, mechanisms or useful scopes to retrieve papers each rule would miss. '
   + 'Each rule pairs a reusable technical noun or noun phrase in keyword with its technical object or domain in requiresAny. '
   + 'Put one context per rule. Test distinct contexts as separate rules even when they use the same keyword. '
@@ -83,7 +85,8 @@ function keywordHint(value: unknown, contextLimit = 2): KeywordHint | undefined 
   if (!keywordPattern.test(keyword) || !Array.isArray(hint?.requiresAny)) return;
   const context = suggestionList(hint.requiresAny).filter(term => keywordPattern.test(term) && compactTerm(term) !== compactTerm(keyword));
   if (hint.requiresAny.length && !context.length) return;
-  return { keyword, requiresAny: context.slice(0, contextLimit) };
+  // Contexts are ORed. A word already in the keyword cannot narrow the match.
+  return { keyword, requiresAny: context.some(term => setupTermMatch(keyword, term)) ? [] : context.slice(0, contextLimit) };
 }
 
 export function referenceRuleKey({ keyword, requiresAny }: KeywordHint) {
@@ -145,17 +148,31 @@ function addNamedPlatformRules(paper: SetupPaper, topics: ReferenceTopic[]) {
   }
 }
 
+const objectiveSeparator = /\s+(?:with|via|using|through|by means of)\s+/i;
+function perObjectTarget(objective: string) {
+  const core = /\bper[-\s\p{Pd}]([a-z]{3,}\s+[a-z]{3,}ing)\b/iu.exec(objective)?.[1];
+  return core && folded(core);
+}
+
 export function groundedReferenceTopics(paper: SetupPaper, response: unknown): ReferenceTopic[] {
   const values = (response as { referenceTopics?: Record<string, unknown> })?.referenceTopics?.[paper.id];
   if (!Array.isArray(values)) return [];
   const source = [folded(paper.title), folded(paper.abstract)];
+  const [objective, ...means] = paper.title.split(objectiveSeparator);
+  const target = perObjectTarget(objective);
+  const solverOnly = (word: string) => means.length > 0 && !setupTermMatch(objective, word)
+    && means.some(part => setupTermMatch(part, word))
+    && !paperTextEvidence(paper)[1].sections.some(sentence =>
+      setupTermMatch(sentence.split(/\s+(?:with|via|using|through|by means of)\s+/i)[0], word));
   return mergeReferenceTopics(values.slice(0, 8).flatMap((value): ReferenceTopic[] => {
     const topic = value as { term?: unknown; method?: unknown; rules?: unknown; rule?: unknown; role?: unknown; aliases?: unknown;
       implementations?: unknown; evidence?: unknown } | null;
     if (typeof topic?.term !== 'string' || (topic.role !== 'problem' && topic.role !== 'target')) return [];
-    const term = topic.term.trim();
+    const label = topic.term.trim();
+    const term = target && folded(label).replace(/^per[-\s\p{Pd}]/u, '').replace(/ search$/, '') === target ? target : label;
     const key = compactTerm(term);
     if (!keywordPattern.test(term)) return [];
+    if (solverOnly(term)) return [];
     const evidence = suggestionList(topic.evidence).map(folded).filter(span => span.length >= 7 && source.some(text => text.includes(span)));
     if (!evidence.length) return [];
     const supported = (keyword: string, context: string[] = []) =>
@@ -171,9 +188,24 @@ export function groundedReferenceTopics(paper: SetupPaper, response: unknown): R
     })[0];
     if (method) candidates.unshift({ keyword: method, requiresAny: [] });
     if (sharedMethod) candidates.unshift({ keyword: sharedMethod, requiresAny: [] });
+    // A specific title phrase can be hidden inside every proposed longer rule.
+    // Test it independently, using the same evidence threshold as all other rules.
+    const narrower = term.includes(' ') && !generic(term) && setupTermMatch(objective, term)
+      && candidates.some(candidate => {
+        const rule = keywordHint(candidate, maxReferenceRules);
+        return rule && compactTerm(rule.keyword) !== key && term.split(/\s+/).every(word =>
+          [rule.keyword, ...rule.requiresAny].some(part => setupTermMatch(part, word)));
+      });
+    if (narrower) candidates.unshift({ keyword: term, requiresAny: [] });
+    // Also test the technical object and operation when separated in a sentence.
+    const pair = /^([a-z]{3,}) ([a-z]{3,}ing)$/i.exec(term);
+    if (pair && setupTermMatch(objective, term) && !hardwarePlatform.test(pair[1]) && !generic(pair[1])) {
+      candidates.splice(1, 0, { keyword: pair[2], requiresAny: [pair[1]] });
+    }
     const grounded = candidates.map(candidate => {
       const rule = keywordHint(candidate, maxReferenceRules);
       if (!rule) return [];
+      if (solverOnly(rule.keyword) && !rule.requiresAny.some(word => setupTermMatch(objective, word))) return [];
       const requiresAny = rule.requiresAny.filter(context => !deploymentOnlyPair(rule.keyword, context)
         && supported(rule.keyword, [context]));
       if (!rule.requiresAny.length && (genericCodeObject.test(rule.keyword) || deploymentOnlyPhrase(rule.keyword))) return [];
@@ -193,6 +225,22 @@ export function groundedReferenceTopics(paper: SetupPaper, response: unknown): R
       aliases: suggestionList(topic.aliases).filter(alias => keywordPattern.test(alias) && compactTerm(alias) !== key).slice(0, 2),
       implementations }];
   }));
+}
+
+// Inspect both extraction passes together before adding a missing title rule.
+// A granularity qualifier can leave only the reference itself in the results.
+export function withTitleObjective(paper: SetupPaper, topics: ReferenceTopic[]) {
+  const target = perObjectTarget(paper.title.split(objectiveSeparator)[0]);
+  if (target && !generic(target.split(' ')[0]) && !deploymentOnlyPhrase(target) && matchesContribution(paper, target)) {
+    const [object, operation] = target.split(' ');
+    const pair = { keyword: operation, requiresAny: [object] };
+    const standalone = { keyword: target, requiresAny: [] };
+    const covered = new Set(topics.flatMap(topic => topic.rules.map(referenceRuleKey)));
+    if (!covered.has(referenceRuleKey(pair)) && !covered.has(referenceRuleKey(standalone))) {
+      return mergeReferenceTopics([{ term: target, aliases: [], implementations: [], rules: [standalone, pair] }, ...topics]);
+    }
+  }
+  return topics;
 }
 
 export function needsReferenceAlternatives(topics: ReferenceTopic[]) {
@@ -216,9 +264,14 @@ const parsed = (hint?: InterestHint) => typeof hint?.term === 'string' && keywor
 const legacyLabels = (hints: SetupTopicSuggestions) =>
   suggestionList(hints.interestKeywords).filter(term => keywordPattern.test(term)).slice(0, 5);
 
+// Only resolve whole, unqualified terms. Preserve longer inputs and their scope.
+export function infrastructureTerm(input: string) {
+  return /^(?:巨核|mega[ -]?kernels?)$/i.test(input) ? 'megakernel' : undefined;
+}
+
 export function missingInterestInputs(inputs: string[], hints: SetupTopicSuggestions) {
   if (inputs.length === 1 && legacyLabels(hints).length) return [];
-  return inputs.filter(input => !parsed(hints.interestTopics?.[input]) && !keywordPattern.test(input));
+  return inputs.filter(input => !infrastructureTerm(input) && !parsed(hints.interestTopics?.[input]) && !keywordPattern.test(input));
 }
 
 type InterestGroup = {
@@ -293,8 +346,17 @@ export function setupKeywordPlans(inputs: string[], hints: SetupTopicSuggestions
   let missing = 0;
   let unsupported = 0;
   for (const input of inputs) {
-    const primary = hints.interestTopics?.[input];
-    const hint = parsed(primary) ? primary : supplement?.interestTopics?.[input] ?? primary;
+    const canonical = infrastructureTerm(input);
+    const primary = hints.interestTopics?.[canonical ?? input] ?? hints.interestTopics?.[input];
+    let hint = parsed(primary) ? primary : supplement?.interestTopics?.[input] ?? primary;
+    if (canonical) {
+      // A conflicting translation must not supply rules, aliases or repositories.
+      const compatible = infrastructureTerm(parsed(hint)) === canonical;
+      hint = { ...(compatible ? hint : {}), term: canonical };
+      if (compatible && (hint.rules !== undefined || hint.rule !== undefined)) {
+        hint.rules = [{ keyword: canonical, requiresAny: [] }, ...interestRules(hint)];
+      }
+    }
     const label = parsed(hint);
     const names = label ? [label] : inputs.length === 1 && labels.length ? labels
       : keywordPattern.test(input) ? [labels.find(term => folded(term) === folded(input)) ?? input] : [];
@@ -302,7 +364,7 @@ export function setupKeywordPlans(inputs: string[], hints: SetupTopicSuggestions
     for (const name of names) {
       const key = compactTerm(name);
       const group = grouped.get(key) ?? { label: name, entries: [] };
-      group.entries.push({ input, hint });
+      group.entries.push({ input: canonical ?? input, hint });
       grouped.set(key, group);
     }
   }

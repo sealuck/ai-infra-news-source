@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hash } from '../core/json.js';
 import { folded } from '../core/search.js';
 import { institutionDisplayNames, storedPaperAuthorEvidence, verifiedPaperAuthorId } from './paper-credits.js';
-import { parsePaperReading } from './paper-reading.js';
+import { paperSignature, parsePaperReading } from './paper-reading.js';
 
 type Role = 'author' | 'organization';
 type Signature = { name: string; role: Role; revision?: string; target?: string; orcid?: string; alex?: string };
@@ -141,7 +141,7 @@ function build(db: DatabaseSync) {
     const background = (row.snapshot_json && JSON.parse(String(row.snapshot_json)).summary || summary).background ?? {};
     const edit = row.data_json && JSON.parse(String(row.data_json)).entities;
     const reading = row.evidence_json ? parsePaperReading(String(row.evidence_json)) : undefined;
-    const byline = reading?.html?.byline ?? [];
+    const { byline, affiliations } = paperSignature(reading);
     const metadata = reading?.metadata?.authors;
     const reported = Array.isArray(background.authors) ? background.authors.map((a: unknown) => {
       if (!a || typeof a !== 'object') return a;
@@ -150,7 +150,7 @@ function build(db: DatabaseSync) {
     }) : [];
     const signed = metadata?.length ? metadata : names(row.authors ? JSON.parse(String(row.authors)) : []);
     const primary = signed?.length ? signed : reported.length ? reported : byline.length ? byline.map(p => p.name) : fallback('author');
-    const raw = [...byline.flatMap(p => p.affiliations), ...(reading?.html?.affiliations ?? [])];
+    const raw = [...byline.flatMap(p => p.affiliations), ...affiliations];
     const reportedOrgs = names([...names(background.affiliations), background.organization]);
     const evidence = storedPaperAuthorEvidence(summary.authorEvidence, reading?.authorEvidence);
     const date = reading?.metadata?.firstDate ?? evidence[0]?.date

@@ -21,7 +21,14 @@ AI Infra 日报把 arXiv 论文、GitHub 发布与合入记录、研究者的 X 
 
 ## 本地安装
 
-准备 Node.js 24.14.1 或更新的 24.x，然后在 ZIP 解压目录运行对应命令。 [从源码构建](docs/install.md#从源码构建)
+准备 Node.js 24.14.1 或更新的 24.x。[从源码构建](docs/install.md#从源码构建)时先运行以下命令。使用预构建安装包时，直接在解压目录执行下方的启动命令。
+
+```sh
+git clone https://github.com/sealuck/ai-infra-news-source.git
+cd ai-infra-news-source
+npm ci
+npm run build
+```
 
 **Windows · PowerShell**
 
@@ -48,4 +55,4 @@ sh ./install.sh
 
 ## 许可证
 
-项目自有代码采用 Apache-2.0 许可证。第三方依赖和引用资料适用各自的授权条款。 [LICENSE](LICENSE) · [NOTICE](NOTICE)
+项目自有代码采用 MIT 许可证。第三方依赖和引用资料适用各自的授权条款。 [LICENSE](LICENSE) · [NOTICE](NOTICE)

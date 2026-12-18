@@ -4,7 +4,7 @@ import { openDatabase, transaction } from '../db/connection.js';
 import { beijingDate, issueWindow } from '../core/time.js';
 import { publicSourceUrl } from './public-feed.js';
 import { paperAwardsForEvidence, paperAwardsFromByline, storedPaperAuthorEvidence, verifiedPaperAwards } from './paper-credits.js';
-import { readPaperReading } from './paper-reading.js';
+import { paperSignature, readPaperReading } from './paper-reading.js';
 import { paperMetadata } from '../core/paper.js';
 import { hasPaperDirections } from './paper-interests.js';
 
@@ -68,7 +68,7 @@ export function publicSnapshot(path: string, from: string, through: string, { in
         const metadata = reading?.metadata;
         const stored = metadata?.firstDate ? null : paperMetadata(source, eventId, revisionId);
         const date = metadata?.firstDate ?? stored?.date;
-        const byline = reading?.html?.byline ?? [];
+        const { byline } = paperSignature(reading);
         const authorAwards = [
           ...paperAwardsForEvidence(evidence, awards),
           ...(date && byline.length ? paperAwardsFromByline(eventId, date, metadata?.authors ?? stored?.authors ?? [], byline, evidence, awards) : []),

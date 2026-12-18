@@ -22,7 +22,7 @@ npm run preview:pages -- 2026-11-09 2026-12-02 4343 --include-archives --include
 
 站点导出同时生成 `data/awards/manifest.json`、各年度 JSON 和 `highlights.json`。发布前确认维护者的 `config/paper-awards.json` 和 `config/paper-credit-highlights.json` 是经审核的版本。公共数据文件只包含奖项、公开来源、作者及其匹配 ID、机构名单和显示名。生成器不读取用户覆盖文件或更新缓存。将清单与数据一起部署，保留原始字节，避免换行转换造成哈希不符。只更新本机目录不会自动发布。
 
-在本机检查导出的当日资讯、历史分页、归档标签筛选和论文详情。明确要发布时，将验证后的静态产物作为一整套更新发布仓库默认分支的 `reader/`。现有 Pages 工作流部署这个目录。只同步源码时提交到私有源码仓库。日常采集与入库脚本只更新本机。
+在本机检查导出的当日资讯、历史分页、归档标签筛选和论文详情。明确要发布时，将验证后的静态产物作为一整套更新发布仓库默认分支的 `reader/`。现有 Pages 工作流部署这个目录。源码改动提交到 [AI Infra 日报源码仓库](https://github.com/sealuck/ai-infra-news-source)。日常采集与入库脚本只更新本机。
 
 本机保留真实 `.env`、登录信息、采集日志、数据库和临时预览。同步源码前检查暂存文件与已有历史。另需机器可读的日报 JSON 时，仍可使用 `npm run news -- export-public`。
 
@@ -74,4 +74,4 @@ npm run news -- publish-daily --file outputs/daily-manifest-2026-12-01.json --as
 
 本地「资讯助手」复用这些模型配置。普通模式可以检索、归档、关注作者、调整资讯标签和回测关键词，使用原有 Node 环境即可启动。后端会接收请求和工具返回的相关内容。启动时可用 `node --env-file-if-exists=.env dist/src/bin/news.js serve` 读取 `.env`。改代码和测试使用 [可选开发模式](project-agent-tools.md#可选开发模式)。
 
-`.env`、`var/`、`outputs/` 和 `work/` 已被忽略。首次公开源码仓库前仍应核对 Git 已追踪的文件及历史。源码采用 Apache-2.0 许可证。 [LICENSE](../LICENSE) · [NOTICE](../NOTICE)
+`.env`、`var/`、`outputs/` 和 `work/` 已被忽略。首次公开源码仓库前仍应核对 Git 已追踪的文件及历史。源码采用 MIT 许可证。 [LICENSE](../LICENSE) · [NOTICE](../NOTICE)

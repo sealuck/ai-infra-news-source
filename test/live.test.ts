@@ -19,6 +19,7 @@ import { loadPaperInterests, matchPaperInterest, paperInterestHash } from '../sr
 import { trackedRepositories } from '../src/app/repository-tracking.js';
 import { editableWatchTargets, saveWatchTarget } from '../src/app/watch-settings.js';
 import { approvedWatchIdentities, listWatchProposals } from '../src/app/watch-proposals.js';
+import { finishCollection, recoveryState, retryDue, retryNotice } from '../src/app/collection-retry.js';
 import { scanDaily } from '../src/collectors/daily.js';
 import { issueWindow } from '../src/core/time.js';
 import { collectPapers, getManifest, publishPapers } from '../src/app/live.js';
@@ -781,6 +782,93 @@ test('fixed daily collection filters the cutoff and only publishes assessed mani
   } finally { db.close(); }
 });
 
+test('release-only repositories defer a long GitHub reset without blocking or enabling PR sources', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-18T05:42:00Z') });
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    db.exec('UPDATE tracked_repository SET track_pull_requests = 0');
+    const { repositories, releaseRepositories } = configuredSources(db);
+    assert.deepEqual(repositories, []);
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      calls.push(url);
+      if (calls.length === 1) return new Response(null, { status: 403, headers: {
+        'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Date.now() / 1000 + 460),
+      } });
+      return Response.json([]);
+    });
+    const input = { repositories, releaseRepositories, accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [] };
+    const state = recoveryState(db);
+    const start = Date.now();
+    const result = await scanDaily(input, issueWindow('2026-12-18'), 1, undefined, state);
+    assert.equal(Date.now(), start);
+    assert.match(finishCollection(db, '2026-12-18', input, result, state), /GitHub Release/);
+    const initial = calls.length;
+    t.mock.timers.tick(459_999);
+    await retryDue(db, () => input);
+    assert.equal(calls.length, initial);
+    t.mock.timers.tick(1000);
+    for (let i = 0; i < 10 && retryNotice(db); i++) await retryDue(db, () => input);
+    assert.equal(retryNotice(db), '');
+    assert.deepEqual([...calls].sort(), [...releaseRepositories!.map(r => 'https://api.github.com/repos/' + r + '/releases?per_page=30'),
+      calls[0]].sort());
+    assert.equal(result.metrics.retries['api.github.com'] ?? 0, 0);
+  } finally { db.close(); }
+});
+
+test('GitHub retries temporary failures per page and stops on permanent errors or exhausted retries', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const calls = new Map<string, number>();
+  const capture = scanDaily({ repositories: [], releaseRepositories: ['a/timeout', 'b/outage', 'c/missing'],
+    accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [] }, issueWindow('2026-12-18'), 1,
+    async url => {
+      const repo = new URL(url).pathname.split('/')[3];
+      const count = (calls.get(repo) ?? 0) + 1;
+      calls.set(repo, count);
+      if (repo === 'missing') throw new SourceHttpError(404, url);
+      if (repo === 'outage') throw new SourceHttpError(503, url);
+      if (count === 1) throw new DOMException('timeout', 'TimeoutError');
+      return '[]';
+    });
+  for (const ms of [500, 1000]) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(ms);
+  }
+  const result = await capture;
+  assert.deepEqual(Object.fromEntries(calls), { timeout: 2, outage: 3, missing: 1 });
+  assert.equal(result.metrics.retries['api.github.com'], 3);
+  assert.deepEqual(result.coverage.filter(x => x.status === 'failed').map(x => x.scope).sort(), ['b/outage', 'c/missing']);
+});
+
+test('daily publication checks current PR permissions without blocking release references', () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const window = issueWindow('2026-12-18');
+    const scope = 'llvm/llvm-project';
+    const pr: SourceRecord = { source: 'github-pr', scope, externalId: scope + '#10', revisionKey: '1',
+      url: 'https://github.com/LLVM/llvm-project/pull/10', published: { precision: 'instant', utc: window.from },
+      submitted: null, payload: { title: 'Add MLIR GPU lowering support' } };
+    const release = { ...pr, source: 'github-release', externalId: scope + '@v2', url: 'https://github.com/' + scope + '/releases/tag/v2' };
+    const manifest = createDailyManifest(window, { coverage: [], records: [pr, release] });
+    const alias = (source: string) => manifest.collection.records.find(r => r.record.source === source)!.alias;
+    const entry = { primary: alias('github-pr'), eventKind: 'technical_update', topicId: 'compiler',
+      title: '新增 GPU 编译路径', reasonToRead: '新增编译路径', summary: { digest: '新增图 lowering。' } };
+    const assessment = { schemaVersion: 2, manifestHash: manifest.manifestHash, entries: [entry] };
+    db.prepare('UPDATE tracked_repository SET track_pull_requests = 0 WHERE repository = ?').run(scope);
+    assert.throws(() => publishDaily(db, manifest, assessment), /Release \+ PR/);
+    assert.equal(db.prepare('SELECT count(*) n FROM daily_report_item').get()!.n, 0);
+    assert.equal(publishDaily(db, manifest, { ...assessment, entries: [{ ...entry, eventKind: 'release',
+      primary: alias('github-release'), references: [alias('github-pr')] }] }).linked, 1);
+    db.prepare('UPDATE tracked_repository SET track_pull_requests = 1, enabled = 0 WHERE repository = ?').run(scope);
+    assert.throws(() => publishDaily(db, manifest, assessment), /Release \+ PR/);
+    db.prepare('UPDATE tracked_repository SET enabled = 1 WHERE repository = ?').run(scope);
+    const next = createDailyManifest(window, { coverage: [], records: [pr] });
+    assert.equal(publishDaily(db, next, { ...assessment, manifestHash: next.manifestHash }).linked, 1);
+  } finally { db.close(); }
+});
+
 test('daily collection checks announced tags without a release sweep and preserves PRs after rate limits', async () => {
   const window = issueWindow('2026-11-24');
   const repo = 'example/compiler';
@@ -799,7 +887,7 @@ test('daily collection checks announced tags without a release sweep and preserv
       body: 'https://github.com/' + repo + '/pull/71' });
     const query = new URL(url);
     assert.match(query.searchParams.get('q')!, /merged:2026-11-23T01:00:00\+00:00/);
-    if (query.searchParams.get('page') === '2') throw new SourceHttpError(429, url, '60');
+    if (query.searchParams.get('page') === '2') throw new SourceHttpError(429, url, '7200');
     return JSON.stringify({ total_count: 101, items: [{ title: 'Introduce GPU graph lowering', user: { login: 'example' },
       html_url: 'https://github.com/' + repo + '/pull/71', pull_request: { merged_at: window.from } }] });
   });
@@ -819,14 +907,17 @@ test('daily collection checks announced tags without a release sweep and preserv
   assert.equal(review.eventGroups[0].length, 2);
 });
 
-test('GitHub collects a third page of merged PRs and the short index covers both repositories', async () => {
+test('GitHub retries just the missing third page in the background and delivers it to the next issue', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-05T05:41:00Z') });
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const state = recoveryState(db);
   const window = issueWindow('2026-12-05');
   const repo = 'llvm/llvm-project';
   const pages: number[] = [];
   let quotaExceeded = false;
-  const captured = await scanDaily({
-    repositories: [repo, 'example/runtime'], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [],
-  }, window, 1, async url => {
+  const input = { repositories: [repo, 'example/runtime'], accounts: [], mirrors: [], categories: [], paperAuthors: [], feeds: [] };
+  const transport = async (url: string) => {
     const { searchParams } = new URL(url);
     const page = Number(searchParams.get('page'));
     assert.match(searchParams.get('q')!, /2026-12-05T04:59:59\+00:00$/);
@@ -845,13 +936,21 @@ test('GitHub collects a third page of merged PRs and the short index covers both
       pull_request: { merged_at: window.from },
     }));
     return JSON.stringify({ total_count: total, incomplete_results: false, items });
-  });
+  };
+  const captured = await scanDaily(input, window, 1, transport, state);
+  finishCollection(db, window.issue, input, captured, state);
+  assert.deepEqual(pages, [1, 2, 3]);
+  assert.equal(captured.records.length, 201);
+  assert(captured.coverage.some(row => row.status === 'partial'));
+  t.mock.timers.tick(61_000);
+  await retryDue(db, () => input, transport);
   assert.deepEqual(pages, [1, 2, 3, 3]);
-  assert.equal(captured.records.length, 202);
-  assert(captured.coverage.every(row => row.status === 'complete'));
+  const next: typeof captured = { records: [], coverage: [], metrics: captured.metrics };
+  finishCollection(db, '2026-12-06', input, next, recoveryState(db));
+  assert.deepEqual(next.records.map(r => r.externalId), ['llvm/llvm-project#201']);
   const source = reviewDaily(createDailyManifest(window, captured), 2).sources['github-pr'];
   assert.deepEqual(new Set(source.candidates.map(row => row.scope)), new Set([repo, 'example/runtime']));
-  assert.equal(source.scopes?.find(row => row.scope === repo)?.total, 201);
+  assert.equal(source.scopes?.find(row => row.scope === repo)?.total, 200);
 });
 
 test('an inaccessible repository omitted by GitHub grouped search is reported as a coverage gap', async () => {
@@ -1618,6 +1717,8 @@ test('a configured LLM creates an assessment for the existing publishing pipelin
   const db = openDatabase(':memory:');
   try {
     seedDatabase(db);
+    db.exec(`INSERT INTO tracked_repository(repository, project, category, enabled, track_pull_requests)
+      VALUES ('example/compiler', 'Example Compiler', 'compiler', 1, 1)`);
     const window = issueWindow('2026-11-24');
     const source: SourceRecord = { source: 'github-pr', scope: 'example/compiler', externalId: 'example/compiler#71', revisionKey: '1',
       url: 'https://github.com/example/compiler/pull/71', submitted: null, published: { precision: 'instant', utc: window.from },

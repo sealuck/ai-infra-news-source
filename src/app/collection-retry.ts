@@ -1,0 +1,196 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { issueWindow } from '../core/time.js';
+import { xReplyParent } from '../core/x-post.js';
+import { transaction } from '../db/connection.js';
+import { scanDaily, type Sources } from '../collectors/daily.js';
+import type { Recovery, Interrupted } from '../collectors/daily-requests.js';
+import { readHtml } from '../collectors/arxiv.js';
+import { recordId, type SourceRecord } from './publication.js';
+
+const minute = 60_000;
+type Batch = Awaited<ReturnType<typeof scanDaily>>;
+type Job = { issue: string; source: string; scope: string; attempts: number; checkpoint: Uint8Array };
+type Checkpoint = { pages: Interrupted['pages']; seeds?: SourceRecord[] };
+
+export function recoveryState(db: DatabaseSync): Recovery {
+  const rows = db.prepare('SELECT quota, until_ms FROM collection_cooldown WHERE until_ms > ?').all(Date.now());
+  return { cooldowns: new Map(rows.map(row => [String(row.quota), Number(row.until_ms)])), pending: [] };
+}
+
+function replySeeds(records: SourceRecord[], scope: string) {
+  return records.filter(r => {
+    if (r.source !== 'x') return false;
+    const parent = xReplyParent(r.payload);
+    return (r.scope + '/status/' + r.externalId).toLowerCase() === scope.toLowerCase()
+      || (parent && (parent.author + '/status/' + parent.id).toLowerCase() === scope.toLowerCase());
+  });
+}
+
+function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, job?: Job) {
+  db.prepare('DELETE FROM collection_cooldown WHERE until_ms <= ?').run(Date.now());
+  const cool = db.prepare('INSERT INTO collection_cooldown VALUES (?, ?) ON CONFLICT(quota) DO UPDATE SET until_ms=max(until_ms,excluded.until_ms)');
+  for (const [key, until] of state.cooldowns) if (until > Date.now()) cool.run(key, until);
+  const put = db.prepare(`INSERT INTO collection_retry(issue, source, scope, due, attempts, checkpoint) VALUES(?,?,?,?,?,?)
+    ON CONFLICT(issue,source,scope) DO UPDATE SET due=max(due,excluded.due),
+    attempts=max(attempts,excluded.attempts), checkpoint=excluded.checkpoint`);
+  for (const task of state.pending) {
+    const attempts = job && task.source === job.source && task.scope === job.scope ? job.attempts + 1 : 0;
+    const due = Math.max(task.due, Date.now() + minute * Math.min(60, 2 ** attempts));
+    const seeds = task.source === 'papers' ? state.seeds ?? batch.records.filter(r => r.source !== 'arxiv')
+      : task.source === 'x-reply-context' ? replySeeds(batch.records, task.scope) : undefined;
+    const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds }), { level: 1 });
+    put.run(issue, task.source, task.scope, due, attempts, checkpoint);
+  }
+  if (!job && !state.pending.length) return;
+  const seen = db.prepare('INSERT OR IGNORE INTO collection_retry_seen VALUES (?,?)');
+  const found = db.prepare('INSERT OR IGNORE INTO collection_supplement VALUES (?,?,?)');
+  const linked = db.prepare('SELECT 1 FROM revision_evidence WHERE source_record_id=? LIMIT 1');
+  for (const record of batch.records) {
+    const alias = recordId(record);
+    const fresh = seen.run(issue, alias).changes;
+    if (!job || (!fresh && !state.replies?.length) || linked.get(alias)) continue;
+    if (state.pending.some(t => t.source === 'x-reply-context' && replySeeds([record], t.scope).length)) continue;
+    found.run(alias, issue, JSON.stringify(record));
+  }
+  db.prepare('DELETE FROM collection_retry_seen WHERE issue=? AND NOT EXISTS (SELECT 1 FROM collection_retry WHERE issue=?)').run(issue, issue);
+}
+
+function includes(values: string[] | undefined, value: string) {
+  return values?.some(item => item.toLowerCase() === value.toLowerCase());
+}
+
+// Rebuild only the interrupted scope, using settings read at retry time.
+// In particular, never re-enable a removed repo or a disabled PR search.
+function select(job: Job, current: Sources, state: Recovery, checkpoint: Checkpoint) {
+  const { source, scope } = job;
+  const input: Sources = { accounts: [], mirrors: [], repositories: [], feeds: [], categories: [], paperAuthors: [] };
+  switch (source) {
+    case 'github-release':
+      if (!includes(current.releaseRepositories, scope)) return;
+      input.releaseRepositories = [scope];
+      break;
+    case 'github-pr':
+      input.repositories = scope.split(',').filter(repo => includes(current.repositories, repo));
+      if (!input.repositories.length) return;
+      break;
+    case 'github-release-tag': {
+      const [repo, tag] = scope.split('@');
+      if (!tag || !includes(current.releaseRepositories, repo)) return;
+      input.releaseUrls = ['https://github.com/' + repo + '/releases/tag/' + tag];
+      break;
+    }
+    case 'gitcode-release':
+    case 'gitcode-pr': {
+      const repo = current.gitcodeRepositories?.find(r => r.repository.toLowerCase() === scope);
+      const pr = source === 'gitcode-pr';
+      if (!repo || (pr && !repo.trackPullRequests)) return;
+      input.gitcodeRepositories = [{ repository: repo.repository, trackPullRequests: pr }];
+      state.onlyGitcodePR = pr;
+      break;
+    }
+    case 'x':
+      if (!includes(current.accounts, scope)) return;
+      input.accounts = [scope];
+      input.mirrors = current.mirrors;
+      break;
+    case 'x-reply-context':
+      state.replies = checkpoint.seeds?.filter(r => includes(current.accounts, r.scope));
+      if (!state.replies?.length) return;
+      break;
+    case 'official-feed':
+      input.feeds = current.feeds.filter(feed => feed.name === scope);
+      if (!input.feeds.length) return;
+      break;
+    case 'papers':
+      input.paperTracking = current.paperTracking;
+      input.paperCategories = current.paperCategories;
+      input.categories = current.categories;
+      input.paperAuthors = current.paperAuthors;
+      state.seeds = checkpoint.seeds;
+      break;
+    default: return;
+  }
+  return input;
+}
+
+function stillEnabled(r: SourceRecord, current: Sources) {
+  if (r.source === 'github-pr') return includes(current.repositories, r.scope);
+  if (r.source === 'github-release') return includes(current.releaseRepositories, r.scope);
+  if (r.source.startsWith('gitcode-')) return current.gitcodeRepositories?.some(repo =>
+    repo.repository.toLowerCase() === r.scope.toLowerCase() && (r.source !== 'gitcode-pr' || repo.trackPullRequests));
+  if (r.source === 'official-feed') return current.feeds.some(feed => feed.name === r.scope);
+  if (r.source === 'x') return includes(current.accounts, r.scope);
+  return r.source === 'arxiv';
+}
+
+export function retryNotice(db: DatabaseSync) {
+  const rows = db.prepare('SELECT source, count(*) n, min(max(due,lease_until)) at_ms FROM collection_retry GROUP BY source').all();
+  if (!rows.length) return '';
+  const names: Record<string,string> = { papers: '论文检索', 'official-feed': '官方博客', x: 'X', 'x-reply-context': 'X 原帖',
+    'github-release': 'GitHub Release', 'github-pr': 'GitHub PR', 'github-release-tag': 'GitHub 版本',
+    'gitcode-release': 'GitCode Release', 'gitcode-pr': 'GitCode PR' };
+  const labels = rows.map(row => (names[String(row.source)] ?? row.source) + ' ' + row.n + ' 项').join('、');
+  const due = Math.min(...rows.map(row => Number(row.at_ms)));
+  const when = due <= Date.now() ? '即将' : '预计北京时间 ' + new Date(due + 8 * 3600_000).toISOString().slice(5,16).replace('T',' ') + ' ';
+  return labels + '未采全，' + when + '自动重试。补回的内容将在后续日报中筛选。';
+}
+
+export function finishCollection(db: DatabaseSync, issue: string, current: Sources, batch: Batch, state: Recovery, includeSupplements = true) {
+  transaction(db, () => save(db, issue, state, batch));
+  if (!includeSupplements) return retryNotice(db);
+  const seen = new Set(batch.records.map(recordId));
+  const rows = db.prepare(`SELECT alias, issue, record_json FROM collection_supplement WHERE issue < ?
+    AND NOT EXISTS (SELECT 1 FROM revision_evidence WHERE source_record_id=alias) ORDER BY issue,alias`).all(issue);
+  const extras = rows.map(row => JSON.parse(String(row.record_json)) as SourceRecord);
+  const parents = new Set(extras.filter(r => r.source === 'x' && includes(current.accounts, r.scope))
+    .map(r => xReplyParent(r.payload)?.id));
+  for (const record of extras) {
+    if (seen.has(recordId(record))) continue;
+    if (stillEnabled(record, current) || (record.source === 'x' && parents.has(record.externalId))) batch.records.push(record);
+  }
+  const count = batch.records.filter(r => !seen.has(recordId(r))).length;
+  if (count > 0) batch.coverage.push({ source: 'supplement', scope: issue, status: 'complete', cursor: null, error: null,
+    note: '前期补采获得 ' + count + ' 条候选，按原始发布时间评审。' });
+  return retryNotice(db);
+}
+
+// Consume only evidence that actually reached a completed editorial decision.
+// A failed publish, a preview or a second worker cannot lose pending records.
+export function acknowledgeSupplements(db: DatabaseSync, issue: string, aliases: string[]) {
+  db.prepare('DELETE FROM collection_supplement WHERE issue < ? AND alias IN (SELECT value FROM json_each(?))')
+    .run(issue, JSON.stringify(aliases));
+}
+
+export async function retryDue(db: DatabaseSync, sources: () => Sources, transport = readHtml, signal?: AbortSignal) {
+  const now = Date.now();
+  if (!db.prepare('SELECT 1 FROM collection_retry WHERE due<=? AND lease_until<=? LIMIT 1').get(now, now)) return;
+  const lease = now + 5 * minute;
+  const jobs = transaction(db, () => db.prepare(`UPDATE collection_retry SET lease_until=? WHERE rowid IN
+    (SELECT rowid FROM collection_retry WHERE due<=? AND lease_until<=? ORDER BY due LIMIT 4)
+    RETURNING *`).all(lease, now, now) as unknown as Job[]);
+  if (!jobs.length) return;
+  const settings = sources();
+  const { cooldowns } = recoveryState(db);
+  await Promise.allSettled(jobs.map(async job => {
+    const key = [job.issue, job.source, job.scope, lease] as const;
+    try {
+      const checkpoint = JSON.parse(inflateSync(job.checkpoint).toString()) as Checkpoint;
+      const state: Recovery = { cooldowns, pending: [], pages: checkpoint.pages, signal };
+      const input = select(job, settings, state, checkpoint);
+      const batch = input && await scanDaily(input, issueWindow(job.issue), 50, transport, state);
+      if (signal?.aborted) throw signal.reason;
+      transaction(db, () => {
+        const removed = db.prepare('DELETE FROM collection_retry WHERE issue=? AND source=? AND scope=? AND lease_until=?').run(...key);
+        if (!removed.changes) return;
+        if (batch) save(db, job.issue, state, batch, job);
+        else db.prepare('DELETE FROM collection_retry_seen WHERE issue=? AND NOT EXISTS (SELECT 1 FROM collection_retry WHERE issue=?)')
+          .run(job.issue, job.issue);
+      });
+    } catch (error) {
+      db.prepare('UPDATE collection_retry SET lease_until=0, due=? WHERE issue=? AND source=? AND scope=? AND lease_until=?')
+        .run(Date.now() + (signal?.aborted ? 0 : 5 * minute), ...key);
+      if (!signal?.aborted) console.warn('自动补采失败，稍后重试', job.source, job.issue);
+    }
+  }));
+}

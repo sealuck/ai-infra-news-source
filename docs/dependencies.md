@@ -13,6 +13,7 @@
 | `@earendil-works/pi-ai` | 1.8.0 | 模型适配和兼容 API 的工具调用 | 已打包 |
 | `katex` | 0.19.1 | 论文详情页与资讯助手的公式渲染 | 已打包 |
 | `markdown-it` | 15.0.3 | 资讯助手的 Markdown 回复渲染 | 已打包 |
+| `unpdf` | 3.1.0 | 用内置的 PDF.js 提取论文首页文字，无需安装 Python 或系统 PDF 工具 | 随运行依赖安装 |
 | `typescript` | 5.9.3 | 编译源码和测试 | 仅构建 |
 | `@types/node` | 24.10.1 | 源码的 Node.js 类型检查。部分运行时 SDK 的依赖树也会带同一份类型包 | 无需手动安装 |
 | `@stablelib/ed25519` | 2.1.1 | `standardwebhooks` 使用的传递依赖，项目在锁文件中覆盖版本 | 由依赖树安装 |

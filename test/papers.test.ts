@@ -16,6 +16,10 @@ import { hash } from '../src/core/json.js';
 import { paperCareer } from '../src/collectors/paper-career.js';
 import { applyPaperRepairs, pendingPaperRepairs } from '../src/app/paper-repair.js';
 import { screenNews } from '../src/app/news-policy.js';
+import { assessDailyWithLlm, llmSettings, reviewPaperContributions } from '../src/app/llm-assessment.js';
+import { dailyPaperMatch } from '../src/app/paper-interests.js';
+import { hostedReviewBatch, numberedReviewBatch, paperReviewCatalog, paperReviewContext, reviewDirectionIndex } from '../src/app/paper-review.js';
+import { recordSection } from '../src/app/publication.js';
 import { importDigests } from '../src/app/import-digests.js';
 import { listItems } from '../src/app/queries.js';
 import { decide } from '../src/app/review.js';
@@ -1083,6 +1087,277 @@ test('a verification toolchain component does not make RTL equivalence a compile
     abstract: 'The Yosys-based compiler preserves module hierarchy and optimizes RTL transformations.' }).topics.includes('compiler'));
 });
 
+
+test('daily review rescues keyword matches without waiving explicit scope, exclusions or context', () => {
+  const policy = structuredClone(loadPaperInterests());
+  policy.topics = [{ id: 'compiler', enabled: true, terms: ['compiling'], requiresAny: ['Triton'] }];
+  const input = { title: 'Compiling Triton and PyTorch for a Configurable Open GPU',
+    abstract: 'We present a compilation framework for Vortex.' };
+  assert(!matchPaperInterest(input, policy).eligible);
+  assert(dailyPaperMatch(input, policy).requiresReview);
+  const across = { title: 'Compiling models', abstract: 'We use Triton.' };
+  assert(!matchPaperInterest(across, policy).eligible);
+  const match = dailyPaperMatch(across, policy);
+  assert(match.requiresReview);
+  assert.deepEqual(match.crossSentence, [{ topic: 'compiler', keywords: ['compiling'], context: ['Triton'] }]);
+  assert(!dailyPaperMatch({ ...across, abstract: 'We use another tool.' }, policy).eligible);
+  policy.excludeTerms = ['PyTorch'];
+  assert(!dailyPaperMatch(input, policy).eligible);
+  policy.excludeTerms = [];
+  policy.topics[0].enabled = false;
+  assert(!dailyPaperMatch(input, policy).eligible);
+  assert(!dailyPaperMatch(across, policy).eligible);
+});
+
+test('cross-sentence matches stay within an active group and never bypass ordinary scope', () => {
+  const policy = structuredClone(loadPaperInterests());
+  policy.topics = [
+    { id: 'runtime/serving', enabled: true, terms: ['prefix caching'], requiresAny: ['GPU', 'TPU'] },
+    { id: 'runtime/serving/other', enabled: true, terms: ['retrieval'], requiresAny: ['inference'] },
+  ];
+  const input = { title: 'Serving', abstract: 'We improve prefix caching. This reduces inference time.' };
+  assert(!dailyPaperMatch(input, policy).eligible);
+  input.abstract += ' Our TPU implementation is faster.';
+  assert(!matchPaperInterest(input, policy).eligible);
+  const rescued = dailyPaperMatch(input, policy);
+  assert(rescued.requiresReview);
+  assert.deepEqual(rescued.crossSentence, [{ topic: 'runtime/serving', keywords: ['prefix caching'], context: ['TPU'] }]);
+  const strict = dailyPaperMatch({ ...input, title: 'GPU prefix caching' }, policy);
+  assert(strict.eligible && !strict.requiresReview);
+  policy.excludeTerms = ['Serving'];
+  assert(!dailyPaperMatch(input, policy).eligible);
+  policy.excludeTerms = [];
+  policy.topics[0].artifact = 'accelerator-kernel';
+  assert(!dailyPaperMatch(input, policy).eligible);
+});
+
+test('review directions use matching active rules and only earlier independent archived papers', () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const primary = record('2611.11000', 'Earlier Tensor Compiler', 'A compilation framework.');
+    importDigests(db, { schemaVersion: 1, id: 'review-context', source: 'test', entries: [{
+      eventId: 'arxiv:' + primary.externalId, eventKind: 'paper', revisionKey: primary.revisionKey,
+      topicId: 'compiler', title: '归档名称', reasonToRead: 'test', targets: [], summary: { digest: '不提供笔记' },
+      primary, references: [], reports: [{ issue: '2026-11-24', section: 'new' }],
+    }] });
+    const [item] = listItems(db, 'pending');
+    decide(db, { itemId: item.id, action: 'archive', expectedVersion: item.state_version, requestId: 'archive-context' });
+    const policy = structuredClone(loadPaperInterests(db));
+    const rule = policy.topics.find(r => r.id === 'compiler')!;
+    rule.terms = ['translation'];
+    const review = { title: 'A New Paper', abstract: 'We present translation.', topics: [rule.id], terms: rule.terms, alias: 'test' };
+    const future = '2099-01-01T00:00:00Z';
+    const context = paperReviewContext(db, policy, [review], future);
+    assert.equal(context.length, 1);
+    assert.deepEqual(context[0].rules.map(r => r.keywords), [['translation']]);
+    assert.deepEqual(context[0].archivedExamples, [primary.payload.title]);
+    assert(!JSON.stringify(context).includes('不提供笔记'));
+    assert.deepEqual(paperReviewContext(db, policy, [review], '2000-01-01T00:00:00Z')[0].archivedExamples, []);
+    assert.deepEqual(paperReviewContext(db, policy, [{ ...review, title: String(primary.payload.title) }], future)[0].archivedExamples, []);
+    rule.enabled = false;
+    assert.deepEqual(paperReviewContext(db, policy, [review], future), []);
+  } finally { db.close(); }
+});
+
+test('review sentence numbers resolve only within the cited paper', () => {
+  const input = { title: 'First title', abstract: 'First sentence. Second sentence!', alias: 'test', topics: [], terms: [] };
+  const { decode } = numberedReviewBatch([input]);
+  const d = { alias: 'p1', verdict: 'direct', reason: '直接贡献。', quoteIndex: 2 };
+  assert.equal(decode([d]).get('test')!.quote, 'Second sentence!');
+  assert.equal(decode([{ ...d, quoteIndex: 0 }]).get('test')!.quote, input.title);
+  assert.throws(() => decode([{ ...d, quoteIndex: 3 }]), /引文编号/);
+  assert.throws(() => decode([{ ...d, alias: 'p2' }]), /未知/);
+  assert.throws(() => decode([d, d]), /重复/);
+});
+
+test('hosted review retains matching custom vocabulary without disclosing local examples or group names', () => {
+  const id = 'private-rule';
+  const match = { topic: id, keywords: ['prefix caching'], context: ['TPU'] };
+  const paper = { alias: 'a', title: 'Prefix caching', abstract: 'We optimize TPU serving.',
+    topics: [id], terms: match.keywords, crossSentence: [match] };
+  const result = hostedReviewBatch([paper], [{ direction: 'private-title', projects: ['private-project'],
+    archivedExamples: ['private-paper'], relatedDirections: ['private-child'],
+    rules: [{ id, keywords: [...match.keywords, 'private-term'], context: [...match.context, 'private-context'], artifact: undefined }] }]);
+  assert(!JSON.stringify(result).includes('private'));
+  const [rule] = result.directions[0].rules;
+  assert.deepEqual(rule.keywords, match.keywords);
+  assert.deepEqual(rule.context, match.context);
+  assert.equal(result.papers[0].topics[0], rule.id);
+  assert.equal(result.papers[0].crossSentence![0].topic, rule.id);
+  assert.equal(paper.topics[0], id);
+});
+
+test('one request checks other enabled directions, recovers the chosen topic and binds it to evidence', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    seedDatabase(db);
+    const policy = structuredClone(loadPaperInterests(db));
+    policy.topics.find(r => r.id === 'compiler/graph')!.enabled = false;
+    const catalog = paperReviewCatalog(db, policy);
+    const paper = { alias: 'abc', title: 'Benchmarking AI-generated operator kernels',
+      abstract: 'The tests cover sparse attention. Our GPU benchmark verifies speed and accuracy.',
+      topics: ['runtime/serving'], terms: ['sparse attention'] };
+    const options = llmSettings({ AI_NEWS_LLM_MODEL: 'mock', AI_NEWS_LLM_BASE_URL: 'https://example.test' });
+    let calls = 0;
+    const result = await reviewPaperContributions([paper], options, async (_url, init) => {
+      calls++;
+      const payload = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+      assert.equal(payload.directions.length, 1);
+      const dirs = payload.enabledDirections as ReturnType<typeof reviewDirectionIndex>;
+      assert(!dirs.some(d => d.id === 'compiler/graph'));
+      assert.match(dirs.find(d => d.id === 'compiler/agent-tuning')!.scope!, /评测/);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ paperReviews: [{
+        alias: 'p1', quoteIndex: 0, reason: '算子评测是主要贡献。', choice: 'compiler/agent-tuning',
+      }] }) } }] });
+    }, paperReviewContext(db, policy, [paper], window.until), catalog);
+    assert.equal(calls, 1);
+    assert.equal(result.get(paper.alias)?.topicId, 'compiler/agent-tuning');
+    assert.equal(result.get(paper.alias)?.quote, paper.title);
+    const { decode } = numberedReviewBatch([paper], catalog);
+    const response = { alias: 'p1', reason: '未发现系统贡献。', quoteIndex: 1 };
+    for (const choice of ['compiler/graph', 'invented', undefined]) {
+      assert.throws(() => decode([{ ...response, choice }]), /有效的论文方向/);
+    }
+    assert.equal(decode([{ ...response, choice: 'background' }]).get(paper.alias)?.verdict, 'background');
+    assert.equal(decode([{ ...response, choice: 'unrelated' }]).get(paper.alias)?.topicId, undefined);
+  } finally { db.close(); }
+});
+
+test('hosted alternate directions preserve private group aliases and enforce required artifacts', async () => {
+  const policy = structuredClone(loadPaperInterests());
+  const id = 'private-topic';
+  policy.topics.push({ id, enabled: true, terms: ['GPU', 'private-term'], artifact: 'accelerator-kernel' });
+  const catalog = paperReviewCatalog(undefined, policy);
+  const paper = { alias: 'abc', title: 'GPU kernel optimization', abstract: 'GPU scheduling.',
+    topics: ['runtime/serving'], terms: ['scheduling'] };
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'mock', AI_NEWS_LLM_BASE_URL: 'https://example.test' });
+  const result = await reviewPaperContributions([paper], options, async (_url, init) => {
+    assert(!String(init?.body).includes('private-'));
+    const payload = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    const other = payload.enabledDirections.at(-1);
+    assert.deepEqual(other.groups[0].keywords, ['GPU']);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ paperReviews: [{
+      alias: 'p1', quoteIndex: 0, reason: '改进加速器算子。', choice: other.id,
+    }] }) } }] });
+  }, [], catalog);
+  assert.equal(result.get(paper.alias)?.topicId, id);
+  const { decode } = numberedReviewBatch([{ ...paper, title: 'CPU scheduling' }], catalog);
+  assert.throws(() => decode([{ alias: 'p1', quoteIndex: 0, reason: '证据不足。', choice: id }]), /加速器算子证据/);
+});
+
+test('cross-sentence RSS hits need positive review to make it through to the published inbox', async () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.authors.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  const id = '2611.11001v1', title = 'Speculative decoding with linear attention';
+  const abstract = 'We present a fast state recovery method. It avoids redundant GPU work.';
+  const rss = '<rss><channel><pubDate>' + window.until + '</pubDate><item><guid>oai:arXiv.org:' + id
+    + '</guid><title>' + title + '</title><arxiv:announce_type>new</arxiv:announce_type><description>Abstract: '
+    + abstract + '</description></item></channel></rss>';
+  const found = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async url =>
+    url.includes('rss.arxiv.org') ? rss : atomFeed([atomEntry(id, { title, abstract })]));
+  assert.equal(found.records.length, 1);
+  const manifest = createDailyManifest(window, found);
+  const audit = reviewDaily(manifest, 1);
+  const [paper] = audit.paperReviewQueue;
+  assert.deepEqual(paper.crossSentence, [{ topic: 'runtime/serving', keywords: ['speculative decoding'], context: ['GPU'] }]);
+  const result = { alias: paper.alias, quote: abstract, reason: '通过恢复状态加速推测解码。', verdict: 'direct' };
+  const assessment = { schemaVersion: 1, manifestHash: manifest.manifestHash, entries: [{
+    primary: paper.alias, eventKind: 'paper', topicId: 'runtime/serving', title: '线性注意力下的推测解码',
+    reasonToRead: '介绍推理优化', summary: { digest: '改进状态恢复，减少重复计算。' },
+  }] };
+  const db = openDatabase(':memory:');
+  try {
+    assert.throws(() => prepareDailyPublication(db, manifest, { ...assessment, paperReviews: [] }), /尚未逐篇复核/);
+    assert.throws(() => prepareDailyPublication(db, manifest, { ...assessment,
+      paperReviews: [{ ...result, verdict: 'background' }] }), /positive contribution/);
+    const changed = { ...result, topicId: 'compiler/scheduling' };
+    assert.throws(() => prepareDailyPublication(db, manifest, { ...assessment, paperReviews: [changed] }), /发布方向/);
+    const entries = assessment.entries.map(entry => ({ ...entry, topicId: changed.topicId }));
+    assert.equal(publishDaily(db, manifest, { ...assessment, entries, paperReviews: [changed] }).created, 1);
+    assert.deepEqual(listItems(db, 'current').map(row => row.event_id), ['arxiv:2611.11001']);
+  } finally { db.close(); }
+});
+
+test('a delayed new RSS v1 at cutoff retains its submission and requires an exact model review to publish', async () => {
+  const interests = structuredClone(loadPaperInterests());
+  interests.channels.authors.enabled = false;
+  interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  const title = 'Tailor: Compiling Triton and PyTorch for a Configurable Open GPU';
+  const abstract = 'We present a compilation framework for Vortex.';
+  const types = ['new', 'cross', 'replace', 'new', 'new'];
+  const ids = ['2610.12345v1', '2610.12346v1', '2610.12347v2', '2610.12348v2', '2611.12349v1'];
+  const rss = '<rss><channel><pubDate>' + window.until + '</pubDate>' + ids.map((id, j) =>
+    '<item><guid>oai:arXiv.org:' + id + '</guid><title>' + title + '</title><arxiv:announce_type>' + types[j]
+      + '</arxiv:announce_type><description>Abstract: ' + abstract + '</description></item>').join('') + '</channel></rss>';
+  const old = '2026-10-10T00:00:00.000Z';
+  const found = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async url =>
+    url.includes('rss.arxiv.org') ? rss : atomFeed(ids.map((id, j) => atomEntry(id, { title, abstract,
+      published: j === 4 ? window.until : old, updated: '2026-10-25T00:00:00.000Z' }))));
+  assert.deepEqual(found.records.map(r => r.externalId), ['2610.12345']);
+  const paper = found.records[0];
+  assert.deepEqual(paper.submitted, { precision: 'instant', utc: old });
+  assert.deepEqual(paper.published, { precision: 'instant', utc: window.until });
+  assert.equal(recordSection(paper, window), 'new');
+  assert.equal(recordSection(paper, issueWindow('2026-11-25')), 'recent');
+  assert.equal(recordSection({ ...paper, source: 'web' }, window), 'future');
+  const manifest = createDailyManifest(window, found);
+  const audit = reviewDaily(manifest, 1);
+  const [{ alias }] = audit.paperReviewQueue;
+  const selection = { primary: alias, eventKind: 'paper', topicId: 'compiler', title: '面向开放 GPU 的编译框架',
+    reasonToRead: '介绍跨平台编译', summary: { digest: '编译框架适配开放 GPU。' } };
+  const assessment = { schemaVersion: 1, manifestHash: manifest.manifestHash, entries: [selection] };
+  const result = { alias, quote: abstract, reason: '编译框架适配新的 GPU。', verdict: 'direct' };
+  const db = openDatabase(':memory:');
+  try {
+    const check = (paperReviews: unknown[]) => prepareDailyPublication(db, manifest, { ...assessment, paperReviews });
+    assert.throws(() => check([]), /尚未逐篇复核/);
+    assert.throws(() => check([result, result]), /重复/);
+    assert.throws(() => check([{ ...result, quote: 'unverified evidence' }]), /逐字/);
+    assert.throws(() => check([{ ...result, verdict: 'background' }]), /positive contribution/);
+    assert.equal(check([result])[0].reports[0].section, 'new');
+    assert.equal(publishDaily(db, manifest, { ...assessment, paperReviews: [result] }).created, 1);
+    assert.equal(publishDaily(db, manifest, { ...assessment, paperReviews: [result] }).created, 0);
+    for (const publicEditions of [false, true]) {
+      const inbox = listItems(db, 'current', { publicEditions });
+      assert.deepEqual(inbox.map(row => row.event_id), ['arxiv:2610.12345']);
+      assert.equal(inbox[0].report_section, 'new');
+    }
+  } finally { db.close(); }
+});
+
+test('model review uses whole abstracts, retries an invalid batch and removes incidental hits before editing', async () => {
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'mock', AI_NEWS_LLM_BASE_URL: 'http://localhost:8080',
+    AI_NEWS_LLM_MAX_CANDIDATES: '1' });
+  const abstract = 'Integer inference and proof compilers implement requantization. ' + 'More data. '.repeat(160) + 'We give an exact test.';
+  const first = record('2611.11201', 'Bit-Exact INT8 Requantization', abstract);
+  const second = record('2611.11202', 'Recording compilation results', 'We report energy use.');
+  const manifest = createDailyManifest(window, { records: [first, second], coverage: [] });
+  const queue = reviewDaily(manifest, 1).paperReviewQueue;
+  assert.equal(queue.length, 2);
+  const respond = (paperReviews: unknown[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ paperReviews }) } }] });
+  const requests: string[] = [];
+  const db = openDatabase(':memory:');
+  try {
+    const result = await assessDailyWithLlm(db, manifest, options, async (_url, init) => {
+      const request = JSON.parse(String(init?.body));
+      const { papers: [paper], directions } = JSON.parse(request.messages[1].content);
+      assert(directions.some((d: { rules: { id: string }[] }) => d.rules.some(r => r.id === 'compiler')));
+      requests.push(paper.title);
+      if (paper.title === first.payload.title) assert.equal(paper.abstract.map((s: { text: string }) => s.text).join(' '), abstract);
+      if (requests.length === 1) return respond([]);
+      return respond([{ alias: paper.alias, quoteIndex: 0, reason: '仅为测试对照。', choice: 'background' }]);
+    });
+    assert.deepEqual(requests, [queue[0].title, queue[0].title, queue[1].title]);
+    assert.equal(result.assessment.paperReviews.length, 2);
+    assert.equal(result.sent, 0);
+    assert.deepEqual(result.assessment.entries, []);
+    await assert.rejects(reviewPaperContributions(queue, options, async () => respond([])), /尚未逐篇复核/);
+  } finally { db.close(); }
+});
 
 test('RSS discovery reads metadata only for papers that pass the local interest filter', async () => {
   const interests = structuredClone(loadPaperInterests());

@@ -20,21 +20,22 @@ const isBroadCompilerTerm = (term: string) => {
   return compilerTerms.exec(text)?.[0] === text || representationTerms.exec(text)?.[0] === text;
 };
 
-function splitEvidence({ title, abstract }: PaperText) {
+function splitEvidence({ title, abstract }: PaperText, includeBackground = false) {
   const sentences = abstract.trim().replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
   const ownWork = sentences.filter(sentence => contribution.test(sentence));
   return [
     { kind: 'title', score: 10, sections: [title] },
     { kind: 'contribution', score: 8, sections: ownWork },
     { kind: 'abstract', score: 6, sections: sentences.filter(sentence => !contribution.test(sentence)
-      && (!ownWork.length || !background.test(sentence))) },
+      && (includeBackground || !ownWork.length || !background.test(sentence))) },
   ] as const;
 }
 
 // A replay tests the same objects against many different groups. Keep only
 // the sentence split, never a decision made under a previous rule.
 const evidenceByPaper = new WeakMap<PaperText, PaperText & { evidence: ReturnType<typeof splitEvidence> }>();
-export function paperTextEvidence(paper: PaperText) {
+export function paperTextEvidence(paper: PaperText, includeBackground = false) {
+  if (includeBackground) return splitEvidence(paper, true);
   const { title, abstract } = paper;
   if (!abstract) return splitEvidence(paper);
   const prior = evidenceByPaper.get(paper);

@@ -1,6 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { awardStatus } from '../app/award-updates.js';
-import { root } from '../db/connection.js';
+import { awardsPanel } from './award-insights.js';
 import { paperDirections, paperMergeSuggestions } from '../app/paper-interests.js';
 import { keywordReplayText } from '../app/paper-backtest.js';
 import { setupComparison } from '../app/keyword-comparison.js';
@@ -264,12 +263,11 @@ function topicForm(topic?: PaperTopic, draft?: URLSearchParams, saved = false, d
   const anchor = topic && direction && topic.id !== direction.id ? ' id="paper-' + esc(topic.id) + '"' : '';
   return '<form method="post" data-settings-save data-paper-topic action="/configure?tab=papers" class="settings-form"' + anchor + '>'
     + (topic ? hidden('id', topic.id) + hidden('version', draft?.get('version') ?? hash(topic))
-      : direction ? hidden('directionId', direction.id)
       : '<label>方向名称<input name="label" required maxlength="36" value="' + field('label') + '"></label>')
     + (note ? '<p class="settings-help">' + esc(note) + '</p>' : '')
     + '<div class="settings-fields"><label>关键词<textarea class="paper-terms" name="terms" required rows="2" placeholder=" ">' + field('terms', topic?.terms.join('\n')) + '</textarea></label>'
     + '<label>语境词（可选）<textarea class="paper-terms" name="requiresAny" rows="2" placeholder=" ">' + field('requiresAny', topic?.requiresAny?.join('\n')) + '</textarea></label></div>'
-    + trackingActions(topic ? '保存' : direction ? '添加关键词组' : '添加方向', { enabled: false, saved },
+    + trackingActions(topic ? '保存' : '添加方向', { enabled: false, saved },
       topic ? toggle + removeButton('删除', multiple ? '确定删除这组关键词？其他组和历史资讯会保留。'
         : '确定删除这个论文方向？历史资讯会保留。') : '') + '</form>';
 }
@@ -355,19 +353,7 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
   const newDraft = draft && !draft.has('id') ? draft : undefined;
   let content: string;
   if (awards) {
-    const status = awardStatus(root);
-    const result = tabs.get('result');
-    const message = result === 'updated' ? '奖项库已更新。' : result === 'current' ? '已是最新版本。' : result === 'saved' ? '设置已保存。' : '';
-    content = '<div class="settings-section-head"><h2>论文奖项</h2></div>'
-      + '<div class="settings-list settings-form"><strong>公共奖项库 · ' + status.count + ' 条</strong>'
-      + '<p class="settings-help">版本 ' + esc(status.version) + ' · '
-      + (status.checked ? '上次成功检查 ' + esc(new Date(status.checked).toLocaleString('zh-CN')) : '尚未检查更新') + '</p>'
-      + '<p class="settings-help">其中 ' + status.pending + ' 条尚未核实全部作者身份。更新同时同步重点机构高亮规则，保留本地补充。</p>'
-      + (message && !error ? '<p role="status">' + message + '</p>' : '')
-      + '<form method="post" action="/configure?tab=awards"><button name="action" value="update">更新奖项库</button></form>'
-      + '<form method="post" action="/configure?tab=awards" class="settings-actions">'
-      + '<label><input type="checkbox" name="auto"' + (status.auto ? ' checked' : '') + '> 每月首次启动时自动检查更新</label>'
-      + '<button class="secondary" name="action" value="auto">保存</button></form></div>';
+    content = awardsPanel(db, tabs, error ? null : tabs.get('result'));
   } else if (setup) {
     const snapshot = setupSnapshot(db);
     content = collectionSetupForm(snapshot, setupSelection(snapshot, draft), analysis, setupJob, setupDraftId,
@@ -407,12 +393,11 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
     }
   } else if (papers) {
     const directions = paperDirections(db);
-    const addition = newDraft?.get('directionId');
-    const adding = !addition && (Boolean(newDraft) || tabs.has('new'));
-    const selectedId = adding ? null : addition ?? draft?.get('id') ?? tabs.get('direction');
+    const adding = Boolean(newDraft) || tabs.has('new');
+    const selectedId = adding ? null : draft?.get('id') ?? tabs.get('direction');
     const suggestions = paperMergeSuggestions(directions);
     content = '<div class="settings-section-head"><h2>论文方向</h2></div>'
-      + '<div class="settings-tools"><p class="settings-help">每行一个英文词或短语。任一组命中即可。若填写语境词，须在同一标题或摘要句中同时命中本组的任一关键词和任一语境词。</p>'
+      + '<div class="settings-tools"><p class="settings-help">每行一个英文词或短语。任一组命中即可。填了语境词时，同组的任一关键词和任一语境词须在标题或摘要同一句中出现。日报还会复核跨句出现的组合。</p>'
       + createAction('添加论文方向', topicForm(undefined, adding ? newDraft : undefined), adding, group) + '</div>';
     if (suggestions.length) content += '<p class="settings-help">可考虑将' + suggestions.map(({ source, target }) =>
       '「' + esc(source.label) + '」与「' + esc(target.label) + '」').join('、') + '合并。现有规则仍各自生效。</p>';
@@ -422,9 +407,7 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
       const summary = [rules.length > 1 ? active.length + ' / ' + rules.length + ' 组启用' : !active.length ? '已停用' : '',
         ...(active.length ? active : rules).flatMap(rule => rule.terms).slice(0, 4)].filter(Boolean).join(' · ');
       const forms = rules.map(rule => topicForm(rule, forId(rule.id), !error && tabs.has('saved') && rule.id === selectedId, direction));
-      const add = '<details class="paper-add-rule"' + (addition === id ? ' open' : '') + '><summary>添加关键词组</summary>'
-        + topicForm(undefined, addition === id ? newDraft : undefined, false, direction) + '</details>';
-      return row(label, summary, forms.join('') + add, id === selectedId || rules.some(rule => rule.id === selectedId), 'paper-' + id);
+      return row(label, summary, forms.join(''), id === selectedId || rules.some(rule => rule.id === selectedId), 'paper-' + id);
     }).join('') + '</div>' : '<p class="settings-empty">暂无论文方向。</p>';
   } else {
     const proposals = listWatchProposals(db);

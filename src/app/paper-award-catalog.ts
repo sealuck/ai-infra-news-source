@@ -36,8 +36,8 @@ export function loadPaperAwardCatalog() {
   return effectiveAwards(root).awards;
 }
 
-export function catalogAwardAuthors() {
-  return loadPaperAwardCatalog().flatMap(record => {
+export function catalogAwardAuthors(records = loadPaperAwardCatalog()) {
+  return records.flatMap(record => {
     const { venue, year, award, title, sourceUrl, workIndex, announcedOn } = record;
     const url = publicSourceUrl(sourceUrl);
     if (!url || !workIndex || !openAlexWorkId.test(workIndex)) return [];
@@ -49,7 +49,7 @@ export function catalogAwardAuthors() {
       const index = byline.indexOf(author.name);
       const position = index >= 0 && index === byline.lastIndexOf(author.name) ? index + 1 : undefined;
       const awardInfo: PaperAwardInfo = { venue, year, name: award, position };
-      return [{ authorId: author.id, name: author.name, label, url, awardInfo, workIndex, announcedOn,
+      return [{ authorId: author.id, name: author.name, title, label, url, awardInfo, workIndex, announcedOn,
         arxivId: record.arxivId, coauthors: byline.filter(name => name !== author.name) }];
     });
   });

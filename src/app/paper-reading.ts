@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
-import { plainText, fetchPaper, readHtml } from '../collectors/arxiv.js';
+import { plainText, fetchPaper, readHtml, SourceHttpError } from '../collectors/arxiv.js';
 import { arxivAuthorText } from '../collectors/paper-author-sources.js';
 import { paperCareer } from '../collectors/paper-career.js';
+import { readPaperPdf, type PdfSignature } from '../collectors/paper-pdf.js';
+import { proposePdfAffiliations } from './pdf-byline.js';
 import { hash, parseJson } from '../core/json.js';
 import { paperMetadata } from '../core/paper.js';
 import { issueWindow } from '../core/time.js';
@@ -14,6 +16,7 @@ type PaperHtml = { byline: Byline[]; sections: { title: string; anchor: string }
 interface PaperReading {
   metadata?: { title: string; abstract: string; authors: string[]; firstDate?: string };
   html?: PaperHtml | null;
+  pdf?: PdfSignature | null;
   authorEvidence?: PaperAuthorEvidence | null;
   authorEvidencePending?: boolean;
   verification?: PaperVerification;
@@ -49,6 +52,25 @@ export function parsePaperReading(json: string) {
   const evidence = parseJson(json) as PaperReading;
   if (evidence.html) evidence.html = reconcilePaperByline(evidence.html, evidence.metadata?.authors ?? []);
   return evidence;
+}
+
+function hasAffiliations(source?: Pick<PaperHtml, 'affiliations' | 'byline'> | null) {
+  return Boolean(source?.affiliations?.length || source?.byline.some(person => person.affiliations.length));
+}
+
+// Keep HTML availability and PDF provenance separate. A PDF never supplies HTML sections.
+export function paperSignature(reading?: PaperReading) {
+  const html = reading?.html;
+  const pdf = reading?.pdf;
+  if (!pdf || hasAffiliations(html)) return { byline: html?.byline ?? [], affiliations: html?.affiliations ?? [] };
+  const byline: Byline[] = pdf.byline.map(person => {
+    const same = html?.byline.filter(p => authorNameKey(p.name) === authorNameKey(person.name));
+    return same?.length === 1 ? { ...same[0], ...person } : person;
+  });
+  for (const person of html?.byline ?? []) {
+    if (!pdf.byline.some(p => authorNameKey(p.name) === authorNameKey(person.name))) byline.push(person);
+  }
+  return { byline, affiliations: pdf.affiliations, url: pdf.url };
 }
 
 export function readPaperMetadata(db: DatabaseSync, eventId: string, revisionId: string) {
@@ -155,6 +177,16 @@ function groupedByline(person: string, contacts: { content: string }[], authors:
 }
 
 export function reconcilePaperByline(html: PaperHtml, authors: readonly string[]): PaperHtml {
+  // Some LaTeXML templates put project links, author notes and address-only
+  // lines in the same list as the institution.
+  const cleaned = html.byline.map(person => {
+    const affiliations = person.affiliations.map(value => value.replace(/\s*\((?:co-)?corresponding authors?\)$/i, '').trim())
+      .filter(value => value && !/https?:\/\/|^www\./i.test(value));
+    // Keep company names such as "NVIDIA, USA" even after a university.
+    return { ...person, affiliations: affiliations.filter((value, index) => !index ||
+      !/^[\p{L} .-]+,\s*[A-Z]{2},\s*USA$/u.test(value)) };
+  });
+  html = { ...html, byline: cleaned };
   const names = [...new Set([...authors, ...html.byline.map(author => author.name)].map(authorNameKey).filter(Boolean))]
     .sort((left, right) => right.length - left.length);
   const isAuthorList = (value: string) => {
@@ -251,7 +283,7 @@ function takeJobs(db: DatabaseSync, issue?: string) {
   const claimedUntil = new Date(now.getTime() + 120_000).toISOString();
   const cutoff = issue ? issueWindow(issue).until : null;
   return transaction(db, () => {
-    const ready = db.prepare(`
+    const candidates = db.prepare(`
       SELECT r.id, r.event_id, r.revision_key, p.evidence_json,
         json_extract(r.summary_json, '$.authorEvidence') AS initial_evidence,
         json_extract(r.summary_json, '$.authorAwards') AS initial_awards
@@ -260,14 +292,18 @@ function takeJobs(db: DatabaseSync, issue?: string) {
         AND (p.revision_id IS NULL OR p.retry_after_utc <= $now
           OR (p.retry_after_utc IS NULL AND json_type(p.evidence_json, '$.verification') IS NULL))
       ORDER BY r.rowid DESC
-    `).all({ $now: now.toISOString(), $cutoff: cutoff }).flatMap(row => {
+    `).iterate({ $now: now.toISOString(), $cutoff: cutoff });
+    const ready = [];
+    for (const row of candidates) {
       const eventId = String(row.event_id);
       const links = paperLinks(eventId, String(row.revision_key));
-      return links ? [{ revisionId: String(row.id), eventId, links, claimedUntil,
+      if (!links) continue;
+      ready.push({ revisionId: String(row.id), eventId, links, claimedUntil,
         initial: storedPaperAuthorEvidence(row.initial_evidence && parseJson(String(row.initial_evidence))),
         awards: row.initial_awards && parseJson(String(row.initial_awards)),
-        cached: row.evidence_json ? parseJson(String(row.evidence_json)) as PaperReading : {} }] : [];
-    }).slice(0, 3);
+        cached: row.evidence_json ? parseJson(String(row.evidence_json)) as PaperReading : {} });
+      if (ready.length === 3) break;
+    }
     const claim = db.prepare(`
       INSERT INTO paper_reading (revision_id, evidence_json, retry_after_utc) VALUES (?, '{}', ?)
       ON CONFLICT(revision_id) DO UPDATE SET retry_after_utc = excluded.retry_after_utc
@@ -289,6 +325,7 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   };
   const fullText = async () => {
     if (cached.html !== undefined) return cached.html;
+    if (hasAffiliations(cached.pdf)) return undefined;
     try {
       return parsePaperHtml(await readHtml(links.html));
     } catch (error) {
@@ -301,8 +338,24 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   if (html.status === 'fulfilled') {
     cached.html = html.value && reconcilePaperByline(html.value, cached.metadata?.authors ?? stored?.authors ?? []);
   }
-  const errors = [meta, html].flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []);
+  const failures = [meta, html].flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+  if (cached.metadata?.authors.length && !hasAffiliations(cached.html) && cached.pdf === undefined &&
+    !failures.some(error => error instanceof SourceHttpError && error.status === 429)) {
+    try {
+      cached.pdf = await readPaperPdf(links.key, cached.metadata, lines => proposePdfAffiliations(db, lines));
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  const errors = failures.filter(error => !(html.status === 'rejected' && error === html.reason && hasAffiliations(cached.pdf)));
   const hour = 60 * 60_000;
+  let rateLimitMs = 0;
+  let failed = false;
+  for (const error of errors) {
+    if (error instanceof SourceHttpError && error.status === 429) {
+      rateLimitMs = Math.max(rateLimitMs, 1000, error.retryAfterMs ?? 30_000);
+    } else failed = true;
+  }
   let retryCreditsAfter = 0;
   const authors = cached.metadata?.authors ?? [];
   const firstDate = stored?.date ?? cached.metadata?.firstDate;
@@ -314,23 +367,25 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
       const career = await paperCareer({ id: eventId.slice(6), doi: stored?.doi ?? undefined, title, authors, firstDate },
         AbortSignal.timeout(15_000), fetch, { representative: true });
       const paperAge = Date.now() - Date.parse(firstDate);
-      if (career.retry) retryCreditsAfter = hour;
+      if (career.rateLimitMs !== undefined) rateLimitMs = Math.max(rateLimitMs, 1000, career.rateLimitMs);
+      else if (career.retry) retryCreditsAfter = hour;
       if (career.awaitingIndex && paperAge < 30 * 24 * hour) retryCreditsAfter = 24 * hour;
-      if (!retryCreditsAfter || career.identities?.length) {
+      if ((!retryCreditsAfter && career.rateLimitMs === undefined) || career.identities?.length) {
         cached.authorEvidence = mergeVerifiedPaperCredits(cached.authorEvidence, verifiedPaperCredits(db, firstDate, career));
       }
-      cached.authorEvidencePending = retryCreditsAfter ? true : undefined;
+      cached.authorEvidencePending = retryCreditsAfter || career.rateLimitMs !== undefined ? true : undefined;
     } else {
       cached.authorEvidence = null;
       cached.authorEvidencePending = undefined;
     }
   }
   cached.verification = { ...verificationFor(eventId, cached, firstDate, initial, awards, catalog), checkedAt: new Date().toISOString() };
-  const retryAfter = errors.length ? hour : retryCreditsAfter;
+  const retryAfter = Math.max(rateLimitMs, failed ? hour : retryCreditsAfter);
   const retry = retryAfter ? new Date(Date.now() + retryAfter).toISOString() : null;
   const update = db.prepare('UPDATE paper_reading SET evidence_json = ?, retry_after_utc = ?, last_error = ? WHERE revision_id = ? AND retry_after_utc = ?');
   update.run(JSON.stringify(cached), retry, errors.join('\n') || null, revisionId, claimedUntil);
-  return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry), verification: cached.verification };
+  return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry),
+    verification: cached.verification, ...(rateLimitMs && { rateLimitMs }) };
 }
 
 function verificationFor(eventId: string, cached: PaperReading, firstDate: string | undefined, initial: PaperAuthorEvidence[],
@@ -341,7 +396,8 @@ function verificationFor(eventId: string, cached: PaperReading, firstDate: strin
   const identities: Check = !authors.length ? cached.metadata ? 'unavailable' : 'pending'
     : identifiedCount === authors.length ? 'verified' : identifiedCount ? 'partial'
     : cached.authorEvidencePending ? 'pending' : firstDate ? 'unmatched' : 'unavailable';
-  const byline = cached.html?.byline ?? [];
+  const signature = paperSignature(cached);
+  const byline = signature.byline;
   const notes = paperAuthorNotes(eventId, evidence, catalog, awards,
     firstDate && authors.length ? { date: firstDate, authors, byline } : undefined);
   const awardCount = [...notes.values()].filter(item => item.awardInfo && authors.some(name =>
@@ -349,10 +405,10 @@ function verificationFor(eventId: string, cached: PaperReading, firstDate: strin
   return {
     authorCount: authors.length, identifiedCount, awardCount, identities,
     authors: authors.length ? 'verified' : cached.metadata ? 'unavailable' : 'pending',
-    affiliations: cached.html === undefined ? 'pending' : cached.html === null ? 'unavailable'
-      : byline.some(person => person.affiliations.length) || cached.html.affiliations?.length ? 'verified' : 'unmatched',
+    affiliations: hasAffiliations(signature) ? 'verified' : cached.html === undefined ? 'pending'
+      : cached.html === null && !cached.pdf ? 'unavailable' : 'unmatched',
     awards: awardCount ? 'verified' : identities === 'verified' ? 'unmatched'
-      : cached.authorEvidencePending || !cached.metadata || cached.html === undefined ? 'pending' : identities === 'partial' ? 'partial' : 'unavailable',
+      : cached.authorEvidencePending || !cached.metadata || (cached.html === undefined && !cached.pdf) ? 'pending' : identities === 'partial' ? 'partial' : 'unavailable',
   };
 }
 
@@ -363,27 +419,35 @@ export async function enrichPaperReadings(db: DatabaseSync, shouldContinue = () 
     const jobs = takeJobs(db, issue);
     if (!jobs.length) break;
     const awards = catalog ??= verifiedPaperAwards(db);
-    results.push(...await Promise.all(jobs.map(job => enrichPaper(db, job, awards))));
+    const batchResults = await Promise.all(jobs.map(job => enrichPaper(db, job, awards)));
+    results.push(...batchResults);
+    if (batchResults.some(result => result.rateLimitMs)) break;
   }
   return results;
 }
 
 export function startPaperReadingWorker(db: DatabaseSync) {
   let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
   let pending: Promise<void> | undefined;
   const refresh = async () => {
-    await enrichPaperReadings(db, () => !stopped, 1);
+    let delay = 30_000;
+    try {
+      const results = await enrichPaperReadings(db, () => !stopped);
+      // Only an empty queue, a failed run or an upstream rate limit needs a timer.
+      delay = results.reduce((max, row) => Math.max(max, row.rateLimitMs ?? 0), 0) || delay;
+    } catch (error) {
+      console.error('Paper reading:', error);
+    }
+    if (!stopped) timer = setTimeout(wake, delay).unref();
   };
   const wake = () => {
-    if (pending) return;
     pending = refresh();
-    void pending.catch(error => console.error('Paper reading:', error)).finally(() => { pending = undefined; });
   };
-  const timer = setInterval(wake, 30_000).unref();
   wake();
   return async () => {
     stopped = true;
-    clearInterval(timer);
-    await pending?.catch(() => {});
+    clearTimeout(timer);
+    await pending;
   };
 }

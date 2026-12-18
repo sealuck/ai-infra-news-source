@@ -9,8 +9,8 @@ import { entrySearchIndex } from './entry-search.js';
 import { importedDigests } from './imported-digests.js';
 import { coverageCounts, editionCoverage, latestCollectionDate } from './edition-coverage.js';
 import { bylineIndex, creditRevisions } from './byline-index.js';
-import { hasPaperDirections, loadPaperInterests, matchPaperInterest } from './paper-interests.js';
-import { readPaperMetadata, readPaperReading } from './paper-reading.js';
+import { dailyPaperMatch, hasPaperDirections, loadPaperInterests, matchPaperInterest } from './paper-interests.js';
+import { paperSignature, readPaperMetadata, readPaperReading } from './paper-reading.js';
 import { publicSourceUrl } from './public-feed.js';
 import { beijingDate, dateOnly, effectiveDate, issueWindow, type TimeEvidence } from '../core/time.js';
 
@@ -34,7 +34,7 @@ export type ReviewListState = 'pending' | 'archived' | 'current' | 'history';
 
 export const DEFAULT_HISTORY_MONTHS = 3;
 export const historyPageSize = 24;
-type HistoryKey = [number, string, number, string, string, string];
+type HistoryKey = [number, string, number, string, string, string, number?];
 const searchIndexes = new WeakMap<DatabaseSync, ReturnType<typeof entrySearchIndex>>();
 
 function prepareSearch(db: DatabaseSync) {
@@ -53,18 +53,27 @@ function prepareSearch(db: DatabaseSync) {
 const interestCache = new WeakMap<DatabaseSync, { stamp: string; results: Map<string, boolean> }>();
 function prepareInterests(db: DatabaseSync, interests: ReturnType<typeof loadPaperInterests>) {
   const version = db.prepare('SELECT total_changes() writes, data_version FROM pragma_data_version').get();
-  const stamp = JSON.stringify([version, interests.topics]);
+  const stamp = JSON.stringify([version, interests.topics, interests.excludeTerms]);
   if (!db.isTransaction && interestCache.get(db)?.stamp === stamp) return;
   const results = new Map<string, boolean>();
   if (db.isTransaction) interestCache.delete(db);
   else interestCache.set(db, { stamp, results });
-  db.function('matches_interest', (revision, title, payload) => {
+  db.function('matches_interest', (revision, title, payload, published) => {
     const id = String(revision);
     const prior = results.get(id);
     if (prior !== undefined) return Number(prior);
     const metadata = payload ? parseJson(String(payload)) as Record<string, unknown> : {};
+    // A published, reviewed paper has already passed the contribution check.
+    // Still respect the reader's active keywords, context and exclusions.
+    const collected = metadata.paperInterest as { requiresReview?: boolean; topics?: string[] } | undefined;
+    const matches = (abstract: string) => {
+      const paper = { title: String(metadata.title ?? title), abstract };
+      if (!published || collected?.requiresReview !== true) return matchPaperInterest(paper, interests).eligible;
+      const current = dailyPaperMatch(paper, interests);
+      return current.eligible && (!current.requiresReview || current.topics.some(t => collected.topics?.includes(t)));
+    };
     const eligible = typeof metadata.abstract !== 'string' || !metadata.abstract.trim()
-      || matchPaperInterest({ title: String(metadata.title ?? title), abstract: metadata.abstract }, interests).eligible;
+      || matches(metadata.abstract);
     results.set(id, eligible);
     return Number(eligible);
   });
@@ -102,6 +111,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
   const scoped = state === 'history' && !filters.itemId && (!filters.from || !filters.through) ? historyFilters(filters) : filters;
   const { topic, from, through, organization, author, project, keyword } = scoped;
   const editionScoped = state === 'current' || state === 'history';
+  const localFeed = editionScoped && !filters.publicEditions;
   if (topic) assert(db.prepare('SELECT id FROM topic WHERE id = ?').get(topic), 'Unknown topic: ' + topic);
   if (from) dateOnly(from);
   if (through) dateOnly(through);
@@ -117,7 +127,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     FROM entry_label WHERE entry_label.event_id = items.event_id)` : "'[]'";
   const after = page?.after;
   const dateKey = (date = '') => Number(date.replaceAll('-', ''));
-  const historyOrder = `-relevance, -CAST(REPLACE(COALESCE(included_on, ''), '-', '') AS INTEGER),
+  const historyOrder = `-relevance, -sort_time, -CAST(REPLACE(COALESCE(included_on, ''), '-', '') AS INTEGER),
     COALESCE(report_rank, ${Number.MAX_SAFE_INTEGER}), -CAST(REPLACE(COALESCE(date, ''), '-', '') AS INTEGER), event_id, revision_id`;
 
   return db.prepare(`
@@ -128,6 +138,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     ),
     report_dates AS (
       SELECT item.revision_id, report.cutoff_utc AS first_cutoff, item.rank, item.section,
+        ${localFeed ? 'supplement.added_at_utc' : 'NULL'} AS supplemented_at,
         ROW_NUMBER() OVER (PARTITION BY item.revision_id ORDER BY
           -- Select an occurrence inside the requested dates before deduplication.
           -- Keep the original first occurrence as a fallback so out-of-range
@@ -139,6 +150,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
             ELSE 1 END,
           report.cutoff_utc) AS chronology
       FROM daily_report_item item JOIN daily_report report ON report.id = item.report_id
+      ${localFeed ? 'LEFT JOIN report_supplement supplement ON supplement.report_id = item.report_id AND supplement.event_id = item.event_id' : ''}
       WHERE $scope IN ('current', 'history') AND report.time_zone = 'Asia/Shanghai'
         AND ($publicEditions = 0 OR ($scope = 'current' AND report.cutoff_utc = $latest)
           OR ($scope = 'history' AND report.cutoff_utc < $latest))
@@ -159,7 +171,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
         COALESCE(edit.reason_to_read, r.reason_to_read) AS reason_to_read, r.summary_json, edit.data_json,
         COALESCE(r.public_date, a.archive_date, restored.first_archive) AS date,
         restored.first_archive,
-        report_dates.first_cutoff, report_dates.rank AS report_rank, report_dates.section AS report_section,
+        report_dates.first_cutoff, report_dates.rank AS report_rank, report_dates.section AS report_section, report_dates.supplemented_at,
         COALESCE(DATE(report_dates.first_cutoff, '+8 hours'), restored.first_archive, r.public_date, DATE(skip.decided_at_utc, '+8 hours')) AS included_on,
         a.snapshot_json, a.archived_at_utc, archive_decision.rowid AS archive_order
       FROM review_item i
@@ -193,7 +205,8 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
           JOIN source_record source ON source.id = evidence.source_record_id
           WHERE evidence.revision_id = items.revision_id AND source.source = 'arxiv'
             AND (items.event_id NOT LIKE 'arxiv:%' OR
-              (source.external_id = substr(items.event_id, 7) AND source.revision_key = items.revision_key)) LIMIT 1))))` : ''}
+              (source.external_id = substr(items.event_id, 7) AND source.revision_key = items.revision_key)) LIMIT 1),
+          first_cutoff IS NOT NULL)))` : ''}
       AND NOT EXISTS (
         SELECT 1 FROM json_each($labels) wanted
         WHERE NOT EXISTS (SELECT 1 FROM entry_label label WHERE label.event_id = items.event_id AND label.label_key = wanted.value))
@@ -202,17 +215,21 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
       AND ($project IS NULL OR EXISTS (
         SELECT 1 FROM effective_revision_target t WHERE t.revision_id = items.revision_id AND t.role = 'project' AND t.target_id IN (SELECT value FROM json_each($project))))
     ), scored AS (
-      SELECT *, ${term ? 'entry_score($term, title, revision_id, labels_json)' : '0'} AS relevance
+      -- Keep the issue date for filtering. A supplement sorts at its actual arrival,
+      -- ahead of that day's regular issue but behind the following day's issue.
+      SELECT *, COALESCE(unixepoch(supplemented_at, 'subsec'), unixepoch(included_on, '-8 hours'), 0) AS sort_time,
+        ${term ? 'entry_score($term, title, revision_id, labels_json)' : '0'} AS relevance
       FROM selected
     )
     ${page ? `, matches AS (
       SELECT *, COUNT(*) OVER () AS matching_total FROM scored WHERE relevance >= 0
     )
     SELECT * FROM matches
-    WHERE $cursor IS NULL OR (${historyOrder}) > ($cursor, $included, $rank, $date, $event, $revision)
+    WHERE $cursor IS NULL OR (${historyOrder}) > ($cursor, $arrival, $included, $rank, $date, $event, $revision)
     ORDER BY ${historyOrder}
     LIMIT ${historyPageSize + 1}` : `SELECT * FROM scored WHERE relevance >= 0
     ORDER BY archived_at_utc DESC NULLS LAST, archive_order DESC NULLS LAST,
+      CASE WHEN $scope = 'history' THEN sort_time WHEN $scope = 'current' THEN unixepoch(supplemented_at, 'subsec') END DESC NULLS LAST,
       CASE WHEN $scope = 'history' THEN included_on END DESC NULLS LAST,
       report_rank ASC NULLS LAST, date DESC NULLS LAST, event_id, revision_id`}
   `).all({
@@ -228,6 +245,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     $publicEditions: Number(filters.publicEditions ?? false),
     ...(term ? { $term: term } : {}),
     ...(page ? { $cursor: after?.[0] ?? null, $included: -dateKey(after?.[1]),
+      $arrival: -(after?.[6] ?? (after?.[1] ? Date.parse(after[1] + 'T00:00:00+08:00') / 1000 : 0)),
       $rank: after?.[2] ?? null, $date: -dateKey(after?.[3]), $event: after?.[4] ?? null, $revision: after?.[5] ?? null } : {}),
   }).map(row => {
     const labels = JSON.parse(String(row.labels_json)) as string[];
@@ -238,6 +256,8 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
     topic_id: String(row.topic_id), title: newsTitle(String(row.title), String(row.event_kind)), reason_to_read: String(row.reason_to_read), date: row.date,
     archived_at: typeof row.archived_at_utc === 'string' ? row.archived_at_utc : null,
     included_on: editionScoped ? row.included_on : null, report_section: row.report_section,
+    sort_time: Number(row.sort_time),
+    ...(typeof row.supplemented_at === 'string' ? { supplemented_on: beijingDate(row.supplemented_at) } : {}),
     report_rank: typeof row.report_rank === 'number' ? row.report_rank : null,
     labels, score,
     summary: parseJson(String(row.data_json ?? row.summary_json)),
@@ -247,7 +267,7 @@ function queryItems(db: DatabaseSync, state: ReviewListState, filters: Filters, 
   }));
 }
 
-function publicItem({ report_rank, publicationDate, matchingTotal, ...item }: ReturnType<typeof queryItems>[number]) {
+function publicItem({ report_rank, publicationDate, matchingTotal, sort_time, ...item }: ReturnType<typeof queryItems>[number]) {
   return item;
 }
 
@@ -293,13 +313,14 @@ export function assistantEdition(db: DatabaseSync, now = new Date().toISOString(
 
 function historyKey(row: ReturnType<typeof queryItems>[number]): HistoryKey {
   return [-row.score, String(row.included_on ?? ''), row.report_rank ?? Number.MAX_SAFE_INTEGER,
-    String(row.date ?? ''), row.event_id, row.revision_id];
+    String(row.date ?? ''), row.event_id, row.revision_id, row.sort_time];
 }
 
 function decodeHistoryKey(cursor: string): HistoryKey {
   assert(cursor.length <= 4096 && /^[A-Za-z0-9_-]+$/.test(cursor), '历史资讯分页位置无效');
   const key: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-  assert(Array.isArray(key) && key.length === 6 && Number.isFinite(key[0]) && Number.isSafeInteger(key[2])
+  assert(Array.isArray(key) && (key.length === 6 || (key.length === 7 && Number.isFinite(key[6])))
+    && Number.isFinite(key[0]) && Number.isSafeInteger(key[2])
     && [1, 3, 4, 5].every(index => typeof key[index] === 'string'), '历史资讯分页位置无效');
   return key as HistoryKey;
 }
@@ -385,7 +406,7 @@ export function assistantEntry(db: DatabaseSync, event: ReturnType<typeof readEv
   const paper = event.kind === 'paper';
   const published = revision.published as TimeEvidence;
   const metadata = paper ? readPaperMetadata(db, event.id, revision.id) : null;
-  const byline = paper ? readPaperReading(db, revision.id)?.evidence.html?.byline ?? [] : [];
+  const byline = paper ? paperSignature(readPaperReading(db, revision.id)?.evidence).byline : [];
   const entities = revisionEntities(db, revision.id);
   const names = (values: string[], limit: number) => [...new Map(values.map(value => [folded(value), boundedText(value, 120)]))
     .values()].filter(Boolean).slice(0, limit);

@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1832 1536" width="1832" height="1536" role="img" aria-labelledby="title4 desc4">
+<title id="title4">关键词推荐与样本评分</title>
+<desc id="desc4">信源扩展和资讯助手共享论文匹配规则，但取样和推荐条件不同。以下阈值用于验证关键词组，不能直接用作日报录取线。</desc>
+<defs><marker id="arrow4b" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#285683" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow4g" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#03675F" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow4o" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#98442F" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow4p" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#645092" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow4k" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#375166" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker></defs>
+<rect width="100%" height="100%" fill="#F5F7F8"/>
+<g data-edge="e1"><path d="M560 340.5 L660 340.5" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4b)"/></g>
+<g data-edge="e2"><path d="M1172 340.5 L1272 340.5" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4b)"/></g>
+<g data-edge="e3"><path d="M1528 461 L1528 523" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4g)"/></g>
+<g data-edge="e4"><path d="M1272 643.5 L1172 643.5" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4g)"/></g>
+<g data-edge="e5"><path d="M660 643.5 L560 643.5" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4b)"/></g>
+<g data-edge="e6"><path d="M560 1189 L660 1189" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4g)"/></g>
+<g data-edge="e7"><path d="M1172 1189 L1272 1189" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow4g)"/></g>
+<rect x="48" y="37" width="31" height="31" rx="6" fill="#fff" stroke="#963F2C" stroke-width="2.4"/>
+<rect x="59" y="48" width="31" height="31" rx="6" fill="#963F2C" stroke="none" stroke-width="1.6"/>
+<text x="108" y="65.9" fill="#132C42" font-size="28" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">AI Infra 日报</text>
+<rect x="306" y="38" width="2" height="37" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
+<text x="336" y="67.1" fill="#132C42" font-size="34" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">关键词推荐与样本评分</text>
+<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2026-12-17      ·      04 / 04</text>
+<text x="49" y="118.5" fill="#334C61" font-size="21" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">信源扩展和资讯助手共享论文匹配规则，但取样和推荐条件不同。以下阈值用于验证关键词组，不能直接用作日报录取线。</text>
+<rect x="48" y="147" width="1736" height="1.4" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
+<text x="48" y="192.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">01</text>
+<text x="91" y="192.8" fill="#132C42" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">工作台 · 信源扩展</text>
+<g data-node="plans">
+<rect x="48" y="220" width="512" height="241" rx="12" fill="#E4F5EF" stroke="#96C9BB" stroke-width="1.6"/>
+<rect x="49" y="240" width="5" height="26" rx="2" fill="#03675F" stroke="none" stroke-width="1.6"/>
+<text x="70" y="260.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">生成多组检索条件</text>
+<text x="70" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">setupKeywordPlans</text>
+<text x="70" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">从兴趣输入和参考论文提取技术对象与方法</text>
+<text x="70" y="356.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每个方向可有多组关键词和可选语境词</text>
+<text x="70" y="384.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">方向名只作说明，检索别名用于扩大样本池</text>
+<text x="70" y="412.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">排除参考论文本身，按论文编号和标题去重</text>
+<text x="70" y="440.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">先查近期 RSS 与本地索引，证据不足再补查</text>
+</g>
+<g data-node="coarse">
+<rect x="660" y="220" width="512" height="241" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="661" y="240" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="682" y="260.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">粗筛与排序</text>
+<text x="682" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">rankSetupPapers · rankCandidates</text>
+<text x="682" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按标题 10、贡献句 8、其他摘要句 6 评分</text>
+<text x="682" y="356.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">多词近似命中可得 4 分，另查引用和上下文</text>
+<text x="682" y="384.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">剔除标题排除词与缺少算子证据的专用组样本</text>
+<text x="682" y="412.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">有语境约束或精确词命中时须满足完整规则</text>
+<text x="682" y="440.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">优先比较完整规则得分，再比较调整后排序分</text>
+</g>
+<g data-node="pick">
+<rect x="1272" y="220" width="512" height="241" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="1273" y="240" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="260.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">精筛取样</text>
+<text x="1294" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">reviewRanked · reviewArchive</text>
+<text x="1294" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每组先取排名最高的 8 篇，支持不足再取</text>
+<text x="1294" y="356.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每次检索每组最多取 24 篇，分三轮</text>
+<text x="1294" y="384.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">近期不足时补查本地历史、OpenAlex、arXiv</text>
+<text x="1294" y="412.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">剔除本组已经尝试的论文，避免重复送审</text>
+<text x="1294" y="440.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">精筛统计进入送审名单的样本</text>
+</g>
+<g data-node="decide">
+<rect x="1272" y="523" width="512" height="241" rx="12" fill="#E4F5EF" stroke="#96C9BB" stroke-width="1.6"/>
+<rect x="1273" y="543" width="5" height="26" rx="2" fill="#03675F" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="563.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">模型逐组核验</text>
+<text x="1294" y="595.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">reviewShortlist · keywordDecision</text>
+<text x="1294" y="631.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按组与论文 ID 返回判断、理由和原文片段</text>
+<text x="1294" y="659.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">正例引文至少 8 个字符，须能在原文核实</text>
+<text x="1294" y="687.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每批最多 3 组，约 18,000 字符的样本预算</text>
+<text x="1294" y="715.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">同批共用论文只计一次，保留完整摘要</text>
+<text x="1294" y="743.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">缺少结论或引文不合规时，只重试缺项一次</text>
+</g>
+<g data-node="support">
+<rect x="660" y="523" width="512" height="241" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="661" y="543" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="682" y="563.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">独立论文支持</text>
+<text x="682" y="595.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">verifiedRule · supportsRule</text>
+<text x="682" y="631.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">汇总近期和历史通过的样本，去重并排除输入</text>
+<text x="682" y="659.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">完整规则匹配标题或贡献句可计入支持</text>
+<text x="682" y="687.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">或由模型引用的原句匹配整组规则</text>
+<text x="682" y="715.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每个语境词与主关键词须共同获 3 篇以上支持</text>
+<text x="682" y="743.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每个保留的检索词都须有至少 3 篇独立论文</text>
+</g>
+<g data-node="save">
+<rect x="48" y="523" width="512" height="241" rx="12" fill="#132C42" stroke="#132C42" stroke-width="1.6"/>
+<rect x="49" y="543" width="5" height="26" rx="2" fill="#9FE3CC" stroke="none" stroke-width="1.6"/>
+<text x="70" y="563.5" fill="#FFFFFF" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">按组推荐与保存</text>
+<text x="70" y="595.2" fill="#C3DAE9" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">verifiedSetupKeywords · applySetup</text>
+<text x="70" y="631.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按关键词组去重，允许同一方向有多个选项</text>
+<text x="70" y="659.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">未验证的检索别名不会自动成为正式规则</text>
+<text x="70" y="687.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">保存时对照本轮草稿，重新检查独立支持数</text>
+<text x="70" y="715.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">只写入勾选且通过验证的组合</text>
+<text x="70" y="743.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">新配置供下一次采集使用</text>
+</g>
+<g data-label="e1">
+<text x="610" y="326.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">样本池</text>
+</g>
+<g data-label="e2">
+<text x="1222" y="326.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">按组排序</text>
+</g>
+<g data-label="e3">
+<text x="1574" y="497.7" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">入围样本</text>
+</g>
+<g data-label="e4">
+<text x="1222" y="629.2" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">通过</text>
+</g>
+<g data-label="e5">
+<text x="610" y="629.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">至少 3 篇</text>
+</g>
+<rect x="48" y="805" width="1736" height="182" rx="12" fill="#FCEEE8" stroke="#DFB19E" stroke-width="1.6"/>
+<text x="74" y="843.8" fill="#98442F" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">样本分用于排序，缺少必需的语境词时直接排除</text>
+<text x="74" y="888.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">近似与加分</text>
+<text x="300" y="888.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">无精确命中时，多词词干在标题中全部出现或在摘要的 18 词窗口中共现，可得 4 分。检索上下文每项加 1 分，最多 3 分。命中引用标题加 5 分。</text>
+<text x="74" y="923.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">分值替换</text>
+<text x="300" y="923.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">调整分 = 初始排序分 − 仅关键词的精确匹配分 + 完整规则匹配分。语境词是规则条件，与上下文加分分开计算。</text>
+<text x="74" y="958.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">页面口径</text>
+<text x="300" y="958.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">历史补查的粗筛数为样本池匹配数，精筛数为实际入围数，通过数为模型认可数。待复核单列，最终推荐还要检查整组规则。</text>
+<text x="48" y="1037.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">02</text>
+<text x="91" y="1037.8" fill="#132C42" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">资讯助手 · 对比多组关键词与保存预览</text>
+<g data-node="sample">
+<rect x="48" y="1070" width="512" height="238" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="49" y="1090" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="70" y="1110.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">规则回放</text>
+<text x="70" y="1142.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">keywordSamples · compareKeywordGroups</text>
+<text x="70" y="1178.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">对比当前规则，区分重复覆盖和新增命中</text>
+<text x="70" y="1205.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">有效独立样本要求匹配分至少 8</text>
+<text x="70" y="1232.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">排除输入、重复版本与无效标题</text>
+<text x="70" y="1259.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">有参考论文时，新组合还应覆盖参考论文</text>
+<text x="70" y="1286.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">仅回放时不产生模型认可结论</text>
+</g>
+<g data-node="check">
+<rect x="660" y="1070" width="512" height="238" rx="12" fill="#E4F5EF" stroke="#96C9BB" stroke-width="1.6"/>
+<rect x="661" y="1090" width="5" height="26" rx="2" fill="#03675F" stroke="none" stroke-width="1.6"/>
+<text x="682" y="1110.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">按需模型核验</text>
+<text x="682" y="1142.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">createKeywordReviewer</text>
+<text x="682" y="1178.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">请求复核或保存时才进行模型核验</text>
+<text x="682" y="1205.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每组最多 8 篇，先 4 篇，不足再看 4 篇</text>
+<text x="682" y="1232.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每次工具调用最多发起 4 批模型请求</text>
+<text x="682" y="1259.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">复用已核实结论，缺失或失败单独标记</text>
+<text x="682" y="1286.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">至少 3 篇独立正例才可通过模型核验</text>
+</g>
+<g data-node="compare">
+<rect x="1272" y="1070" width="512" height="238" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="1273" y="1090" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="1110.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">比较增量与写入</text>
+<text x="1294" y="1142.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">compareKeywordGroups · verifyPaperTopic</text>
+<text x="1294" y="1178.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按新增覆盖、核验情况等比较多组规则</text>
+<text x="1294" y="1205.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每选一组，重新计算其余组合的新增覆盖</text>
+<text x="1294" y="1232.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">已归档论文仅用于辅助排序</text>
+<text x="1294" y="1259.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">申请保存需要指定方向并通过整组校验</text>
+<text x="1294" y="1286.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">确认预览时重新检查设置，再写入本地库</text>
+</g>
+<g data-label="e6">
+<text x="610" y="1174.7" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">送审</text>
+</g>
+<g data-label="e7">
+<text x="1222" y="1174.7" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">再比较</text>
+</g>
+<rect x="48" y="1346" width="1736" height="144" rx="12" fill="#ECF1F4" stroke="#B7C9D5" stroke-width="1.6"/>
+<text x="74" y="1388.9" fill="#375166" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">算例</text>
+<text x="300" y="1388.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">某历史样本的标题出现关键词，完整组合只在贡献句出现。检索上下文命中两项，引用标题也命中，调整分为 (10 + 2 + 5) − 10 + 8 = 15。</text>
+<text x="74" y="1423.9" fill="#375166" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">排序结果</text>
+<text x="300" y="1423.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">这篇论文的完整规则分是 8。完整规则在标题命中的样本得 10 分，即使调整分只有 10，也会排在它之前。</text>
+<text x="74" y="1458.9" fill="#375166" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">推荐条件</text>
+<text x="300" y="1458.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">一篇论文排序靠前只能获得送审机会。如果整组只有两篇独立正例，仍达不到 3 篇的推荐条件。</text>
+</svg>

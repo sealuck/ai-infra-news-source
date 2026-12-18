@@ -170,8 +170,11 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis, c
     const name = item?.project ?? repo.fullName.split('/')[1];
     const description = repo.provider === 'gitcode' ? 'GitCode · ' + repo.fullName : repo.fullName;
     const sources = repo.papers.map(paper => '<small>来源论文 · ' + evidenceLink(setupPaperUrl(paper), paper.title) + '</small>').join('');
+    const clueIds = analysis?.discoveryCoverage.filter(clue => repo.papers.some(paper => setupPaperUrl(paper) === clue.url))
+      .map(clue => clue.id) ?? [];
     return projectOption(repo.key, name, description, '<small>' + evidenceLink(repo.url, '论文代码')
-      + (item?.stars !== undefined ? ' · ' + item.stars.toLocaleString('zh-CN') + ' 星' : '') + '</small>' + sources);
+      + (item?.stars !== undefined ? ' · ' + item.stars.toLocaleString('zh-CN') + ' 星' : '') + '</small>' + sources,
+      linkedKeywords({ clueIds: [...clueIds, ...item?.clueIds ?? []], keywords: item?.keywords ?? [] }));
   });
   const related = analysis?.suggestedRepositories.filter(item => !paperProjects.has(folded(item.repository))).map(item => {
     const evidence = evidenceLink(item.source, /\/pull\/\d+$/.test(item.source) ? '相关合入记录' : '项目文档');
@@ -193,8 +196,9 @@ function review(snapshot: Snapshot, selection: Selection, analysis?: Analysis, c
     const value = existing?.id ?? item.name + ' | @' + item.handle;
     const paused = existing?.trackingEnabled === false;
     const title = '@' + item.handle + (!item.verified ? ' · 归属待核对，勾选后仅加入待审核' : paused ? pausedHint : '');
-    const choice = option(field, value, item.name, title, item.verified === true && !paused,
-      (paused ? 'paused:' : '') + (item.verified ? 'account:' : 'pending:') + key, linkedKeywords(item));
+    const linked = linkedKeywords(item);
+    const choice = option(field, value, item.name, title, !paused && (item.verified || linked.length > 0),
+      (paused ? 'paused:' : '') + (item.verified ? 'account:' : 'pending:') + key, linked);
     const links = [evidenceLink('https://x.com/' + item.handle, 'X 主页'),
       ...(item.profile && !item.profile.startsWith('https://x.com/') ? [evidenceLink(item.profile, '账号依据')] : [])];
     const evidence = item.evidence.map(source => '<small>' + esc(source.role) + ' · ' + evidenceLink(source.url, source.title) + '</small>').join('');
@@ -303,7 +307,13 @@ for (const setup of document.querySelectorAll('[data-collection-setup]')) {
       if (input.checked === defaultChoice(input)) changed.delete(key);
       else changed.set(key, input.checked);
       if (input.name === 'keyword') {
-        for (const recommendation of links.keys()) restore(recommendation);
+        for (const [recommendation, triggers] of links) {
+          if (!triggers.includes(input)) continue;
+          if (!triggers.some(other => other !== input && other.checked) && recommendation.defaultChecked) {
+            changed.delete(keyFor(recommendation));
+          }
+          restore(recommendation);
+        }
         updateSummary();
       }
       try { sessionStorage.setItem(storageKey, JSON.stringify({ id: draftId, choices: [...changed] })); } catch {}

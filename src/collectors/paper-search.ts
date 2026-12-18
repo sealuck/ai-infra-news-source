@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Collection, SourceRecord } from '../app/publication.js';
-import { matchPaperInterest, paperInterestHash, type PaperTracking } from '../app/paper-interests.js';
+import { dailyPaperMatch, paperInterestHash, type PaperTracking } from '../app/paper-interests.js';
 import { hash, writeJsonFile } from '../core/json.js';
 import { sectionFor, type issueWindow } from '../core/time.js';
 import { root } from '../db/connection.js';
@@ -17,7 +17,7 @@ import { authorSearchIdentity, bindOpenAlexAuthors, bylineMatches, openAlexArxiv
 type Read = (url: string, signal?: AbortSignal) => Promise<string>;
 type Window = ReturnType<typeof issueWindow>;
 type Origin = { channel: 'authors' | 'topics' | 'links'; scope: string; url: string; evidence?: 'byline' | 'openalex-author'; authorId?: string };
-type Preview = { id: string; title: string; abstract: string; authors: string[]; day?: string };
+type Preview = { id: string; title: string; abstract: string; authors: string[]; day?: string; announceType?: string };
 type LinkedRecords = { ready: Promise<unknown>; available: () => SourceRecord[] };
 type PaperSearch = { provider: 'topics' | 'qualified-topics'; scope: string; query: string }
   | { provider: 'arxiv'; scope: string; profiles: AuthorProfile[] }
@@ -41,7 +41,9 @@ export function paperRss(xml: string) {
     const id = field(item, 'guid').match(/:(\d{4}\.\d{4,5}v\d+)$/i)?.[1];
     const abstract = field(item, 'description').split(/\bAbstract:\s*/, 2)[1]?.trim();
     const title = field(item, 'title');
-    return id && abstract && title ? [{ id, title, abstract, authors: field(item, 'dc:creator').split(/,\s*/).filter(Boolean) }] : [];
+    const announceType = field(item, 'arxiv:announce_type') || field(item, 'description').match(/Announce Type:\s*([\w-]+)/i)?.[1];
+    return id && abstract && title ? [{ id, title, abstract, announceType,
+      authors: field(item, 'dc:creator').split(/,\s*/).filter(Boolean) }] : [];
   });
   return { announced, rows, itemCount: items.length };
 }
@@ -78,7 +80,8 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   const lower = new Date(Date.parse(window.until) - interests.retrieval.lookbackDays * 86_400_000).toISOString();
   const gaps = (source: string, scope: string, status: 'complete' | 'partial' | 'failed', cursor: string | null, error: string | null, note?: string) =>
     coverage.push({ source, scope, status, cursor, error, ...(note ? { note } : {}) });
-  const match = (paper: Preview) => matchPaperInterest(paper, interests);
+  const match = (paper: Preview) => dailyPaperMatch(paper, interests);
+  const announcements = new Map<string, { announced: string; type: string; url: string }>();
   const activeTopics = interests.topics.filter(topic => topic.enabled);
   const profiles = interests.channels.authors.enabled ? paperAuthors(tracking) : [];
   const matchByline = bylineMatches(profiles);
@@ -101,10 +104,12 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
 
   let earliestRequest = 0;
   const stopSearchingAt = Date.now() + 60_000;
-  let paperCooldown: SourceHttpError | undefined;
+  const paperCooldowns = new Map<string, SourceHttpError>();
   let openAlexCooldown: SourceHttpError | undefined;
   async function paced(url: string, deadline: number, timeoutMs: number, request = read) {
-    if (paperCooldown) throw paperCooldown;
+    const host = new URL(url).hostname;
+    const cooldown = paperCooldowns.get(host);
+    if (cooldown) throw cooldown;
     if (Math.max(Date.now(), earliestRequest) >= deadline) throw new Error('Paper request time budget reached');
     await delay(Math.max(0, earliestRequest - Date.now()));
     const remaining = deadline - Date.now();
@@ -112,7 +117,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     earliestRequest = Date.now() + interests.retrieval.requestIntervalMs;
     try { return await request(url, AbortSignal.timeout(Math.min(timeoutMs, remaining))); }
     catch (error) {
-      if (error instanceof SourceHttpError && error.status === 429) paperCooldown = error;
+      if (error instanceof SourceHttpError && error.status === 429) paperCooldowns.set(host, error);
       throw error;
     }
   }
@@ -147,6 +152,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
           } catch { /* An unavailable backtest cache must not stop paper collection. */ }
         }
         if (currentBatch) for (const row of rows) {
+          if (row.announceType) announcements.set(row.id, { announced, type: row.announceType, url: rss });
           const result = match(row);
           if (!result.eligible) continue;
           if (interests.channels.topics.enabled) for (const scope of result.topics) {
@@ -239,8 +245,10 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   const searches = Array.from({ length: Math.max(topicGroups.length, authorGroups.length, openAlexGroups.length) }, (_, index) =>
     [openAlexGroups[index], topicGroups[index], authorGroups[index]]).flat().filter(search => search !== undefined).map(startSearch);
   const searchPageSize = Math.min(interests.retrieval.pageSize, 50);
+  const searchCooldown = (search: PaperSearch) => search.provider === 'openalex' ? openAlexCooldown
+    : paperCooldowns.get(search.provider === 'topics' ? 'arxiv.org' : 'export.arxiv.org');
   const pending = (search: typeof searches[number]) => !search.done && search.page < interests.retrieval.maxPages
-    && (search.provider === 'openalex' ? !openAlexCooldown : !paperCooldown);
+    && !searchCooldown(search);
   while (pagesRemaining > 0 && Date.now() < stopSearchingAt && searches.some(pending)) {
     for (const search of searches.filter(pending)) {
       if (pagesRemaining <= 0 || Date.now() >= stopSearchingAt) break;
@@ -320,7 +328,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     }
   }
   for (const search of searches) {
-    const cooldown = search.provider === 'openalex' ? openAlexCooldown : paperCooldown;
+    const cooldown = searchCooldown(search);
     const unfinished = cooldown ? 'Rate limit paused further searches'
       : Date.now() >= stopSearchingAt ? 'Search time exhausted; remaining time reserved for paper metadata'
       : 'Search page budget reached';
@@ -402,7 +410,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     catch (error) {
       const transient = error instanceof SourceHttpError ? error.status === 408 || error.status >= 500
         : error instanceof Error && ['TimeoutError', 'AbortError', 'TypeError'].includes(error.name);
-      if (!transient || paperCooldown) throw error;
+      if (!transient) throw error;
       return request();
     }
   }
@@ -469,8 +477,10 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     const paper = verified.get(item.id);
     const time = paper?.submitted;
     if (!paper || time?.precision !== 'instant') continue;
-    const paperInterest = matchPaperInterest({ title: String(paper.payload.title), abstract: String(paper.payload.abstract) }, interests);
-    if (!paperInterest.eligible || sectionFor(time, window) === 'future' || time.utc < lower) continue;
+    const paperInterest = dailyPaperMatch({ title: String(paper.payload.title), abstract: String(paper.payload.abstract) }, interests);
+    const announcement = announcements.get(paper.externalId + paper.revisionKey);
+    const first = announcement?.type === 'new' && paper.revisionKey === 'v1' && time.utc <= announcement.announced;
+    if (!paperInterest.eligible || sectionFor(time, window) === 'future' || (!first && time.utc < lower)) continue;
     const officialAuthors = Array.isArray(paper.payload.authors) ? paper.payload.authors.filter(name => typeof name === 'string') : [];
     const verifiedByline = matchByline(officialAuthors);
     const origins = item.origins.filter(origin => origin.channel !== 'authors' || (origin.authorId
@@ -482,7 +492,9 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     const key = paper.externalId + paper.revisionKey;
     const known = records.get(key);
     if (known) known.origins.push(...origins);
-    else records.set(key, { origins, record: { ...paper, published: time, payload: { ...paper.payload, windowBasis: 'submission',
+    else records.set(key, { origins, record: { ...paper,
+      published: first ? { precision: 'instant', utc: announcement.announced } : time,
+      payload: { ...paper.payload, ...(announcement && { rssAnnouncement: announcement }), windowBasis: first ? 'announcement' : 'submission',
       paperInterest: { hash: paperInterestHash(interests), ...paperInterest }, reviewDepth: 'brief' } } });
   }
   return { records: [...records.values()].map(({ record, origins }) => ({ ...record, payload: { ...record.payload,

@@ -6,6 +6,7 @@ import { seedDatabase } from '../src/app/config.js';
 import { setupComparison } from '../src/app/keyword-comparison.js';
 import { collectionSetupForm } from '../src/web/collection-setup.js';
 import { keywordReviewBatches } from '../src/app/setup-keyword-review.js';
+import { matchesProjectEvidence, projectPassages } from '../src/app/setup-project-evidence.js';
 import { openDatabase } from '../src/db/connection.js';
 import type { SetupPaper } from '../src/collectors/arxiv-setup.js';
 
@@ -210,6 +211,156 @@ test('identical terms on different technical objects cannot erase the accelerato
   assert(!reviews.some(({ paper, search }) => search.references[0].title.includes('GPU') && paper.id.startsWith('generic-')));
   assert.deepEqual(result.keywords.map(k => [k.rule.artifact ?? '', k.independent]), [['accelerator-kernel', 3], ['', 3]]);
 });
+
+test('verify the distributed training objective even when the model proposes only narrow searches and a solver', async t => {
+  const reference = paper('2612.02689v1',
+    'SMART-Sharding: Scaling Per-tensor Sharding Search in LLM Training with Symbolic Dynamic Programming',
+    'We present a framework that makes cluster-scale per-tensor sharding search tractable.');
+  const target = 'tensor sharding';
+  const solver = 'symbolic dynamic programming';
+  const { result, queryGroups } = await recommend(t, {
+    references: [reference], normalization: { referenceTopics: { [reference.id]: [
+      { role: 'problem', term: target, method: 'per-tensor sharding search', evidence: [reference.title],
+        rules: [{ keyword: 'sharding search', requiresAny: ['tensor'] }] },
+      { role: 'problem', term: solver, method: solver, evidence: [solver] },
+    ] } },
+    archive: ['A', 'B', 'C'].flatMap(suffix => [
+      paper('model-' + suffix, 'Tensor sharding for distributed training ' + suffix),
+      paper('solver-' + suffix, 'Symbolic dynamic programming for planning ' + suffix),
+    ]),
+  });
+  assert(queryGroups.some(q => q.length === 1 && q[0] === target));
+  assert(queryGroups.some(q => q.join(' ') === 'sharding tensor'));
+  assert(result.keywords.some(k => k.term === target && k.rule.terms[0] === target && k.independent === 3));
+  assert(!result.queryTerms.includes(solver));
+});
+
+test('per-object titles yield a separate core rule without a search suffix on the extracted topic', async t => {
+  const reference = paper('2612.02689v1', 'Scaling Per-Tensor Sharding Search with Symbolic Dynamic Programming');
+  const { result, queryGroups } = await recommend(t, {
+    references: [reference], normalization: { referenceTopics: { [reference.id]: [
+      { role: 'problem', term: 'per-tensor sharding', evidence: [reference.title],
+        rules: [{ keyword: 'per-tensor sharding', requiresAny: [] }] },
+    ] } },
+    archive: ['A', 'B', 'C'].map(id => paper('model-' + id, 'Tensor sharding in distributed training ' + id)),
+  });
+  assert(queryGroups.some(q => q.join(' ') === 'tensor sharding'));
+  assert(queryGroups.some(q => q.join(' ') === 'per-tensor sharding'));
+  assert.deepEqual(result.queryTerms, ['tensor sharding']);
+  assert(result.keywords.some(k => k.rule.terms[0] === 'tensor sharding' && k.independent === 3));
+});
+
+test('a qualifier already included in the keyword cannot create a second choice', async t => {
+  const term = 'kernel evolution';
+  const { result } = await recommend(t, {
+    interests: term, normalization: { interestTopics: { [term]: { term, rules: [
+      { keyword: term, requiresAny: ['evolution'] }, { keyword: term, requiresAny: [] },
+    ] } } },
+    recent: ['A', 'B', 'C'].map(id => paper('evo-' + id, 'GPU kernel evolution for training ' + id)),
+  });
+  assert.deepEqual(result.keywords.map(k => [k.rule.terms, k.rule.requiresAny]), [[[term], []]]);
+});
+
+test('a missing per-object topic can be recovered from the objective but not the solver', async t => {
+  const reference = paper('2612.00223v1', 'Per-layer Scheduling with Per-device Profiling');
+  const { result, queryGroups } = await recommend(t, {
+    references: [reference], normalization: {},
+    archive: ['A', 'B', 'C'].map(id => paper('schedule-' + id, 'Layer scheduling for distributed training ' + id)),
+  });
+  assert.deepEqual(result.queryTerms, ['layer scheduling']);
+  assert(queryGroups.some(q => q.join(' ') === 'scheduling layer'));
+  assert(result.keywords.some(k => k.rule.terms[0] === 'layer scheduling' && k.independent === 3));
+});
+
+test('the AI infrastructure meaning of 巨核 survives conflicting translations without changing the form or other topics', async t => {
+  const interests = '巨核、tensor sharding';
+  const { result, queries, selection, reviews } = await recommend(t, {
+    interests, normalization: {
+      interestKeywords: ['megakaryocyte biology'],
+      interestTopics: {
+        megakernel: { term: 'megakaryocyte biology', aliases: ['leukemia'], rules: [{ keyword: 'megakaryocyte' }] },
+        'tensor sharding': { term: 'tensor sharding' },
+      },
+    },
+    recent: ['A', 'B', 'C'].flatMap(id => [
+      paper('mega-' + id, 'Compiling large models into a megakernel ' + id),
+      paper('shard-' + id, 'Tensor sharding for training ' + id),
+      paper('bio-' + id, 'Megakaryocyte biology ' + id),
+    ]),
+  });
+  assert.equal(selection.interests, interests);
+  assert.deepEqual(result.keywords.map(k => k.rule.terms), [['megakernel'], ['tensor sharding']]);
+  assert(!queries.some(q => /leukemia|megakaryocyte/i.test(q)));
+  assert(!reviews.some(r => r.paper.id.startsWith('bio-')));
+});
+
+test('project evidence belongs to one candidate and legacy quotations must be grounded in order', () => {
+  const raw = { excerpt: 'GPU kernel compiler', readme:
+    '**Mirage Persistent Kernel (MPK)** is a compiler and runtime system. See [this demo script](https://example.com).' };
+  const repo = { ...raw, passages: projectPassages(raw, 0) };
+  assert(matchesProjectEvidence(repo, { evidenceId: 'R1.1' }));
+  assert(!matchesProjectEvidence(repo, { evidenceId: 'R2.1', evidence: raw.excerpt }));
+  assert(!matchesProjectEvidence(repo, { evidenceId: 'toString' }));
+  assert(matchesProjectEvidence(repo, { evidence: 'Mirage Persistent Kernel (MPK) is a compiler and runtime system.' }));
+  assert(matchesProjectEvidence(repo, { evidence: 'Mirage Persistent Kernel (MPK) is a compiler ... See this demo script' }));
+  assert(!matchesProjectEvidence(repo, { evidence: 'Mirage Persistent Kernel ... fabricates benchmarks' }));
+  assert(!matchesProjectEvidence(repo, { evidence: 'See this demo script ... Mirage Persistent Kernel' }));
+  assert(!matchesProjectEvidence(repo, { evidence: 'GPU kernel compiler ... See this demo script' }));
+});
+
+async function verifyUpstream(t: TestContext, scenario: 'omitted' | 'invalid' | 'confirmed' | 'unresolved') {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const snapshot = setupSnapshot(db);
+  const selection = setupSelection(snapshot, new URLSearchParams({ interests: '巨核' }));
+  const upstream = 'mirage-project/mirage';
+  const description = 'Mirage Persistent Kernel: Compiling LLMs into a MegaKernel';
+  const metadata = { private: false, pushed_at: '2026-12-04T00:00:00Z', stargazers_count: 2670 };
+  let individualChecks = 0;
+  const analysis = await analyzeSetup(snapshot, selection, async (instructions, input) => {
+    if (instructions.startsWith('Normalize')) return { interestTopics: {
+      '巨核': { term: 'megakernel', repositories: [upstream] },
+    } };
+    if (instructions.startsWith('Check whether this project')) {
+      individualChecks++;
+      const { project } = input as { project: { passages: Record<string, string> } };
+      const evidenceId = Object.keys(project.passages).find(key => project.passages[key] === description);
+      return { repositories: [{ repository: upstream, evidenceId: scenario === 'unresolved' ? 'R99.1' : evidenceId }] };
+    }
+    if (instructions.startsWith('Rank candidates')) {
+      const { repositories } = input as { repositories: {repository: string; excerpt: string; passages: Record<string, string>}[] };
+      return { works: [], authors: [], repositories: repositories
+        .filter(r => scenario !== 'omitted' || r.repository !== upstream)
+        .map(r => r.repository === upstream
+          ? { repository: upstream, evidenceId: scenario === 'confirmed' ? Object.keys(r.passages)[0] : 'R99.1' }
+          : { repository: r.repository, evidence: r.excerpt }) };
+    }
+    return { decisionsByKeyword: {} };
+  }, async address => {
+    const url = new URL(address);
+    if (url.pathname === '/repos/' + upstream) return JSON.stringify({ ...metadata, full_name: upstream, description });
+    if (url.pathname === '/search/repositories') return JSON.stringify({ items: [
+      { ...metadata, full_name: 'example/bench', description: 'A benchmark for Megakernel serving' },
+      ...[1,2,3].map(i => ({
+      ...metadata, full_name: 'example/project-' + i, stargazers_count: 60, description: 'Megakernel project ' + i,
+    }))] });
+    if (url.hostname === 'raw.githubusercontent.com') return url.pathname.includes(upstream) ? description : '';
+    if (url.hostname === 'api.github.com') return '{"items":[]}';
+    if (url.hostname === 'api.openalex.org') return '{"results":[]}';
+    return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
+  }, new Date('2026-12-18T02:00:00Z'), { savedRss: () => ({ batches: [], unavailable: 0 }), onlineIndex: async () => [] });
+  assert.equal(individualChecks, scenario === 'confirmed' ? 0 : 1);
+  assert.equal(analysis.discoveryCoverage[0].incomplete.relevance, scenario === 'unresolved');
+  if (scenario === 'unresolved') assert(!analysis.suggestedRepositories.some(repo => repo.repository === upstream));
+  else assert.equal(analysis.suggestedRepositories[0]?.repository, upstream);
+  assert(!analysis.suggestedRepositories.some(repo => repo.repository === 'example/bench'));
+  assert.equal(analysis.suggestedRepositories.length, 3);
+}
+
+test('a documented upstream absent from search and the group ranking gets an isolated evidence check', t => verifyUpstream(t, 'omitted'));
+test('a wrong passage ID is retried against only the documented upstream', t => verifyUpstream(t, 'invalid'));
+test('a valid repository passage needs no second review', t => verifyUpstream(t, 'confirmed'));
+test('two failed evidence checks are reported as incomplete without losing verified alternatives', t => verifyUpstream(t, 'unresolved'));
 
 test('a weak first shortlist is extended without reviewing the same rejected papers twice', async t => {
   const keyword = 'tensor sharding';

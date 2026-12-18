@@ -1,12 +1,27 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "manifestHash", "policyHash", "paperPolicyHash", "entries"],
+  "required": ["schemaVersion", "manifestHash", "policyHash", "paperPolicyHash", "paperReviews", "entries"],
   "properties": {
     "schemaVersion": { "type": "integer", "enum": [2] },
     "manifestHash": { "type": "string" },
     "policyHash": { "type": "string" },
     "paperPolicyHash": { "type": "string" },
+    "paperReviews": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "verdict", "quote", "reason"],
+        "properties": {
+          "alias": { "type": "string" },
+          "verdict": { "type": "string", "enum": ["direct", "background", "unrelated"] },
+          "topicId": { "type": "string" },
+          "quote": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
     "entries": {
       "type": "array",
       "items": {

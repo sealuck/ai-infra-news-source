@@ -18,11 +18,12 @@ import { loadPaperInterests, paperDirections, paperTopicRuleKey, paperTopicRules
 import { hasAcceleratorKernelEvidence, minimumIndependentPapers, paperContributionCriterion, paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
 import { saveTrackedRepository, trackedRepositories } from './repository-tracking.js';
 import { rankSetupPapers } from './setup-paper-ranking.js';
+import { matchesProjectEvidence, projectPassages } from './setup-project-evidence.js';
 import { keywordDecision, keywordReviewBatches, type KeywordReview } from './setup-keyword-review.js';
 import {
-  compactTerm, groundedReferenceTopics, interestTopicInstructions, isAcceleratorKernel, keywordPattern, matchesContribution,
+  compactTerm, groundedReferenceTopics, infrastructureTerm, interestTopicInstructions, isAcceleratorKernel, keywordPattern, matchesContribution,
   matchesQuotedRule, mergeReferenceTopics, missingInterestInputs, needsReferenceAlternatives, referenceRuleKey,
-  referenceTopicInstructions, setupKeywordPlans, suggestionList, unique, type ReferenceTopic, type SetupTopicSuggestions,
+  referenceTopicInstructions, setupKeywordPlans, suggestionList, unique, withTitleObjective, type ReferenceTopic, type SetupTopicSuggestions,
 } from './setup-keyword-plans.js';
 import { setupPaperId, type setupPaperIndex } from './setup-paper-index.js';
 import { discoverSetupSources, findSetupSocial, hasSetupRepositoryAdoption, setupDiscoveryReader, setupGitHubSearchReader, setupProjectAccounts, setupTermMatch,
@@ -152,6 +153,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const examples = unique(selection.examples.split(/\r?\n/).map(item => item.trim()).filter(Boolean));
   assert(selection.interests || examples.length, '请填写感兴趣的方向或参考论文。');
   const interestInputs = setupInterestInputs(selection.interests);
+  const modelInputs = unique(interestInputs.map(input => infrastructureTerm(input) ?? input));
   const explicitTerms = interestInputs.filter(term => keywordPattern.test(term));
   const explicit = new Set(explicitTerms.map(folded));
   let referenceTerms = new Map<string, string[]>();
@@ -197,18 +199,18 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     sources.onProgress?.('提炼论文方向');
     const response = await model(
       'Normalize the user’s interests to established English technical terminology in the context of their research. '
-      + 'Resolve informal wording, Chinese aliases and shorthand. For instance, in GPU or AI systems, 巨核 means megakernel. '
+      + 'Resolve informal wording, Chinese aliases and shorthand in the context of AI infrastructure, compilers and distributed systems. '
       + 'Base interestKeywords solely on the user’s interest text, without borrowing topics from the reference papers. If the text is empty, return an empty list. '
       + 'Use the most standard spelling for each distinct interest. Avoid duplicate plural or hyphen variants. Single-word technical terms are valid. '
       + interestTopicInstructions
       + 'For each interest, also give up to two alternate technical phrases under aliases. '
       + 'Use wording actually used in papers or source trees. If a project name is part of the topic, include a standard technique phrase or subsystem name. '
       + 'Under repositories, give up to two public GitHub owner/repo names of established upstream implementations '
-      + 'where the implementation is maintained, including subsystems of larger projects. These are lookup hints and will be checked against actual merged changes. '
+      + 'where the implementation is maintained, including subsystems of larger projects. These are lookup hints checked against project documentation and merged changes. '
       + 'Leave an empty array if unsure. '
       + referenceTopicInstructions
       + ' In the same JSON object add "categories" with up to eight official arXiv categories, and "interestKeywords".',
-      { interests: selection.interests, interestInputs, papers: modelPapers(papers, 3600), catalog: Object.fromEntries(arxivCategoryNames) });
+      { interests: modelInputs.join('\n'), interestInputs: modelInputs, papers: modelPapers(papers, 3600), catalog: Object.fromEntries(arxivCategoryNames) });
     const hints = (response ?? {}) as SetupTopicSuggestions;
     function recordTopics(paper: SetupPaper, data: unknown) {
       const topics = groundedReferenceTopics(paper, data);
@@ -235,6 +237,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         for (const paper of batch) recordTopics(paper, retry);
       } catch { /* A missing phrase is surfaced alongside the verified reference. */ }
     }
+    for (const paper of papers) referenceTopics.set(paper.id, withTitleObjective(paper, referenceTopics.get(paper.id) ?? []));
     referenceGaps.push(...papers.filter(paper => !referenceTopics.get(paper.id)?.length).map(paper => paper.id));
     const categories = unique([...papers.flatMap(paper => paper.categories),
       ...suggestionList(hints.categories).flatMap(code => canonicalArxivCategory(code) ?? [])]).slice(0, 8);
@@ -577,14 +580,21 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const chosenAuthors = new Map<string, Set<string>>();
   const projectLimit = scopes.length > 1 ? 2 : 3;
   const groups = discovery.filter(group => group.repositories.length || group.works.length);
+  const failedRanking = new Set<string>();
   const rankings = await Promise.allSettled(groups.map(async group => {
     const groupWorks = new Map(group.works.map(work => works.get(folded(work.title)) ?? work)
       .filter(work => !group.acceleratorKernel || isAcceleratorKernel(work.title, work.abstract ?? ''))
       .map(work => [folded(work.url), work]));
-    const candidates = group.repositories.map(repo => ({ repository: repo.repository, project: repo.project,
+    const benchmarkFocus = /\b(?:benchmarks?|benchmarking|evaluation)\b/i.test(group.terms[0] ?? '');
+    const candidates = group.repositories.filter(repo => benchmarkFocus || repo.changes?.length
+      || !/\b(?:benchmarks?|benchmarking|leaderboard|evaluation suite)\s+(?:for|of)\b/i.test(repo.excerpt)
+      || /\b(?:implements?|compiler|runtime|code generator|optimizer)\b/i.test(repo.excerpt))
+      .map(repo => ({ repository: repo.repository, project: repo.project, stars: repo.stars, documented: repo.documented,
       excerpt: repo.excerpt, readme: repo.readme.slice(0, 3000), changes: repo.changes, clueIds: [group.id] }))
       .filter(repo => !group.acceleratorKernel || isAcceleratorKernel(
-        [repo.excerpt, repo.readme, ...(repo.changes ?? []).map(change => change.title)].join(' '), ''));
+        [repo.excerpt, repo.readme, ...(repo.changes ?? []).map(change => change.title)].join(' '), ''))
+      .map((repo, index) => ({ ...repo, passages: projectPassages(repo, index) }));
+    const forReview = ({ readme, ...repo }: typeof candidates[number]) => repo;
     if (!candidates.length && !groupWorks.size) return { group, projects: [], publications: [], authors: [] };
     const ranking = await model(
         'Rank candidates for this research direction. Search phrases and aliases only explain how candidates were found. '
@@ -598,16 +608,19 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         + 'An established upstream system can implement the same technique without matching the paper title or experimental setup. '
         + 'Prefer canonical upstream projects and keep directly documented implementations ahead of a general project with only a related pull request. '
         + 'Use the project description, documentation, or a merged pull request to establish what is implemented. A matching name alone is insufficient. '
-        + 'Exclude lists of papers, tutorials, and repositories that only visualize, wrap or mention the method. List up to '
-        + projectLimit + ' repositories for this focus, best supported first. '
+        + 'Exclude lists of papers, tutorials, and repositories that only visualize, wrap or mention the method. '
+        + 'Exclude benchmark-only projects unless the requested direction is benchmarking. '
+        + 'Evaluate each repository independently. Return all qualifying implementations, best supported first. '
+        + 'For each repository select the key of one passage from its own passages that directly establishes the implementation. '
+        + 'Use this key as evidenceId. Do not rewrite or concatenate passages. Popularity alone is never evidence. '
         + paperContributionCriterion + ' An author can be selected only through a relevant work. Never infer social handles. '
-        + 'For each chosen repository or paper, copy a short verbatim evidence span from its supplied description, README, change title, paper title or abstract. '
+        + 'For each chosen paper, copy a short verbatim evidence span from its supplied title or abstract. '
         + 'The span must substantiate the contribution to this direction. Leave candidates out when evidence is insufficient. '
-        + 'Copy identities exactly. Return JSON: {"repositories":[{"repository":"","evidence":""}],"works":[{"url":"","evidence":""}],"authors":[]}.',
+        + 'Copy identities exactly. Return JSON: {"repositories":[{"repository":"","evidenceId":""}],"works":[{"url":"","evidence":""}],"authors":[]}.',
         { keywords: group.terms, focus: { id: group.id, terms: group.terms, context: group.context, implementations: group.implementations,
           artifact: group.acceleratorKernel ? acceleratorArtifact : undefined,
           reference: group.paper ? { title: group.paper.title, abstract: group.paper.abstract } : undefined },
-          repositories: candidates,
+          repositories: candidates.map(forReview),
           works: [...groupWorks.values()].map(({ title, url, abstract, authors }) =>
             ({ title, url, abstract,
               authors: unique([...authors.slice(0, 7), ...authors.slice(-2)].map(author => author.name)) })) });
@@ -615,28 +628,59 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     assert(Array.isArray(result?.repositories) && Array.isArray(result.works) && Array.isArray(result.authors), '模型未返回可用的筛选结果。');
     const names = (values: unknown[], field: string) => suggestionList(values.map(item => item && typeof item === 'object'
       ? (item as Record<string, unknown>)[field] : item));
-    function verifiedChoices<T>(values: unknown[], field: string, options: Map<string, T>, sources: (item: T) => string[]) {
+    function verifiedChoices<T>(values: unknown[], field: string, options: Map<string, T>,
+      matches: (item: T, entry: Record<string, unknown>) => boolean) {
       const verified = new Set<T>();
       for (const value of values) {
         if (!value || typeof value !== 'object') continue;
         const entry = value as Record<string, unknown>;
         const key = entry[field];
-        if (typeof key !== 'string' || typeof entry.evidence !== 'string') continue;
+        if (typeof key !== 'string') continue;
         const item = options.get(folded(key));
-        const quote = folded(entry.evidence.trim());
-        if (item && quote.length >= 8 && sources(item).some(text => folded(text).includes(quote))) verified.add(item);
+        if (item && matches(item, entry)) verified.add(item);
       }
       return [...verified];
     }
     const repositories = new Map(candidates.map(repo => [folded(repo.repository), repo]));
-    const projects = verifiedChoices(result.repositories, 'repository', repositories,
-      repo => [repo.excerpt, repo.readme, ...(repo.changes ?? []).map(change => change.title)])
-      .sort((a, b) => Number(b.repository === group.documented?.repository) - Number(a.repository === group.documented?.repository))
+    const unresolved = new Set<typeof candidates[number]>();
+    const projectEvidence = (repo: typeof candidates[number], entry: Record<string, unknown>) => {
+      if (matchesProjectEvidence(repo, entry)) return true;
+      unresolved.add(repo);
+      return false;
+    };
+    const qualified = verifiedChoices(result.repositories, 'repository', repositories, projectEvidence);
+    const upstream = group.documented && repositories.get(folded(group.documented.repository));
+    if (upstream && !qualified.includes(upstream)) {
+      // Recheck a documented implementation in isolation. The group ranking
+      // may omit it or quote a passage that could not be verified.
+      const second = await model(
+        'Check whether this project itself implements the requested research technique. Exclude incidental mentions, '
+        + 'reading lists, wrappers and benchmarks that only evaluate others. Ignore popularity. If directly relevant, '
+        + 'select the key of the passage from project.passages that demonstrates the implementation. Otherwise return an empty array. '
+        + 'Return JSON: {"repositories":[{"repository":"","evidenceId":""}]}.',
+        { direction: group.terms[0], context: group.context, reference: group.paper?.title, project: forReview(upstream) })
+        .catch(() => undefined) as { repositories?: unknown[] } | undefined;
+      if (!Array.isArray(second?.repositories)) unresolved.add(upstream);
+      else if (!second.repositories.length) unresolved.delete(upstream);
+      else {
+        const confirmed = verifiedChoices(second.repositories, 'repository',
+          new Map([[folded(upstream.repository), upstream]]), projectEvidence);
+        if (!confirmed.length) unresolved.add(upstream);
+        qualified.push(...confirmed);
+      }
+    }
+    if ([...unresolved].some(repo => !qualified.includes(repo))) failedRanking.add(group.id);
+    const projects = qualified
+      .sort((a, b) => Number(b === upstream) - Number(a === upstream)
+        || Number(!!b.documented) - Number(!!a.documented)
+        || (a.documented ? (b.stars ?? 0) - (a.stars ?? 0) : 0))
       .slice(0, projectLimit).map(repo => repo.repository);
-    const publications = verifiedChoices(result.works, 'url', groupWorks, work => [work.title, work.abstract ?? '']);
+    const publications = verifiedChoices(result.works, 'url', groupWorks, (work, entry) => {
+      const quote = typeof entry.evidence === 'string' ? folded(entry.evidence) : '';
+      return quote.length >= 8 && [work.title, work.abstract ?? ''].some(text => folded(text).includes(quote));
+    });
     return { group, projects, publications, authors: names(result.authors, 'name') };
   }));
-  const failedRanking = new Set<string>();
   for (const [index, result] of rankings.entries()) {
     if (result.status === 'rejected') {
       failedRanking.add(groups[index].id);
@@ -895,7 +939,7 @@ export async function analyzeSetup(snapshot: ReturnType<typeof setupSnapshot>, s
 function verifiedSetupKeywords(keywords: SetupAnalysis['keywords']) {
   const ruleWords = (words: unknown): words is string[] => Array.isArray(words) && words.every(word =>
     typeof word === 'string' && keywordPattern.test(word.normalize('NFKC').trim()));
-  return keywords.flatMap(item => {
+  const verified = keywords.flatMap(item => {
     if (item.validated !== true || !Number.isSafeInteger(item.independent) || item.independent < minimumIndependentPapers) return [];
     if (item.rule === undefined) return keywordPattern.test(item.term) ? [item] : [];
     const term = item.term.trim();
@@ -908,6 +952,18 @@ function verifiedSetupKeywords(keywords: SetupAnalysis['keywords']) {
       if (!(error instanceof assert.AssertionError)) throw error;
       return [];
     }
+  });
+  // Old previews may contain a scoped copy of an already verified standalone
+  // rule. Keep all linked directions, without introducing an untested rule.
+  const standalone = new Map(verified.flatMap(item => item.rule && !item.rule.requiresAny.length
+    ? [[setupKeywordChoice(item), item] as const] : []));
+  return verified.filter(item => {
+    const rule = item.rule;
+    if (!rule || rule.terms.length !== 1 || !rule.requiresAny.some(term => setupTermMatch(rule.terms[0], term))) return true;
+    const same = standalone.get(setupKeywordChoice({ term: item.term, rule: { ...rule, requiresAny: [] } }));
+    if (!same) return true;
+    same.directions = unique([...(same.directions ?? [same.term]), ...(item.directions ?? [item.term])]);
+    return false;
   });
 }
 

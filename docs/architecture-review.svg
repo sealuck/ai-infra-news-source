@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1832 1512" width="1832" height="1512" role="img" aria-labelledby="title3 desc3">
+<title id="title3">日报论文评分与 Agent 复核</title>
+<desc id="desc3">启用论文方向筛选时，程序先检查每组规则。只有严格匹配未通过、但仍有有效线索的论文才进入贡献复核。图中箭头表示判定去向。</desc>
+<defs><marker id="arrow3b" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#285683" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow3g" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#03675F" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow3o" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#98442F" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow3p" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#645092" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker><marker id="arrow3k" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" refX="12" refY="6.5" orient="auto-start-reverse"><path fill="#375166" d="M0 0 L13 6.5 L0 13 L3 6.5 Z"/></marker></defs>
+<rect width="100%" height="100%" fill="#F5F7F8"/>
+<g data-edge="e1"><path d="M560 338.5 L660 338.5" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3b)"/></g>
+<g data-edge="e2"><path d="M1172 338.5 L1272 338.5" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3g)"/></g>
+<g data-edge="e3"><path d="M211.84 457 L211.84 522" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3b)"/></g>
+<g data-edge="e4"><path d="M211.84 759 L211.84 824" fill="none" stroke="#98442F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3o)"/></g>
+<g data-edge="e5"><path d="M560 640.5 L660 640.5" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3g)"/></g>
+<g data-edge="e6"><path d="M823.84 522 L823.84 457" fill="none" stroke="#03675F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3g)"/></g>
+<g data-edge="e7"><path d="M823.84 759 L823.84 824" fill="none" stroke="#98442F" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3o)"/></g>
+<g data-edge="e8"><path d="M1435.84 457 L1435.84 522" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3b)"/></g>
+<g data-edge="e9"><path d="M1435.84 759 L1435.84 824" fill="none" stroke="#285683" stroke-width="2.45" stroke-linejoin="round" marker-end="url(#arrow3b)"/></g>
+<g data-edge="e10"><path d="M1172 640.5 L1272 640.5" fill="none" stroke="#375166" stroke-width="2.45" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#arrow3k)"/></g>
+<rect x="48" y="37" width="31" height="31" rx="6" fill="#fff" stroke="#963F2C" stroke-width="2.4"/>
+<rect x="59" y="48" width="31" height="31" rx="6" fill="#963F2C" stroke="none" stroke-width="1.6"/>
+<text x="108" y="65.9" fill="#132C42" font-size="28" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">AI Infra 日报</text>
+<rect x="306" y="38" width="2" height="37" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
+<text x="336" y="67.1" fill="#132C42" font-size="34" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">日报论文评分与 Agent 复核</text>
+<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2026-12-17      ·      03 / 04</text>
+<text x="49" y="118.5" fill="#334C61" font-size="21" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">启用论文方向筛选时，程序先检查每组规则。只有严格匹配未通过、但仍有有效线索的论文才进入贡献复核。图中箭头表示判定去向。</text>
+<rect x="48" y="147" width="1736" height="1.4" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
+<text x="48" y="192.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">01</text>
+<text x="91" y="192.8" fill="#132C42" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">本地粗筛与补充召回</text>
+<text x="660" y="192.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">02</text>
+<text x="703" y="192.8" fill="#132C42" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">候选分流与模型精筛</text>
+<text x="1272" y="192.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">03</text>
+<text x="1315" y="192.8" fill="#132C42" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">编辑评审与发布校验</text>
+<g data-node="match">
+<rect x="48" y="220" width="512" height="237" rx="12" fill="#E9F1FB" stroke="#ABC5DC" stroke-width="1.6"/>
+<rect x="49" y="240" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="70" y="260.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">同组、同句匹配</text>
+<text x="70" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">matchPaperInterest · rankPaperTerms</text>
+<text x="70" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">关键词中任一个即可，语境词可留空</text>
+<text x="70" y="355.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">若有语境词，须同一标题或摘要句命中任一个</text>
+<text x="70" y="382.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">同一方向的多组规则分别判断，任一组可通过</text>
+<text x="70" y="409.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题排除词优先，专用算子规则另查技术对象</text>
+<text x="70" y="436.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">通过技术证据检查后，取各组最高分</text>
+</g>
+<g data-node="eligible">
+<rect x="660" y="220" width="512" height="237" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="661" y="240" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="682" y="260.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">常规候选</text>
+<text x="682" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">reviewDaily · screenNews · groupNews</text>
+<text x="682" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">严格匹配的论文直接参加选稿</text>
+<text x="682" y="355.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">仓库、X 与博客按各自规则进入同一候选池</text>
+<text x="682" y="382.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">PR 须体现重要功能或可量化的性能进展</text>
+<text x="682" y="409.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按论文、帖子、发布或 PR 的具体链接分组</text>
+<text x="682" y="436.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">显式关联的证据由编辑合并判断</text>
+</g>
+<g data-node="editor">
+<rect x="1272" y="220" width="512" height="237" rx="12" fill="#E4F5EF" stroke="#96C9BB" stroke-width="1.6"/>
+<rect x="1273" y="240" width="5" height="26" rx="2" fill="#03675F" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="260.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">模型选稿</text>
+<text x="1294" y="292.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">assessDailyWithLlm  /  Codex CLI</text>
+<text x="1294" y="328.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">对照候选原文、署名、事件组和近期日报</text>
+<text x="1294" y="355.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">判断实际进展，排除重复或仅有背景的内容</text>
+<text x="1294" y="382.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">生成中文标题、正文、技术依据与来源</text>
+<text x="1294" y="409.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">API 编辑按事件组分批，保留同组证据</text>
+<text x="1294" y="436.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">可不选任何条目，不设每日录取分数线</text>
+</g>
+<g data-node="weak">
+<rect x="48" y="522" width="512" height="237" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="49" y="542" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="70" y="562.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">放宽到同组跨句</text>
+<text x="70" y="594.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">dailyPaperMatch · requiresReview</text>
+<text x="70" y="630.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">重新纳入摘要背景句检查关键词线索</text>
+<text x="70" y="657.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">关键词与语境词可以分处标题和摘要不同句</text>
+<text x="70" y="684.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">同一规则组内组合，不能跨组拼词</text>
+<text x="70" y="711.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">同句命中但缺少技术佐证的也可能送审</text>
+<text x="70" y="738.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题排除与专用算子要求依然有效</text>
+</g>
+<g data-node="contribution">
+<rect x="660" y="522" width="512" height="237" rx="12" fill="#E4F5EF" stroke="#96C9BB" stroke-width="1.6"/>
+<rect x="661" y="542" width="5" height="26" rx="2" fill="#03675F" stroke="none" stroke-width="1.6"/>
+<text x="682" y="562.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">模型判断论文贡献</text>
+<text x="682" y="594.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">reviewPaperContributions · paperReviewQueue</text>
+<text x="682" y="630.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">输入标题、完整摘要与已启用方向说明</text>
+<text x="682" y="657.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">核实跨句线索是否指向同一技术贡献</text>
+<text x="682" y="684.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">原方向不符时，逐项比对其他启用方向</text>
+<text x="682" y="711.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">选择最直接的方向，给出原句依据和中文理由</text>
+<text x="682" y="738.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">API 默认每批 8 篇，失败重试该批一次</text>
+</g>
+<g data-node="verify">
+<rect x="1272" y="522" width="512" height="237" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
+<rect x="1273" y="542" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="562.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">程序校验</text>
+<text x="1294" y="594.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">prepareDailyPublication · validatePaperReviews</text>
+<text x="1294" y="630.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每篇待复核论文必须有且仅有一条结论</text>
+<text x="1294" y="657.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">原文引句至少 8 个字符，必须逐字匹配</text>
+<text x="1294" y="684.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">改判须指向启用方向，发布方向须一致</text>
+<text x="1294" y="711.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">核对清单和策略哈希、时间、证据与事件去重</text>
+<text x="1294" y="738.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">条目不合规或复核结果不全时阻止发布</text>
+</g>
+<g data-node="fail">
+<rect x="48" y="824" width="512" height="237" rx="12" fill="#FCEEE8" stroke="#DFB19E" stroke-width="1.6"/>
+<rect x="49" y="844" width="5" height="26" rx="2" fill="#98442F" stroke="none" stroke-width="1.6"/>
+<text x="70" y="864.5" fill="#98442F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">本地排除</text>
+<text x="70" y="896.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">eligible = false</text>
+<text x="70" y="932.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题命中排除词，或没有任何可用组</text>
+<text x="70" y="959.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">例如有关键词，标题和摘要中却没有所需语境</text>
+<text x="70" y="986.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">算子组要求在标题或贡献句找到加速器线索</text>
+<text x="70" y="1013.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">同时还要找到 kernel 或 operator 线索</text>
+<text x="70" y="1040.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">这些未命中记录不交给模型</text>
+</g>
+<g data-node="verdict">
+<rect x="660" y="824" width="512" height="237" rx="12" fill="#FCEEE8" stroke="#DFB19E" stroke-width="1.6"/>
+<rect x="661" y="844" width="5" height="26" rx="2" fill="#98442F" stroke="none" stroke-width="1.6"/>
+<text x="682" y="864.5" fill="#98442F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">复核结论的去向</text>
+<text x="682" y="896.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">direct  /  background  /  unrelated</text>
+<text x="682" y="932.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">直接贡献可保留原方向或改判到新方向</text>
+<text x="682" y="959.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">背景提及指只用作实验平台、对照或背景</text>
+<text x="682" y="986.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">研究对象不同或没有独立贡献则判为无关</text>
+<text x="682" y="1013.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">后两类不进入日报选稿，保留复核记录</text>
+<text x="682" y="1040.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">结论缺失或无法核对，不能当作通过</text>
+</g>
+<g data-node="write">
+<rect x="1272" y="824" width="512" height="237" rx="12" fill="#132C42" stroke="#132C42" stroke-width="1.6"/>
+<rect x="1273" y="844" width="5" height="26" rx="2" fill="#9FE3CC" stroke="none" stroke-width="1.6"/>
+<text x="1294" y="864.5" fill="#FFFFFF" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">写入本地日报</text>
+<text x="1294" y="896.2" fill="#C3DAE9" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">publishDaily · importDigests</text>
+<text x="1294" y="932.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按事件和版本保存本期入选结果</text>
+<text x="1294" y="959.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">记录证据、覆盖缺口和归期信息</text>
+<text x="1294" y="986.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">发布后可补齐论文评读、配图和署名资料</text>
+<text x="1294" y="1013.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">工作台从 SQLite 读取当日与历史内容</text>
+<text x="1294" y="1040.9" fill="#F4FCFF" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">公开站由独立的静态导出入口生成</text>
+</g>
+<g data-label="e1">
+<text x="610" y="324.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">严格命中</text>
+</g>
+<g data-label="e2">
+<text x="1222" y="324.2" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">候选</text>
+</g>
+<g data-label="e3">
+<text x="289.84000000000003" y="495.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">未命中且未被排除</text>
+</g>
+<g data-label="e4">
+<text x="273.84000000000003" y="797.2" fill="#98442F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">仍无有效线索</text>
+</g>
+<g data-label="e5">
+<text x="610" y="626.2" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">有线索</text>
+</g>
+<g data-label="e6">
+<text x="893.84" y="495.2" fill="#03675F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">直接贡献可参评</text>
+</g>
+<g data-label="e7">
+<text x="885.84" y="797.2" fill="#98442F" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">记录全部结论</text>
+</g>
+<g data-label="e8">
+<text x="1481.84" y="495.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">选稿结果</text>
+</g>
+<g data-label="e9">
+<text x="1481.84" y="797.2" fill="#285683" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">校验通过</text>
+</g>
+<g data-label="e10">
+<text x="1222" y="626.2" fill="#375166" font-size="16" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="middle">查验结论</text>
+</g>
+<rect x="48" y="1112" width="1736" height="230" rx="12" fill="#E9F1FB" stroke="#ABC5DC" stroke-width="1.6"/>
+<text x="74" y="1150.8" fill="#285683" font-size="22" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">匹配分衡量证据出现的位置，模型按技术贡献作出分类</text>
+<text x="74" y="1195.9" fill="#285683" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">10  /  8  /  6  /  0</text>
+<text x="300" y="1195.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题命中得 10 分，摘要贡献句得 8 分，其他可用摘要句得 6 分，无有效命中为 0。严格匹配取最高分，重复出现不累加。</text>
+<text x="74" y="1230.9" fill="#285683" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">贡献句识别</text>
+<text x="300" y="1230.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">正则识别 we propose、we thus present 等表达。识别到贡献句后，严格匹配会跳过部分背景和基线比较句。</text>
+<text x="74" y="1265.9" fill="#285683" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">泛编译词</text>
+<text x="300" y="1265.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">compiler 等宽泛术语还要有编译研究焦点和技术证据。仅提到工具或平台的同名词不会直接通过严格匹配。</text>
+<text x="74" y="1300.9" fill="#285683" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">跨句例子</text>
+<text x="300" y="1300.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">关键词为 coding agent，语境词为 kernel。若第一句介绍智能体、第二句说明生成内核，先送模型确认两句是否描述同一项工作。</text>
+<rect x="48" y="1363" width="1736" height="108" rx="12" fill="#ECF1F4" stroke="#B7C9D5" stroke-width="1.6"/>
+<text x="74" y="1405.9" fill="#375166" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">非论文排序</text>
+<text x="300" y="1405.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题命中技术信号和发布信号各加 1 分。X 与合并 PR 的编辑索引优先轮换来源，排序本身不等于录取。</text>
+<text x="74" y="1440.9" fill="#375166" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">模型调用</text>
+<text x="300" y="1440.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">API 按批次生成方向与证据输入。Codex CLI 通过脚本读取候选索引和原始证据，两条路径都必须经过发布校验。</text>
+</svg>

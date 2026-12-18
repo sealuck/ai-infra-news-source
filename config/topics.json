@@ -2,42 +2,50 @@
   {
     "id": "compiler",
     "parentId": null,
-    "label": "编译器"
+    "label": "编译器",
+    "paperScope": "机器代码、张量程序和可复用编译基础设施的变换、分析、优化及实测。仅借用编译一词的流程编排、工具调用和应用规则转换不算。"
   },
   {
     "id": "compiler/mlir",
     "parentId": "compiler",
-    "label": "MLIR 与 Dialect"
+    "label": "MLIR 与 Dialect",
+    "paperScope": "多层中间表示、方言及其变换。"
   },
   {
     "id": "compiler/codegen",
     "parentId": "compiler",
-    "label": "算子代码生成"
+    "label": "算子代码生成",
+    "paperScope": "加速器算子的实现、生成、优化、性能剖析和专项基准。"
   },
   {
     "id": "compiler/layout",
     "parentId": "compiler",
-    "label": "张量布局与布局代数"
+    "label": "张量布局与布局代数",
+    "paperScope": "张量到存储和线程的映射、重排及代数表示。"
   },
   {
     "id": "compiler/graph",
     "parentId": "compiler",
-    "label": "图编译与融合"
+    "label": "图编译与融合",
+    "paperScope": "计算图变换、融合和冗余计算消除。"
   },
   {
     "id": "compiler/scheduling",
     "parentId": "compiler",
-    "label": "调度与流水"
+    "label": "调度与流水",
+    "paperScope": "训练或推理的算子执行计划、计算复用、工作划分、访存与通信重叠、流水化。"
   },
   {
     "id": "compiler/lowering",
     "parentId": "compiler",
-    "label": "异构后端与 lowering"
+    "label": "异构后端与 lowering",
+    "paperScope": "从高层程序到设备指令的转换和硬件适配。"
   },
   {
     "id": "compiler/verification",
     "parentId": "compiler",
-    "label": "编译正确性验证"
+    "label": "编译正确性验证",
+    "paperScope": "程序变换、编译器或加速器算子本身的正确性。仅用编译器做硬件、定理或应用验证不算。"
   },
   {
     "id": "runtime",
@@ -52,7 +60,8 @@
   {
     "id": "runtime/serving",
     "parentId": "runtime",
-    "label": "服务与调度"
+    "label": "服务与调度",
+    "paperScope": "推理执行、解码、注意力计算、缓存与请求调度的技术进展或系统性实测。纯训练优化请另查计算图和算子调度。"
   },
   {
     "id": "distributed",
@@ -82,12 +91,14 @@
   {
     "id": "compiler/agent-tuning",
     "parentId": "compiler",
-    "label": "Agent 算子生成与调优"
+    "label": "Agent 算子生成与调优",
+    "paperScope": "智能体或模型生成、搜索、调优加速器算子，也包括专用于评测所生成算子的基准、计时与正确性检查。"
   },
   {
     "id": "compiler/triton-tuning",
     "parentId": "compiler",
-    "label": "Triton 算子调优"
+    "label": "Triton 算子调优",
+    "paperScope": "Triton 算子的参数搜索与自动调优。"
   },
   {
     "id": "compiler/lowering/pim",

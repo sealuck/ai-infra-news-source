@@ -46,6 +46,39 @@ test('keyword suggestions explain each default and show only nonzero archive mat
   assert.doesNotMatch(html, /命中已归档论文 0 篇|Do not embed sample abstracts|新增数可能重叠/);
 });
 
+test('pending social suggestions and repositories follow their selected keywords without enabling paused accounts', () => {
+  const input = (name: string, value: string, key: string, links: string[], initial: boolean) => ({
+    name, value, dataset: { setupChoice: key, setupKeywords: links.length ? JSON.stringify(links) : undefined },
+    defaultChecked: initial, checked: initial,
+  });
+  const first = input('keyword', 'mega', '', [], false);
+  const second = input('keyword', 'evolution', '', [], true);
+  const pending = input('newAuthor', 'A', 'pending:a', ['mega'], true);
+  const shared = input('newRepository', 'org/project', 'repository:org/project', ['mega','evolution'], true);
+  const paused = input('author', 'B', 'paused:account:b', ['mega'], false);
+  const choices = [first, second, pending, shared, paused];
+  const setup = {
+    elements: { namedItem: () => ({ value: 'draft' }) },
+    querySelector: (selector: string) => selector === '.setup-status' ? { dataset: {} } : null,
+    querySelectorAll: () => choices,
+  };
+  let change!: (event: { target: typeof first }) => void;
+  runInNewContext(collectionSetupClient, {
+    document: { querySelectorAll: () => [setup] },
+    onPage: (_node: unknown, event: string, handler: typeof change) => { if (event === 'change') change = handler; },
+  });
+  const toggle = (target: typeof first) => { target.checked = !target.checked; change({ target }); };
+  assert(!pending.checked && shared.checked);
+  toggle(first);
+  assert(pending.checked && shared.checked && !paused.checked);
+  toggle(first);
+  assert(!pending.checked && shared.checked);
+  toggle(second);
+  assert(!shared.checked);
+  toggle(first);
+  assert(shared.checked && pending.checked);
+});
+
 test('keyword totals count the selected union after changes, refresh and clearing the last checkbox', () => {
   const { html, keys } = review();
   let saved = '';

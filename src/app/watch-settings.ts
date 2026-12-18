@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { paperSignature, parsePaperReading } from './paper-reading.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -176,8 +177,7 @@ export function editableWatchTargets(db: DatabaseSync) {
     const note = String(setting?.note ?? (originLink && /^来自你归档的「.*」。$/s.test(reason) ? '' : reason));
     const categories = JSON.parse(String(setting?.categories_json ?? '[]')) as string[];
     const paperNames = new Set([target.name, ...profile ? [profile.name, ...profile.aliases] : []].map(normalizedByline));
-    const byline = origin?.evidence_json ? (JSON.parse(String(origin.evidence_json)) as
-      { html?: { byline?: { name: string; affiliations: string[] }[] } }).html?.byline : undefined;
+    const byline = origin?.evidence_json ? paperSignature(parsePaperReading(String(origin.evidence_json))).byline : undefined;
     const signed = byline?.find(person => paperNames.has(normalizedByline(person.name)))?.affiliations;
     const established = affiliations.get(target.id) ?? signed ?? [];
     const organization = String(setting?.organization ?? (established.length ? [...new Set(established)].join(' · ') : curated?.organization ?? ''));

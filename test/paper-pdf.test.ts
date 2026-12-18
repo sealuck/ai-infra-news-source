@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { pdfSignature, readPaperPdf } from '../src/collectors/paper-pdf.js';
+import { openAlexBylineName } from '../src/collectors/paper-author-sources.js';
+import { enrichPaperReadings, paperSignature, readPaperReading } from '../src/app/paper-reading.js';
+import { bylineIndex } from '../src/app/byline-index.js';
+import { importDigests } from '../src/app/import-digests.js';
+import { openDatabase } from '../src/db/connection.js';
+
+const key = '2612.12345v2';
+const paper = { title: 'An Optimizing Compiler', authors: ['Jane Compiler', 'John Smith'] };
+const lines = [paper.title, 'Jane Compiler1 John Smith2', '1Alpha University 2Beta Research', 'Abstract'];
+const page = { stamp: key, lines, notes: [] };
+
+test('PDF evidence requires the correct version, title and signed authors before invoking a model', async () => {
+  for (const data of [{ ...page, stamp: '2612.12345v1' }, { ...page, lines: ['Different paper', ...lines.slice(1)] },
+    { ...page, lines: [paper.title, 'Other Person', ...lines.slice(2)] }]) {
+    assert.equal(await pdfSignature(key, data, paper, async () => assert.fail('wrong document')), null);
+  }
+  const accepted = await pdfSignature(key, { ...page, lines: [...lines, 'Other University'] }, paper,
+    async () => ({ affiliations: ['Beta Research', 'Jane Compiler', 'Invented Labs', 'Other University', 'Alpha University'] }));
+  assert.deepEqual(accepted?.byline.map(p => p.affiliations), [['Alpha University'], ['Beta Research']]);
+  assert.deepEqual(accepted?.affiliations, ['Beta Research', 'Alpha University']);
+  const fallback = await pdfSignature(key, page, paper, async () => { throw new Error('offline'); });
+  assert.deepEqual(fallback?.affiliations, ['Alpha University', 'Beta Research']);
+});
+
+test('PDF footnotes, team credits and ambiguous columns never invent per-author affiliations', async () => {
+  const notes = ['1North University 2South Univer-', 'sity. Correspondence to: Jane Compiler jane@example.org'];
+  const result = await pdfSignature(key, { lines: [lines[0], lines[1], 'Abstract'], notes }, paper,
+    async fragments => {
+      assert(!JSON.stringify(fragments).includes('@'));
+      return { affiliations: ['North University', 'South University'] };
+    });
+  assert.deepEqual(result?.byline.map(a => a.affiliations), [['North University'], ['South University']]);
+  const columns = await pdfSignature(key, { lines: [paper.title, 'Jane Compiler | John Smith', 'Alpha University | Beta Research', 'Abstract'], notes: [] }, paper);
+  assert.deepEqual(columns?.affiliations, ['Alpha University', 'Beta Research']);
+  assert(columns?.byline.every(p => !p.affiliations.length));
+  const team = { stamp: key, lines: [paper.title, 'Compiler Team, Testing Studio*', 'Code: https://example.org', 'Abstract'],
+    notes: ['*Corresponding to: Jane Compiler'] };
+  assert.deepEqual((await pdfSignature(key, team, paper))?.affiliations, ['Testing Studio']);
+  assert.deepEqual((await pdfSignature(key, team, paper))?.byline, []);
+  assert.equal(await pdfSignature(key, { ...team, notes: [] }, paper), null);
+});
+
+test('OpenAlex recognizes spaces between initials but keeps order, hyphens and distinct letters', () => {
+  assert.equal(openAlexBylineName('John C.S. Liu'), openAlexBylineName('Liu, John C. S.'));
+  assert.equal(openAlexBylineName('Felix X.-F. Ye'), openAlexBylineName('Ye, Felix X. -F.'));
+  for (const other of ['Smith, J. F.', 'Smith, F.-J.', 'Smith, J.-B.'])
+    assert.notEqual(openAlexBylineName('J.-F. Smith'), openAlexBylineName(other));
+});
+
+// Small real single-page PDF, with byte offsets computed so the decoder exercises its normal path.
+function document() {
+  const text = 'BT /F 12 Tf 70 740 Td (An Optimizing Compiler) Tj 0 -20 Td (Jane Compiler) Tj 0 -20 Td (Alpha University) Tj 0 -20 Td (Abstract) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + text.length + ' >>\nstream\n' + text + '\nendstream',
+  ];
+  let pdf = '%PDF-1.4\n', xref = 'xref\n0 6\n0000000000 65535 f \n';
+  objects.forEach((value, i) => {
+    xref += String(pdf.length).padStart(10, '0') + ' 00000 n \n';
+    pdf += (i + 1) + ' 0 obj\n' + value + '\nendobj\n';
+  });
+  return pdf + xref + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF';
+}
+
+test('background verification uses a versioned PDF after an HTML timeout and caches it independently', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const utc = '2026-12-02T12:00:00.000Z', externalId = key.slice(0, -2);
+  const name = paper.authors[0];
+  importDigests(db, { schemaVersion: 1, id: 'pdf', source: 'test', entries: [{
+    eventId: 'arxiv:' + externalId, eventKind: 'paper', revisionKey: 'v2', topicId: 'compiler/mlir',
+    title: paper.title, reasonToRead: paper.title, targets: [], references: [], reports: [{ issue: '2026-12-03', section: 'new' }],
+    summary: { digest: paper.title, authorEvidence: { date: '2026-12-02', notes: [], identities: [
+      { name, authorId: 'https://openalex.org/A54321', paper: 'https://openalex.org/W98765' },
+    ] } },
+    primary: { source: 'arxiv', scope: externalId, externalId, revisionKey: 'v2', url: 'https://arxiv.org/abs/' + key,
+      published: { precision: 'instant', utc }, submitted: null, payload: { title: paper.title,
+        abstract: 'Compiler test', authors: [name], history: [{ version: 'v1', submittedAt: utc }] } },
+  }] });
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    requests.push(url);
+    if (url.includes('/html/')) throw new DOMException('timeout', 'TimeoutError');
+    return new Response(document());
+  });
+  const [job] = await enrichPaperReadings(db);
+  assert.equal(job.retry, false);
+  assert.equal(job.verification.affiliations, 'verified');
+  const reading = readPaperReading(db, job.revisionId)!;
+  assert.equal(reading.evidence.html, undefined);
+  assert.equal(paperSignature(reading.evidence).url, 'https://arxiv.org/pdf/' + key);
+  assert.deepEqual(bylineIndex(db).credits.get(job.revisionId)?.affiliations, ['Alpha University']);
+  db.exec("UPDATE paper_reading SET retry_after_utc='2000-01-01'");
+  await enrichPaperReadings(db);
+  assert.deepEqual(requests, ['https://arxiv.org/html/' + key, 'https://arxiv.org/pdf/' + key]);
+  assert.equal(await readPaperPdf('unversioned', paper), null);
+});

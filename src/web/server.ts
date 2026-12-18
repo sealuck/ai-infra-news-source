@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { root, transaction } from '../db/connection.js';
+import { retryNotice } from '../app/collection-retry.js';
 import { setAwardAuto, updateAwards } from '../app/award-updates.js';
 import { refreshInstitutions } from '../app/paper-credits.js';
 import { DEFAULT_HISTORY_MONTHS, getEvent, historyFilters, historyMonths, latestEdition, listHistoryPage, listItems, listTopics, type Filters, type ReviewListState } from '../app/queries.js';
@@ -17,6 +18,8 @@ import { changeTrackingTags } from '../app/tracking-tags.js';
 import { decideRepository, removeTrackedRepository, saveTrackedRepository } from '../app/repository-tracking.js';
 import { settingsPage, updatedTrackingBadges, watchCandidatesPath, watchTargetConfigured } from './settings.js';
 import { collectionSetupClient } from './collection-setup.js';
+import { awardInsights } from '../app/award-insights.js';
+import { awardClient, awardLists } from './award-insights.js';
 import { analyzeSetup, applySetup, readSetupDraft, saveSetupDraft, setupModel, setupPageTitle, setupSelection, setupSnapshot } from '../app/collection-setup.js';
 import { setupPaperIndex } from '../app/setup-paper-index.js';
 import { searchSetupOpenAlex, setupDiscoveryReader } from '../app/setup-discovery.js';
@@ -209,8 +212,10 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
     + '<p role="status" data-history-status></p></div>' : '';
   const math = Boolean(next) || entries.some(entry => entry.blocks.some(block => /[$]|\\[\[(]/.test(block.text)));
   const allHistory = filter.itemId ? '<p class="muted"><a href="/history">查看全部历史资讯</a></p>' : '';
+  const retry = !readOnly && state === 'current' ? retryNotice(db) : '';
   const layout = '<div class="listing-layout"><aside class="filter-sidebar" aria-label="资讯筛选">' + search
-    + '</aside><div class="listing-column">' + allHistory + batchForm + list + pagination + '</div></div>';
+    + '</aside><div class="listing-column">' + (retry ? '<p role="status" class="settings-help">' + esc(retry) + '</p>' : '')
+    + allHistory + batchForm + list + pagination + '</div></div>';
   return page(reviewTitles[state], layout + (readOnly ? '' : labelChoices(labels)), {
     math, activeList: state, listQuery, readOnly, assistantQuery: searchQuery.toString(), assistantContext: paperScope + listContext,
   });
@@ -285,13 +290,14 @@ async function decisions(db: DatabaseSync, req: IncomingMessage) {
 
 export function createReviewServer(db: DatabaseSync, port: number, {
   readOnly = false, publicHost, publicLabels, projectAgent, setupAnalysis = analyzeSetup, enrichWatchAuthors = true,
-  paperKeywordHistory,
+  paperKeywordHistory, paperKeywordSample,
 }: {
   readOnly?: boolean; publicHost?: string; publicLabels?: boolean;
   projectAgent?: (task: string, run: AssistantRun) => Promise<ProjectAssistantResult>;
   setupAnalysis?: typeof analyzeSetup;
   enrichWatchAuthors?: boolean;
   paperKeywordHistory?: NonNullable<Parameters<typeof verifyPaperTopic>[2]>['history'];
+  paperKeywordSample?: NonNullable<Parameters<typeof verifyPaperTopic>[2]>['sample'];
 } = {}) {
   assert(!publicHost || readOnly, 'A public host requires read-only mode');
   const verifier = readOnly ? null : createArchiveVerifier(db);
@@ -616,7 +622,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
             if (value.provider !== 'codex') llmSettings(env);
             saveModelPreference(db, value);
           } else if (tab === 'papers') {
-            const verification = await verifyPaperTopic(db, form, { history: paperKeywordHistory });
+            const verification = await verifyPaperTopic(db, form, { history: paperKeywordHistory, sample: paperKeywordSample });
             const id = savePaperTopic(db, form, assertPaperKeywordEvidence(verification));
             if (form.get('action') === 'remove') {
               next.delete('saved');
@@ -697,7 +703,7 @@ export function createReviewServer(db: DatabaseSync, port: number, {
           pageLifetime?.abort();
           const signal = (pageLifetime = new AbortController()).signal;
           const onPage = (target, type, handler, options) => target.addEventListener(type, handler, { ...options, signal });`
-        + client + workspaceClient + collectionSetupClient + '\n}\nmountPage();\n'
+        + client + workspaceClient + collectionSetupClient + (readOnly ? '' : awardClient) + '\n}\nmountPage();\n'
         + (readOnly ? '' : assistantMarkdownClient + assistantClient + navigationClient), 'text/javascript');
       const katexPrefix = '/assets/katex/';
       if (url.pathname.startsWith(katexPrefix)) return sendKatexAsset(res, url.pathname.slice(katexPrefix.length));
@@ -723,6 +729,10 @@ export function createReviewServer(db: DatabaseSync, port: number, {
         return json(res, 200, { status: setupJob.status, stage: setupJob.stage });
       }
       if (url.pathname === '/configure') {
+        const list = req.headers['x-award-list'];
+        if (url.searchParams.get('tab') === 'awards' && (list === 'author' || list === 'source')) {
+          return send(res, 200, awardLists(awardInsights(db), url.searchParams, list), 'text/html', 'same-origin');
+        }
         if (url.searchParams.get('tab') !== 'setup') return send(res, 200, settingsPage(db, url.searchParams), 'text/html', 'same-origin');
         if (setupJob?.status === 'running') return send(res, 200,
           settingsPage(db, url.searchParams, setupJob.form, undefined, undefined, setupJob), 'text/html', 'same-origin');

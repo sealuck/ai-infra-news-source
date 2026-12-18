@@ -10,6 +10,7 @@ import { arxivAuthorText } from '../collectors/paper-author-sources.js';
 type PageItem = {
   id: string; event_id: string; state: string; state_version: number; title: string; topic_id: string; hasDetail: boolean;
   date: unknown; included_on: unknown; report_section: unknown; archived_at: string | null; labels: string[]; kind: string;
+  supplemented_on?: string;
   authors: string[]; affiliations: string[]; authorNotes: Map<string, PaperCredit>; published: TimeEvidence;
   projectOrganizations?: ProjectOrganization[];
   figure?: EntryFigure;
@@ -253,7 +254,8 @@ function entryCard(row: PageItem, topicLabel: (id: string) => string, history: b
     : row.date ? '<span>' + esc(row.date) + '</span>' : '';
   const meta = [
     history && row.included_on && row.included_on !== (stamp ? stamp.slice(0, 10) : row.date) ? '收录 ' + row.included_on : '',
-    row.report_section ? (row.report_section === 'new' ? '本期新增' : '近期补充') : '',
+    !readOnly && row.supplemented_on ? '补录 ' + row.supplemented_on
+      : row.report_section ? (row.report_section === 'new' ? '本期新增' : '近期补充') : '',
   ].filter(Boolean).map(value => '<span>' + esc(value) + '</span>').join('');
   const archiveTime = row.archived_at ? '<time datetime="' + esc(row.archived_at) + '">归档 ' + beijingDate(row.archived_at) + '</time>' : '';
   const archiveQuery = row.archived_at ? listQuery : undefined;

@@ -72,5 +72,10 @@ test('bundled award data exports and the local settings page offers updates', ()
     const html = settingsPage(db,new URLSearchParams('tab=awards'));
     assert.match(html,/更新奖项库/);
     assert.match(html,/每月首次启动/);
+    assert.match(html,/role="switch" id="award-auto" aria-checked="(true|false)"/);
+    assert.doesNotMatch(html,/>保存<\/button>/);
+    const papers = settingsPage(db, new URLSearchParams('tab=papers'));
+    assert.doesNotMatch(papers, /添加关键词组|paper-add-rule|name="directionId"/);
+    assert.match(papers, /添加论文方向/);
   } finally { db.close(); }
 });

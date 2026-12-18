@@ -24,7 +24,9 @@ export function arxivAuthorText(name: string) {
 
 const normalize = (name: string) => arxivAuthorText(name).toLowerCase();
 export function openAlexBylineName(name: string) {
-  const normalized = normalize(name);
+  // Bibliographic exports may insert spaces between dotted initials
+  // (C.C. vs C. C. and X.-F. vs X. -F.). Keep every letter and its order.
+  const normalized = normalize(name).replace(/(?<!\p{L})(\p{L}\.)\s+(?=-?\p{L}\.)/gu, '$1');
   const [last, first, ...rest] = normalized.split(',').map(part => part.trim());
   // OpenAlex may record the same full signature in bibliographic order.
   return last && first && !rest.length && !/^(?:jr\.?|sr\.?|ii|iii|iv)$/u.test(first)

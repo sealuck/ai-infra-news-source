@@ -7,7 +7,7 @@ import { paperMetadata } from '../core/paper.js';
 import { root } from '../db/connection.js';
 import { getEvent, getReport } from './queries.js';
 import { saveEntry } from './entries.js';
-import { paperLinks, readAbstractTranslation, readPaperMetadata, readPaperReading } from './paper-reading.js';
+import { paperLinks, paperSignature, readAbstractTranslation, readPaperMetadata, readPaperReading } from './paper-reading.js';
 import { llmSettings, requestLlmJson } from './llm-assessment.js';
 import { modelEnvironment } from './model-preference.js';
 import { careerUrls, paperCareer } from '../collectors/paper-career.js';
@@ -43,7 +43,7 @@ export function pendingPaperRepairs(db: DatabaseSync, issue: string) {
     }
     jobs.push({ eventId: event.id, revisionId: revision.id, version, title: metadata.title, authors: metadata.authors,
       firstDate: paperMetadata(db, event.id, revision.id)?.date,
-      byline: readPaperReading(db, revision.id)?.evidence.html?.byline,
+      byline: paperSignature(readPaperReading(db, revision.id)?.evidence).byline,
       abstract: metadata.abstract, originalHash, links, missing, needsTranslation: !hasTranslation, draft });
   }
   return { jobs, skipped };

@@ -115,6 +115,8 @@ export function importDigests(db: DatabaseSync, value: unknown, coverage?: Editi
     const addReportItem = db.prepare(
       'INSERT INTO daily_report_item VALUES (?, ?, ?, ?, ?) ON CONFLICT (report_id, event_id) DO NOTHING',
     );
+    const importedAt = new Date().toISOString();
+    const addSupplement = db.prepare('INSERT INTO report_supplement (report_id, event_id, added_at_utc) VALUES (?, ?, ?)');
     const linkEvent = db.prepare('INSERT INTO event_evidence VALUES (?, ?) ON CONFLICT DO NOTHING');
     const linkRevision = db.prepare('INSERT INTO revision_evidence VALUES (?, ?) ON CONFLICT DO NOTHING');
     const rememberTarget = db.prepare('INSERT INTO watch_target VALUES (?, ?, ?, 0) ON CONFLICT (id) DO NOTHING');
@@ -191,7 +193,11 @@ export function importDigests(db: DatabaseSync, value: unknown, coverage?: Editi
           linkEvent.run(entry.eventId, id);
           linkRevision.run(revisionId, id);
         }
-        linked += Number(addReportItem.run(reportId, entry.eventId, revisionId, rank + 1, section).changes);
+        const added = Number(addReportItem.run(reportId, entry.eventId, revisionId, rank + 1, section).changes);
+        if (added && entry.eventKind === 'paper' && (existingEdition || primary.payload.replay)) {
+          addSupplement.run(reportId, entry.eventId, importedAt);
+        }
+        linked += added;
         rank++;
       }
     }

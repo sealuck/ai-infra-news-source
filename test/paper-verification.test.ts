@@ -55,6 +55,7 @@ test('ten selected papers have separate verification progress and failed sources
   } }, 'user');
   let failures = 5;
   t.mock.method(globalThis, 'fetch', async (url: URL | string) => {
+    if (String(url).startsWith('https://arxiv.org/pdf/')) return new Response(null, { status: 404 });
     attempts.push(String(url));
     if (failures-- > 0) throw new DOMException('timed out', 'TimeoutError');
     return new Response('<article class="ltx_document"><div class="ltx_creator"><span class="ltx_personname">' + person

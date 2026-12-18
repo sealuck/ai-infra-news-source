@@ -4,15 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson } from '../core/json.js';
-import { issueWindow, sectionFor } from '../core/time.js';
+import { issueWindow } from '../core/time.js';
 import { root, transaction } from '../db/connection.js';
 import { scanDaily, type Sources } from '../collectors/daily.js';
+import { acknowledgeSupplements, finishCollection, recoveryState } from './collection-retry.js';
 import { importDigests } from './import-digests.js';
 import { recordEditionCoverage } from './edition-coverage.js';
-import { recordId, type Collection, type RevisionDecision, type SourceRecord } from './publication.js';
+import { recordId, recordSection, type Collection, type RevisionDecision, type SourceRecord } from './publication.js';
 import { assertChineseNews, eventLink, groupNews, newsPolicy, screenNews } from './news-policy.js';
 import { newsTitle } from '../core/news-title.js';
-import { loadPaperInterests, matchPaperInterest, paperInterestHash, resolvePaperTracking } from './paper-interests.js';
+import { dailyPaperMatch, loadPaperInterests, paperInterestHash, resolvePaperTracking } from './paper-interests.js';
+import { paperReviewCatalog, validatePaperReviews, type PaperReviewInput } from './paper-review.js';
 import { watchCatalog } from './watch-settings.js';
 import { trackedRepositories } from './repository-tracking.js';
 import { arxivCategories } from './arxiv-categories.js';
@@ -110,11 +112,15 @@ export function createDailyManifest(window: DailyManifest['window'], batch: Pick
   return { ...manifest, manifestHash: hash(manifest) };
 }
 
-export async function collectDaily(issue: string, output: string, limit: number, sources = configuredSources()) {
+export async function collectDaily(issue: string, output: string, limit: number, sources: Sources, db: DatabaseSync) {
   const window = issueWindow(issue);
   assert(Date.parse(window.until) <= Date.now(), 'The issue window has not closed');
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 200, 'Expected 1–200 papers per page');
-  const data = createDailyManifest(window, await scanDaily(sources, window, limit));
+  const state = recoveryState(db);
+  const batch = await scanDaily(sources, window, limit, undefined, state);
+  const retry = finishCollection(db, issue, sources, batch, state);
+  if (retry) batch.coverage.push({ source: 'retry', scope: issue, status: 'partial', note: retry, error: null, cursor: null });
+  const data = createDailyManifest(window, batch);
   await mkdir(dirname(output), { recursive: true });
   const temp = output + '.' + randomUUID() + '.tmp';
   await writeFile(temp, JSON.stringify(data, null, 2) + '\n', { flag: 'wx' });
@@ -123,7 +129,7 @@ export async function collectDaily(issue: string, output: string, limit: number,
   const reviewTemp = reviewOutput + '.' + randomUUID() + '.tmp';
   await writeFile(reviewTemp, JSON.stringify(reviewDaily(data, null, undefined, sources.paperTracking?.interests), null, 2) + '\n', { flag: 'wx' });
   await rename(reviewTemp, reviewOutput);
-  return { output, reviewOutput, policy: newsPolicy, manifestHash: data.manifestHash, issue, records: data.collection.records.length,
+  return { output, reviewOutput, policy: newsPolicy, manifestHash: data.manifestHash, issue, records: data.collection.records.length, retry,
     metrics: data.collection.metrics, notices: reviewDailyNotices(data.collection),
     coverage: data.collection.coverage.reduce<Record<string, number>>((counts, scope) => {
       counts[scope.status] = (counts[scope.status] ?? 0) + 1;
@@ -139,15 +145,17 @@ export function readManifest(value: unknown) {
   return { manifestHash, window, collection: manifest.collection };
 }
 
-export async function verifyDailyReleases(value: unknown, releaseUrls: string[]) {
+export async function verifyDailyReleases(value: unknown, releaseUrls: string[], db: DatabaseSync) {
   assert(releaseUrls.length && releaseUrls.length <= 8 && releaseUrls.every(link =>
     /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/tag\/[\w.%+~-]+$/i.test(link)), 'Pass 1–8 concrete GitHub Release URLs');
   const { window, collection } = readManifest(value);
   const existing = new Set(collection.records.filter(item => item.record.source === 'github-release').map(item => item.record.url));
   const pending = releaseUrls.filter(url => !existing.has(url));
   if (!pending.length) return { manifest: value, verified: 0, checked: 0 };
+  const state = recoveryState(db);
   const batch = await scanDaily({ repositories: [], accounts: [], mirrors: [], categories: [], paperAuthors: [],
-    feeds: [], releaseUrls: pending }, window, 1);
+    feeds: [], releaseUrls: pending }, window, 1, undefined, state);
+  const retry = finishCollection(db, window.issue, configuredSources(db), batch, state, false);
   const prior = collection.metrics;
   const totals = (left: Record<string, number>, right: Record<string, number>) => {
     const result = { ...left };
@@ -159,7 +167,7 @@ export async function verifyDailyReleases(value: unknown, releaseUrls: string[])
     coverage: [...coverage.values()],
     metrics: prior ? { seconds: prior.seconds + batch.metrics.seconds, requests: totals(prior.requests, batch.metrics.requests),
       retries: totals(prior.retries, batch.metrics.retries) } : undefined });
-  return { manifest, verified: batch.records.length, checked: pending.length, metrics: batch.metrics };
+  return { manifest, verified: batch.records.length, checked: pending.length, metrics: batch.metrics, retry };
 }
 
 const candidateFixture = 'daily-candidates';
@@ -232,18 +240,34 @@ function editorialIndex<T extends { scope: string; signals: number; reply: boole
   })) };
 }
 
+function classifyPapers(records: Collection['records'], interests: ReturnType<typeof loadPaperInterests>) {
+  const matches = new Map<string, ReturnType<typeof dailyPaperMatch>>();
+  const queue: PaperReviewInput[] = [];
+  for (const { alias, record } of records) {
+    if (record.source !== 'arxiv') continue;
+    const text = { title: String(record.payload.title ?? ''), abstract: String(record.payload.abstract ?? '') };
+    const match = dailyPaperMatch(text, interests);
+    matches.set(alias, match);
+    if (match.requiresReview) queue.push({ alias, ...text, topics: match.topics, terms: match.terms,
+      ...(match.crossSentence.length && { crossSentence: match.crossSentence }) });
+  }
+  return { matches, queue };
+}
+
 export function reviewDaily(value: unknown, limit: number | null, scope?: string, paperInterests = loadPaperInterests()) {
   assert(limit === null || (Number.isInteger(limit) && limit > 0 && limit <= 1000), 'Expected 1–1000 candidates per source');
   const { manifestHash, window, collection } = readManifest(value);
   const filtered: { alias: string; title: string; rule: string; reason: string }[] = [];
   const eligible: Collection['records'] = [];
+  const scoped = scope ? collection.records.filter(({ record }) => record.scope.toLowerCase().includes(scope.toLowerCase())) : collection.records;
+  const { matches, queue: paperReviewQueue } = classifyPapers(scoped, paperInterests);
   const sources = new Map<string, { alias: string; scope: string; key: string; url: string;
     published: SourceRecord['published']; title: string; signals: number; reply: boolean; rules: string[] }[]>();
-  for (const { alias, record } of collection.records) {
-    if (scope && !record.scope.toLowerCase().includes(scope.toLowerCase())) continue;
+  for (const { alias, record } of scoped) {
     const title = String(record.payload.title || record.payload.text || record.externalId).replace(/\s+/g, ' ').slice(0, 220);
-    const paperMatch = record.source === 'arxiv' ? matchPaperInterest({ title: String(record.payload.title ?? ''), abstract: String(record.payload.abstract ?? '') }, paperInterests) : null;
-    const screened = paperMatch ? { ...paperMatch, rule: paperMatch.eligible ? 'paper-in-scope' : 'paper-outside-interests' } : screenNews(record);
+    const paperMatch = matches.get(alias);
+    const screened = paperMatch ? { ...paperMatch, rule: paperMatch.requiresReview ? 'paper-needs-review'
+      : paperMatch.eligible ? 'paper-in-scope' : 'paper-outside-interests' } : screenNews(record);
     if (!screened.eligible) {
       filtered.push({ alias, title, rule: screened.rule, reason: screened.reason });
       continue;
@@ -252,12 +276,13 @@ export function reviewDaily(value: unknown, limit: number | null, scope?: string
     const signals = paperMatch?.score ?? Number(technicalSignal.test(title)) + Number(releaseSignal.test(title));
     const rows = sources.get(record.source) ?? [];
     rows.push({ alias, scope: record.scope, key: record.externalId, url: record.url, published: record.published,
+      ...(paperMatch && { submitted: record.submitted, rssAnnouncement: record.payload.rssAnnouncement }),
       title, signals, reply: record.payload.reply === true,
       rules: paperMatch ? [screened.rule, ...paperMatch.topics, ...paperMatch.terms, paperMatch.reason] : [screened.rule] });
     sources.set(record.source, rows);
   }
   return { manifestHash, policy: newsPolicy, paperPolicy: { hash: paperInterestHash(paperInterests), topicRoots: paperInterests.topicRoots, snapshot: paperInterests },
-    window, metrics: collection.metrics, filtered, eventGroups: groupNews(eligible),
+    window, metrics: collection.metrics, filtered, paperReviewQueue, eventGroups: groupNews(eligible),
     gaps: collection.coverage.filter(scope => scope.status !== 'complete'),
     notices: reviewDailyNotices(collection),
     sources: Object.fromEntries([...sources.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -270,14 +295,32 @@ export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisi
 
 function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readManifest>, decisions: unknown) {
   const { manifestHash, window, collection } = manifest;
-  const assessment = decisions as { schemaVersion: number; manifestHash: string; policyHash?: string; paperPolicyHash?: string; entries: Selection[] };
+  const assessment = decisions as { schemaVersion: number; manifestHash: string; policyHash?: string; paperPolicyHash?: string; entries: Selection[]; paperReviews?: unknown };
   assert([1, 2].includes(assessment?.schemaVersion) && assessment.manifestHash === manifestHash && Array.isArray(assessment.entries),
     'Assessment must cite the current daily manifest');
   assert(!assessment.policyHash || assessment.policyHash === newsPolicy.hash, 'Assessment policy is outdated; rerun review-daily');
   const paperInterests = loadPaperInterests(db);
   assert(!assessment.paperPolicyHash || assessment.paperPolicyHash === paperInterestHash(paperInterests), 'Paper interests changed; rerun review-daily');
   const records = new Map(collection.records.map(item => [item.alias, item.record]));
+  const { matches, queue } = classifyPapers(collection.records, paperInterests);
+  const catalog = paperReviewCatalog(db, paperInterests);
+  const reviewed = validatePaperReviews(queue, assessment.paperReviews ?? [], catalog);
   const validatePaper = createPaperEvidenceValidator(records.values());
+  // A saved manifest may predate a change in tracking settings. Check the
+  // current database before assessment and again when publishing the issue.
+  const allowedPRs = new Set(trackedRepositories(db)
+    .filter(repo => repo.enabled && repo.trackPullRequests)
+    .map(repo => repo.repository.toLowerCase()));
+  function checkPR(record: SourceRecord) {
+    const link = new URL(record.url);
+    const github = link.origin === 'https://github.com' && link.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/\d+(?:\/|$)/i);
+    const gitcode = link.origin === 'https://gitcode.com' && link.pathname.match(/^\/([^/]+\/[^/]+)\/merge_requests\/\d+(?:\/|$)/i);
+    if (github || gitcode || record.source === 'github-pr' || record.source === 'gitcode-pr') {
+      const key = github ? github[1] : gitcode ? 'https://gitcode.com/' + gitcode[1] : '';
+      assert(key && key.toLowerCase() === record.scope.toLowerCase() && allowedPRs.has(key.toLowerCase()),
+        '不能独立发布 PR，请核对仓库地址和当前「Release + PR」设置 ' + record.url);
+    }
+  }
   const primaryRecords = assessment.entries.map(entry => {
     const record = records.get(entry.primary);
     assert(record, 'Unknown or repeated primary evidence');
@@ -296,6 +339,7 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
     assert(primary && !used.has(entry.primary), 'Unknown or repeated primary evidence');
     const screened = screenNews(primary);
     assert(screened.eligible, 'Primary evidence excluded by news policy: ' + screened.rule + ' (' + screened.reason + ')');
+    checkPR(primary);
     const identity = eventLink(primary.url) ?? primary.url;
     assert(!primaryLinks.has(identity), 'Duplicate canonical primary evidence; merge these selections');
     primaryLinks.add(identity);
@@ -303,11 +347,11 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
     assert(typeof entry.title === 'string' && entry.title.trim() && typeof entry.reasonToRead === 'string'
       && entry.reasonToRead.trim() && entry.summary && typeof entry.summary === 'object', 'Invalid editorial content');
     assert(['paper', 'release', 'technical_update'].includes(entry.eventKind), 'Unknown event kind');
-    const section = sectionFor(primary.published, window);
+    const section = recordSection(primary, window);
     assert(section !== 'future', 'Primary evidence falls after the cutoff');
     const references = [...new Set(entry.references ?? [])].filter(ref => ref !== entry.primary).map(alias => {
       const record = records.get(alias);
-      assert(record && sectionFor(record.published, window) !== 'future', 'Unknown or out-of-window reference: ' + alias);
+      assert(record && recordSection(record, window) !== 'future', 'Unknown or out-of-window reference: ' + alias);
       return record;
     });
     const eventId = entry.eventId ?? primary.source + ':' + primary.externalId;
@@ -319,8 +363,16 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
     }
     if (primary.source === 'arxiv') {
       assert(entry.eventKind === 'paper' && eventId === 'arxiv:' + primary.externalId, 'Paper identity must match arXiv');
-      const match = matchPaperInterest({ title: String(primary.payload.title ?? ''), abstract: String(primary.payload.abstract ?? '') }, paperInterests);
+      const match = matches.get(entry.primary)!;
       assert(match.eligible, 'Paper is outside configured interests: ' + match.reason);
+      if (match.requiresReview) assert(reviewed.get(entry.primary)?.verdict === 'direct', 'Paper lacks a positive contribution review');
+      const reviewedTopic = reviewed.get(entry.primary)?.topicId;
+      assert(!reviewedTopic || reviewedTopic === entry.topicId, '发布方向与论文复核结论不符');
+      if (match.requiresReview && !reviewedTopic && assessment.schemaVersion === 2) {
+        // Older assessments did not store topicId. They cannot authorize a switch.
+        assert(catalog.some(d => d.id === entry.topicId && d.rules.some(r => match.topics.includes(r.id))),
+          '跨方向发布需要明确的论文复核方向');
+      }
       assert(!paperInterests.enabled || paperInterests.topicRoots.some(root => entry.topicId === root || entry.topicId.startsWith(root + '/')), 'Paper topic is outside configured interest roots');
     }
     const revisionKey = primary.source === 'arxiv' ? primary.revisionKey : '1';
@@ -387,10 +439,13 @@ export function publishDaily(db: DatabaseSync, value: unknown, decisions: unknow
   const manifest = readManifest(value);
   const entries = publicationEntries(db, manifest, decisions);
   const coverage = { issue: manifest.window.issue, manifestHash: manifest.manifestHash, collection: manifest.collection };
-  if (!entries.length) {
-    transaction(db, () => recordEditionCoverage(db, { ...coverage, unselected: true }));
-    return { issues: [], entriesInSource: 0, created: 0, linked: 0 };
-  }
-  return importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries }, coverage);
+  return transaction(db, () => {
+    acknowledgeSupplements(db, manifest.window.issue, manifest.collection.records.map(r => r.alias));
+    if (!entries.length) {
+      recordEditionCoverage(db, { ...coverage, unselected: true });
+      return { issues: [], entriesInSource: 0, created: 0, linked: 0 };
+    }
+    return importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries }, coverage);
+  });
 }
 

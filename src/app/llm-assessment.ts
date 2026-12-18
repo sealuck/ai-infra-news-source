@@ -9,10 +9,12 @@ import { root } from '../db/connection.js';
 import { prepareDailyPublication, readManifest, reviewDaily } from './daily.js';
 import { loadPaperInterests } from './paper-interests.js';
 import { paperContributionCriterion } from './paper-relevance.js';
+import { hostedReviewBatch, numberedReviewBatch, paperReviewCatalog, paperReviewContext, reviewDirectionIndex,
+  reviewInstructions, type PaperReview, type PaperReviewContext, type PaperReviewInput } from './paper-review.js';
 import { publicSourceUrl } from './public-feed.js';
 import type { SourceRecord } from './publication.js';
 import { xPostContext } from '../core/x-post.js';
-import { paperLinks, parsePaperHtml, readPaperReading } from './paper-reading.js';
+import { paperLinks, paperSignature, parsePaperHtml, readPaperReading } from './paper-reading.js';
 import { paperAwardsFromByline, verifiedPaperAwards, verifiedPaperCredits } from './paper-credits.js';
 import { readHtml, SourceHttpError } from '../collectors/arxiv.js';
 import { openAlexBylineName } from '../collectors/paper-author-sources.js';
@@ -103,7 +105,9 @@ export function editorialEvidence(alias: string, record: SourceRecord) {
   const social = record.source === 'x' ? xPostContext(record.payload) : undefined;
   const socialLinks = (values: string[]) => [...new Set(values.map(publicSourceUrl).filter((url): url is string => Boolean(url)))];
   return { alias, source: record.source, url: publicSourceUrl(record.url), published: record.published,
-    title: String(record.payload.title ?? (social ? record.payload.text : undefined) ?? record.externalId).slice(0, 220),
+    ...(record.source === 'arxiv' && { submitted: record.submitted, rssAnnouncement: record.payload.rssAnnouncement }),
+    title: record.source === 'arxiv' && typeof record.payload.title === 'string' ? record.payload.title
+      : String(record.payload.title ?? (social ? record.payload.text : undefined) ?? record.externalId).slice(0, 220),
     evidence: record.source === 'arxiv' && typeof record.payload.abstract === 'string' ? record.payload.abstract
       : typeof evidence === 'string' ? evidence.replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 1500) : '',
     authors: Array.isArray(record.payload.authors) ? record.payload.authors.filter(value => typeof value === 'string').slice(0, 20) : [],
@@ -128,15 +132,17 @@ export async function paperBylines(db: DatabaseSync, records: SourceRecord[], pa
       const authors = Array.isArray(paper.payload.authors) ? paper.payload.authors.filter(name => typeof name === 'string') : [];
       const names = paperAuthorNames(paper);
       const revision = version.get('arxiv:' + paper.externalId, paper.revisionKey);
-      let html = revision ? readPaperReading(db, String(revision.id))?.evidence.html : undefined;
-      if (html === undefined) {
+      const reading = revision ? readPaperReading(db, String(revision.id))?.evidence : undefined;
+      const signed = paperSignature(reading);
+      let signatures = signed.byline;
+      if (reading?.html === undefined && !signed.url) {
         if (rateLimited) continue;
         if (requested) await pause();
         requested = true;
-        html = parsePaperHtml(await readHtml(links.html), authors);
+        signatures = parsePaperHtml(await readHtml(links.html), authors).byline;
       }
-      const byline = html?.byline.filter(author => names.has(openAlexBylineName(author.name))) ?? [];
-      if (byline.length) results.set(paper.url, { url: links.html, byline });
+      const byline = signatures.filter(author => names.has(openAlexBylineName(author.name)));
+      if (byline.length) results.set(paper.url, { url: signed.url ?? links.html, byline });
     } catch (error) {
       if (error instanceof SourceHttpError && error.status === 429) rateLimited = true;
     }
@@ -144,14 +150,51 @@ export async function paperBylines(db: DatabaseSync, records: SourceRecord[], pa
   return results;
 }
 
+export async function reviewPaperContributions(queue: PaperReviewInput[], options: ReturnType<typeof llmSettings>,
+  request = fetch, context: PaperReviewContext = [], catalog = paperReviewCatalog(undefined, loadPaperInterests())) {
+  const reviews = new Map<string, PaperReview>();
+  for (let start = 0; start < queue.length; start += options.batchSize) {
+    const batch = queue.slice(start, start + options.batchSize);
+    const ids = new Set(batch.flatMap(p => p.topics));
+    const matching = context.filter(d => d.rules.some(rule => ids.has(rule.id)))
+      .map(d => ({ ...d, rules: d.rules.filter(rule => ids.has(rule.id)) }));
+    const input = ['localhost', '127.0.0.1', '[::1]'].includes(options.url.hostname)
+      ? { papers: batch, directions: matching, available: catalog } : hostedReviewBatch(batch, matching, catalog);
+    const { papers, decode } = numberedReviewBatch(input.papers, input.available);
+    const enabledDirections = reviewDirectionIndex(input.available);
+    const canonical = new Map(input.available.map((d, i) => [d.id, catalog[i].id]));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const output = await requestLlmJson(options, [
+          { role: 'system', content: reviewInstructions },
+          { role: 'user', content: JSON.stringify({ directions: input.directions, enabledDirections, papers }) },
+        ], request) as { paperReviews?: unknown };
+        for (const [id, review] of decode(output?.paperReviews)) {
+          if (review.topicId) review.topicId = canonical.get(review.topicId)!;
+          reviews.set(id, review);
+        }
+        break;
+      } catch (error) {
+        if (attempt) throw error;
+      }
+    }
+  }
+  return reviews;
+}
+
 export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, options = llmSettings(modelEnvironment(db)), request = fetch) {
   const review = reviewDaily(manifest, null, undefined, loadPaperInterests(db));
   const records = new Map(readManifest(manifest).collection.records.map(item => [item.alias, item.record]));
-  const hashes = { schemaVersion: 2, manifestHash: review.manifestHash, policyHash: review.policy.hash, paperPolicyHash: review.paperPolicy.hash };
+  const context = paperReviewContext(db, review.paperPolicy.snapshot, review.paperReviewQueue, review.window.until);
+  const reviews = await reviewPaperContributions(review.paperReviewQueue, options, request, context,
+    paperReviewCatalog(db, review.paperPolicy.snapshot));
+  const accepted = (alias: string) => !reviews.has(alias) || reviews.get(alias)!.verdict === 'direct';
+  const hashes = { schemaVersion: 2, manifestHash: review.manifestHash, policyHash: review.policy.hash, paperPolicyHash: review.paperPolicy.hash,
+    paperReviews: [...reviews.values()] };
   const eligible = Object.values(review.sources).reduce((sum, source) => sum + source.total, 0);
   const batches: { aliases: string[]; groups: string[][] }[] = [];
   for (const group of review.eventGroups) {
-    const aliases = group.filter(alias => publicSourceUrl(records.get(alias)!.url));
+    const aliases = group.filter(alias => accepted(alias) && publicSourceUrl(records.get(alias)!.url));
     if (!aliases.length) continue;
     let batch = batches.at(-1);
     if (!batch || batch.aliases.length + aliases.length > options.batchSize) {
@@ -168,7 +211,7 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
     JOIN daily_report d ON d.id = i.report_id JOIN event_revision r ON r.id = i.revision_id
     WHERE d.time_zone = 'Asia/Shanghai' AND d.cutoff_utc < ? ORDER BY d.cutoff_utc DESC, i.rank LIMIT 80`).all(review.window.until);
   const careers = new Map<string, Awaited<ReturnType<typeof paperCareer>>>();
-  const queue = (review.sources.arxiv?.candidates ?? []).map(item => records.get(item.alias)!)
+  const queue = (review.sources.arxiv?.candidates ?? []).filter(item => accepted(item.alias)).map(item => records.get(item.alias)!)
     .filter(record => publicSourceUrl(record.url));
   async function collectCareers() {
     for (const record of queue) {
@@ -191,7 +234,7 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
       const record = records.get(alias)!;
       const signed = bylines.get(record.url);
       const paperByline = signed && { url: signed.url, byline: signed.byline.map(({ name, affiliations }) => ({ name, affiliations })) };
-      return { ...editorialEvidence(alias, record), paperByline, authorCareer: careers.get(record.url) };
+      return { ...editorialEvidence(alias, record), paperByline, authorCareer: careers.get(record.url), contributionReview: reviews.get(alias) };
     });
     const selected = entries.map(entry => ({ eventId: entry.eventId, title: entry.title }));
     const draft = await requestLlmJson(options, [
@@ -216,7 +259,8 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
           ...careerUrls(detail.authorCareer), ...detail.linkedContent ?? [], detail.quotedPost?.url, ...detail.quotedPost?.links ?? []];
       }).filter(Boolean));
       assert(entry.summary.researchLinks.every(link => urls.has(link?.url)), 'LLM 引用了本条目未提供的作者或论文来源');
-      entries.push(entry);
+      const topicId = reviews.get(entry.primary)?.topicId;
+      entries.push(topicId && entry.eventKind === 'paper' ? { ...entry, topicId } : entry);
     }
   }
   const awards = verifiedPaperAwards(db);

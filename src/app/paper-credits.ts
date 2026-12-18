@@ -118,7 +118,7 @@ export function verifiedPaperCredits(db: DatabaseSync, date: string, career: Awa
   return { date, identities, notes };
 }
 
-function identityFor(name: string, evidence: PaperAuthorEvidence[]): string | undefined {
+export function identityFor(name: string, evidence: PaperAuthorEvidence[]): string | undefined {
   const ids = new Set(evidence.flatMap(item => item.identities
     .filter(author => authorKey(author.name) === authorKey(name))
     .map(author => verifiedPaperAuthorId(author.authorId, author.paper))));
@@ -171,11 +171,12 @@ function previousAward(entries: Award[], date: string) {
     .sort((a, b) => b.awardInfo.year - a.awardInfo.year)[0];
 }
 
-export function paperAwardsFromByline(eventId: string, date: string, authors: string[], byline: SignedPaperAuthor[],
-  evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>): PaperCredit[] {
+export function bylineAwardIdentities(authors: string[], byline: SignedPaperAuthor[],
+  evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>) {
   const uniqueNames = authors.map(authorKey).filter((key, _, all) => all.indexOf(key) === all.lastIndexOf(key));
   const names = new Set(uniqueNames);
   const indexed = new Set(evidence.flatMap(item => item.identities.map(author => authorKey(author.name))));
+  if (uniqueNames.every(key => indexed.has(key))) return [];
   const candidates = new Map<string, Set<string>>();
   const bylineByName = new Map(byline.filter(author => byline.filter(item => authorKey(item.name) === authorKey(author.name)).length === 1)
     .map(author => [authorKey(author.name), author]));
@@ -211,7 +212,13 @@ export function paperAwardsFromByline(eventId: string, date: string, authors: st
   return authors.flatMap(name => {
     const matches = candidates.get(authorKey(name));
     if (matches?.size !== 1) return [];
-    const id = [...matches][0];
+    return [{ name, id: [...matches][0] }];
+  });
+}
+
+export function paperAwardsFromByline(eventId: string, date: string, authors: string[], byline: SignedPaperAuthor[],
+  evidence: PaperAuthorEvidence[], awards: Map<string, Award[]>): PaperCredit[] {
+  return bylineAwardIdentities(authors, byline, evidence, awards).flatMap(({ name, id }) => {
     const award = previousAward((awards.get(id) ?? []).filter(item => 'arxiv:' + item.arxivId !== eventId), date);
     return award ? [{ name, label: award.label, url: award.url, awardInfo: award.awardInfo, workIndex: award.workIndex, authorId: id }] : [];
   });

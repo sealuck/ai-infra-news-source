@@ -21,7 +21,10 @@ const verifiedHistory: typeof keywordHistory = async checks => ({ papers: new Ma
 async function withSettings(run: (db: DatabaseSync, save: SaveSettings) => Promise<void>, history = verifiedHistory) {
   const db = openDatabase(':memory:');
   seedDatabase(db);
-  const server = createReviewServer(db, 0, { enrichWatchAuthors: false, paperKeywordHistory: history }).listen(0, '127.0.0.1');
+  const server = createReviewServer(db, 0, {
+    enrichWatchAuthors: false, paperKeywordHistory: history,
+    paperKeywordSample: { papers: [], rssDates: [], manifestDates: [], unavailable: 0 },
+  }).listen(0, '127.0.0.1');
   try {
     await once(server, 'listening');
     const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;

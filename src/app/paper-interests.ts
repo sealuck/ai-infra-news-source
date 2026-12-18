@@ -317,4 +317,35 @@ export function matchPaperInterest(paper: { title: string; abstract: string },
     score: best.score, evidence: best.evidence, reason: labels[best.evidence] + '命中论文兴趣词，进入贡献复核' };
 }
 
+// Keep the strict matcher for ordinary selection and keyword validation.
+// Only a reviewed daily candidate may link a term and its context across sentences.
+export function dailyPaperMatch(paper: { title: string; abstract: string }, interests: PaperInterests) {
+  const strict = matchPaperInterest(paper, interests);
+  const crossSentence: { topic: string; keywords: string[]; context: string[] }[] = [];
+  const regular = { ...strict, requiresReview: false, crossSentence };
+  if (strict.eligible || (interests.excludeTerms.length &&
+    rankPaperTerms(paperTextEvidence({ title: paper.title, abstract: '' }), interests.excludeTerms).terms.length)) return regular;
+  const evidence = paperTextEvidence(paper, true);
+  const hits = [];
+  for (const rule of interests.topics) {
+    if (!rule.enabled || (rule.artifact && !hasAcceleratorKernelEvidence(evidence))) continue;
+    const keyword = rankPaperTerms(evidence, rule.terms);
+    if (!keyword.score) continue;
+    const context = rule.requiresAny ?? [];
+    const same = context.length ? rankPaperTerms(evidence, keyword.terms, context) : keyword;
+    if (!same.score) {
+      // Do not join terms from two different groups of the same direction.
+      const matched = rankPaperTerms(evidence, context);
+      if (!matched.score) continue;
+      crossSentence.push({ topic: rule.id, keywords: keyword.terms, context: matched.terms });
+    }
+    hits.push({ id: rule.id, ...(same.score ? same : keyword) });
+  }
+  hits.sort((a, b) => b.score - a.score);
+  if (!hits.length) return regular;
+  return { eligible: true, requiresReview: true, crossSentence, topics: hits.map(hit => hit.id),
+    terms: [...new Set(hits.flatMap(hit => hit.terms))], score: hits[0].score, evidence: hits[0].evidence,
+    reason: crossSentence.length ? '关键词和语境词分处不同句子，需核对是否描述同一项贡献' : '关键词命中，规则未确认技术贡献，需模型复核' };
+}
+
 export function paperInterestHash(interests = loadPaperInterests()) { return hash(interests); }

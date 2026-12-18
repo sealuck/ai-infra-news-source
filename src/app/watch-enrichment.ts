@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { paperSignature, parsePaperReading } from './paper-reading.js';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fetchPaper, readHtml } from '../collectors/arxiv.js';
@@ -28,7 +29,7 @@ function hasSignedOrganization(db: DatabaseSync, paper: string, names: Set<strin
   const evidence = db.prepare(`SELECT r.evidence_json FROM paper_reading r JOIN event_revision e ON e.id = r.revision_id
     WHERE e.event_id = ? ORDER BY r.rowid DESC LIMIT 1`).get('arxiv:' + paper)?.evidence_json;
   if (!evidence) return false;
-  const byline = (JSON.parse(String(evidence)) as { html?: { byline?: { name?: string; affiliations?: string[] }[] } }).html?.byline;
+  const { byline } = paperSignature(parsePaperReading(String(evidence)));
   return Array.isArray(byline) && byline.some(author => typeof author?.name === 'string' && names.has(normalName(author.name))
     && Array.isArray(author.affiliations) && author.affiliations.some(value => typeof value === 'string' && value.trim()));
 }
