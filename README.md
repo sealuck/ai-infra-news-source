@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://sealuck.github.io/ai-infra-news/inbox/">在线阅读</a> ·
+  <a href="https://github.com/sealuck/ai-infra-news-source/releases/latest">下载安装包</a> ·
   <a href="docs/install.md">安装指南</a> ·
   <a href="docs/README.md">项目文档</a>
 </p>
@@ -21,14 +22,7 @@ AI Infra 日报把 arXiv 论文、GitHub 发布与合入记录、研究者的 X 
 
 ## 本地安装
 
-准备 Node.js 24.14.1 或更新的 24.x。[从源码构建](docs/install.md#从源码构建)时先运行以下命令。使用预构建安装包时，直接在解压目录执行下方的启动命令。
-
-```sh
-git clone https://github.com/sealuck/ai-infra-news-source.git
-cd ai-infra-news-source
-npm ci
-npm run build
-```
+准备 Node.js 24.14.1 或更新的 24.x。[下载最新版](https://github.com/sealuck/ai-infra-news-source/releases/latest)中的 `ai-infra-workbench-*.zip`，解压后直接启动。也可以[从源码构建](docs/install.md#从源码构建)。
 
 **Windows · PowerShell**
 
@@ -41,6 +35,22 @@ npm run build
 ```sh
 sh ./install.sh
 ```
+
+工作台会自动补采临时失败的信源。配置模型后，可按[安装指南](docs/install.md#自动补采和定时日报)开启定时日报和 GitHub Pages 同步。
+
+<details>
+<summary>从源码构建</summary>
+
+```sh
+git clone https://github.com/sealuck/ai-infra-news-source.git
+cd ai-infra-news-source
+npm ci
+npm run build
+```
+
+构建完成后，使用上方的启动命令。
+
+</details>
 
 ## 交给 Agent 安装
 
