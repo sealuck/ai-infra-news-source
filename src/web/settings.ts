@@ -32,7 +32,7 @@ const watchPath = '/configure?tab=watch';
 export const watchCandidatesPath = watchPath + '&view=candidates';
 
 const paperSource = (paper?: { id: string; title: string } | null) => paper
-  ? '<p class="tracking-source">来源论文 <a href="/events/' + encodeURIComponent(paper.id) + '">' + esc(paper.title) + '</a></p>' : '';
+  ? '<p class="tracking-source">' + (paper.id.startsWith('arxiv:') ? '来源论文' : '来源资讯') + ' <a href="/events/' + encodeURIComponent(paper.id) + '">' + esc(paper.title) + '</a></p>' : '';
 const trackingNote = (note: string, placeholder: string) =>
   '<textarea class="tracking-note" name="note" aria-label="备注" rows="2" maxlength="1200" placeholder="'
   + esc(placeholder) + '">' + esc(note) + '</textarea>';
@@ -381,7 +381,7 @@ export function settingsPage(db: DatabaseSync, tabs: URLSearchParams, draft?: UR
     if (reviewing) {
       const queue = pending.filter(item => matches(item.project, item.repository, item.paperTitle, ...categoriesForSearch(item)));
       content += queue.length ? '<div class="settings-list">' + queue.map(item =>
-        repositoryRow({ ...item, source: '来源于论文' }, repositoryForm(
+        repositoryRow({ ...item, source: item.paperId.startsWith('arxiv:') ? '来源于论文' : '来源于资讯' }, repositoryForm(
           { ...item, paper: { id: item.paperId, title: item.paperTitle } }, forId(item.repository), true),
         item.repository === selected, colors)).join('') + '</div>'
         : '<p class="settings-empty">没有匹配的待审核仓库。</p>';

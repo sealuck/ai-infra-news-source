@@ -51,6 +51,9 @@ export function publicSnapshot(path: string, from: string, through: string, { in
           FROM paper_direction_rule WHERE topic_id <> direction_id AND topic_id${inSet}`, ids));
       }
       insertRows('event', select('SELECT * FROM event WHERE id' + inSet, eventIds));
+      const reviews = new Map(source.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_paper_review'").get()
+        ? select('SELECT * FROM public_paper_review WHERE revision_id' + inSet, revisionIds).map(row => [row.revision_id, row])
+        : []);
       const revisions = select(`SELECT id, event_id, revision_key,
         CASE WHEN previous_revision_id${inSet} THEN previous_revision_id END AS previous_revision_id,
         primary_topic_id, title, summary_json, reason_to_read, published_json, public_date
@@ -60,6 +63,11 @@ export function publicSnapshot(path: string, from: string, through: string, { in
       const awards = verifiedPaperAwards(source);
       for (const revision of revisions) {
         if (!String(revision.event_id).startsWith('arxiv:')) continue;
+        const released = reviews.get(revision.id);
+        if (released) {
+          revision.title = released.title;
+          revision.summary_json = released.summary_json;
+        }
         const summary = JSON.parse(String(revision.summary_json));
         const eventId = String(revision.event_id);
         const revisionId = String(revision.id);

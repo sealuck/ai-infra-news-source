@@ -7,7 +7,7 @@ import { transaction } from '../db/connection.js';
 import type { Approval } from './approval.js';
 import { saveRecords } from './publication.js';
 import { proposeArchivedAuthors } from './watch-proposals.js';
-import { proposePaperRepositories } from './repository-tracking.js';
+import { proposeArchivedRepositories } from './repository-tracking.js';
 
 const outcomes = {
   archive: { from: ['pending', 'skipped'], to: 'archived' },
@@ -132,7 +132,7 @@ export function applyReviewDecision(db: DatabaseSync, candidate: unknown, at: st
   if (request.action === 'archive') {
     writeArchive(db, request.itemId, id, at, note);
     proposeArchivedAuthors(db, request.itemId, String(item.revision_id));
-    proposePaperRepositories(db, String(item.revision_id));
+    proposeArchivedRepositories(db, String(item.revision_id));
   }
   if (request.action === 'delete') deleteArchivedContent(db, request.itemId, String(item.revision_id));
 

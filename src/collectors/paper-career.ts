@@ -3,7 +3,7 @@ import { SourceHttpError } from './arxiv.js';
 import { paperSearchPage } from './paper-search.js';
 
 type Author = { id?: string; display_name?: string; orcid?: string };
-type Authorship = { author?: Author; is_corresponding?: boolean; raw_author_name?: string; raw_orcid?: string };
+type Authorship = { institutions?: { id?: string; display_name?: string }[]; author?: Author; is_corresponding?: boolean; raw_author_name?: string; raw_orcid?: string };
 type Work = {
   id?: string; doi?: string; title?: string; publication_date?: string;
   cited_by_count?: number;
@@ -19,6 +19,23 @@ const https = (s?: string) => {
 };
 
 type CareerPaper = { id?: string; doi?: string; title: string; authors: string[]; firstDate: string };
+
+// OpenAlex may merge namesakes. A shared ID alone is not evidence that a
+// previous publication is relevant to the current work.
+export function relatedWork(title: string, other: string) {
+  const stop = new Set('with from into based using through via toward study analysis efficient learning model system performance framework fast scalable automated method approach large language evaluation design data adaptive neural network'.split(' '));
+  const terms = (value: string) => new Set((value.normalize('NFKC').toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? [])
+    .map(t => t.replace(/s$/, '')).filter(t => !stop.has(t)));
+  const current = terms(title), prior = terms(other);
+  if ([...current].filter(t => prior.has(t)).length >= 2) return true;
+  return [
+    'compiler compilation compiling llvm mlir codegen lowering polyhedral',
+    'megakernel kernel gpu cuda simd triton accelerator tensorcore npu',
+    'inference serving decoding prefill llm transformer attention quantization',
+    'sharding collective allreduce distributed parallelism',
+    'verification proof theorem equivalence lean coq',
+  ].some(group => group.split(' ').some(t => current.has(t)) && group.split(' ').some(t => prior.has(t)));
+}
 export type IndexedPaperAuthor = { name: string; authorId: string; paper: string };
 type CareerAuthor = { name: string; profile?: string; homepage?: string; matching?: string;
   works: { title: string; url: string; date: string; venue?: string; position: number;
@@ -110,6 +127,19 @@ async function indexedCareer(paper: CareerPaper,
         const url = https(work.doi) || https(work.primary_location?.landing_page_url);
         if ((work.id && work.id === current.id) || !work.title || normalize(work.title) === normalize(paper.title)
           || !work.publication_date || work.publication_date >= paper.firstDate || positions.length !== 1 || !url) continue;
+        const prior = work.authorships![positions[0] - 1];
+        const priorName = prior.raw_author_name || prior.author?.display_name;
+        if ((priorName && openAlexBylineName(priorName) !== openAlexBylineName(name))
+          || !relatedWork(paper.title, work.title)) continue;
+        const orcidId = (value?: string) => value?.match(/\d{4}-\d{4}-\d{4}-[\dX]{4}/i)?.[0].toUpperCase();
+        const ids = new Set([item.raw_orcid, author.orcid, prior.raw_orcid, prior.author?.orcid].map(orcidId).filter(Boolean));
+        if (ids.size > 1) continue;
+        const here = new Set(item.institutions?.map(i => i.id).filter(Boolean));
+        const there = prior.institutions?.flatMap(i => i.id ?? []) ?? [];
+        const colleagues = new Set(byline.flatMap(a => a.author?.id && a.author.id !== author.id ? [a.author.id] : []));
+        const shared = work.authorships?.some(a => a.author?.id && colleagues.has(a.author.id));
+        if (here.size && there.length && !there.some(id => here.has(id)) && !shared
+          && !(orcidId(item.raw_orcid) && orcidId(prior.raw_orcid))) continue;
         evidence.works.push({ title: work.title, url, date: work.publication_date, venue: work.primary_location?.source?.display_name,
           position: positions[0], arxivId: arxivWorkId(work), citations: work.cited_by_count, venueType: work.primary_location?.source?.type,
           indexUrl: /^https:\/\/openalex\.org\/W[1-9]\d*$/i.test(work.id ?? '') ? work.id : undefined });
@@ -125,7 +155,7 @@ async function indexedCareer(paper: CareerPaper,
       if (evidence.works.length && picked.size > 2 && authors.length >= 2) break;
     }
     return { authors, identities, gap: authors.some(author => author.works.length)
-      ? undefined : '索引未返回可按作者 ID 和日期确认的早期作品' };
+      ? undefined : '未找到署名、日期及研究方向均能核对的早期作品' };
   } catch (error) {
     if (error instanceof SourceHttpError && error.status === 429) return {
       authors, identities, retry: true, rateLimitMs: error.retryAfterMs ?? 30_000, gap: '作者资料查询触发限流',
@@ -152,7 +182,7 @@ export async function paperCareer(paper: CareerPaper, budget: AbortSignal, reque
     const works = paperSearchPage(await response.text()).rows.flatMap(row => {
       const names = row.authors.map(normalize);
       const position = names.indexOf(normalize(first));
-      if (position < 0 || !names.some(name => coauthors.has(name)) || !row.day || row.day >= paper.firstDate
+      if (position < 0 || !relatedWork(paper.title, row.title) || !names.some(name => coauthors.has(name)) || !row.day || row.day >= paper.firstDate
         || row.id.replace(/v\d+$/, '') === paper.id) return [];
       return [{ title: row.title, url: 'https://arxiv.org/abs/' + row.id, date: row.day, position: position + 1 }];
     }).slice(0, 5);

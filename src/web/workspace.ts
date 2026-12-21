@@ -11,7 +11,7 @@ import { folded } from '../core/search.js';
 import { hash } from '../core/json.js';
 import { newsTitle } from '../core/news-title.js';
 import { displayDigest, paperDigestParts } from '../core/news-digest.js';
-import { paperCodeRepositories } from '../core/paper-code.js';
+import { paperCodeRepositories, trackedRepository } from '../core/paper-code.js';
 import { bylineIndex } from '../app/byline-index.js';
 import type { TimeEvidence } from '../core/time.js';
 import { esc, paperCredits, paragraphs, readingLinks, readingParagraphs, safeLink } from './views.js';
@@ -129,13 +129,13 @@ function originalDraft(event: Event, revision: Revision, db?: DatabaseSync, batc
   }
   for (const row of array(summary.socialSources)) {
     const ref = object(row);
-    if (typeof ref.url === 'string' && typeof ref.label === 'string' && ref.label.trim()) {
+    if (typeof ref.url === 'string' && publicSourceUrl(ref.url) && typeof ref.label === 'string' && ref.label.trim()) {
       sources.set(ref.url, ref.label);
     }
   }
   if (db && event.kind === 'paper') for (const repo of paperSources
     ? paperCodeRepositories(summary, paperSources) : revisionCodeRepositories(db, revision.id, summary)) {
-    sources.set('https://github.com/' + repo, '配套代码 · ' + repo);
+    sources.set(trackedRepository(repo)!.url, '配套代码 · ' + trackedRepository(repo)!.fullName);
   }
   const originalSources = [...sources].map(([url, label]) => ({ label, url }));
   return {

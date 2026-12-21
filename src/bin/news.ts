@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { retryDue, retryNotice } from '../app/collection-retry.js';
+import { runScheduledDaily, startDailySchedule } from '../app/daily-schedule.js';
+import { startRepositoryJobs } from '../app/archive-repositories.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -18,7 +20,7 @@ import { assessDailyWithLlm, editorialEvidence, llmBackend, llmSettings } from '
 import { modelEnvironment } from '../app/model-preference.js';
 import { paperReviewCatalog, paperReviewContext, reviewDirectionIndex } from '../app/paper-review.js';
 import { importDigests } from '../app/import-digests.js';
-import { collectDaily, configuredSources, dailyCollectionConfig, publishDaily, readDailyCollectionConfig, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
+import { collectDaily, recoverDaily, configuredSources, dailyCollectionConfig, publishDaily, readDailyCollectionConfig, readManifest, registerDailyCandidates, reviewDaily, verifyDailyReleases } from '../app/daily.js';
 import { previewKimi, readKimiPreview } from '../app/kimi-preview.js';
 import { enrichPaperReadings, paperLinks, paperVerificationStatus, readPaperMetadata, readPaperReading, saveAbstractTranslation, startPaperReadingWorker } from '../app/paper-reading.js';
 import { listComments, listLabels, readEntryEdit, saveEntry } from '../app/entries.js';
@@ -39,7 +41,7 @@ import { prepareProjectAction } from '../app/project-actions.js';
 import { runProjectAgent } from '../app/project-agent.js';
 
 const [command, ...args] = process.argv.slice(2);
-const commands = ['init', 'workbench-location', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'retry-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'enrich-figures', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
+const commands = ['init', 'workbench-location', 'replay', 'import-digests', 'import-arxiv-metadata', 'report', 'show', 'topics', 'inbox', 'history', 'archive', 'search', 'edit-entry', 'review', 'collect', 'manifest', 'publish', 'collect-daily', 'schedule-daily', 'recover-daily', 'retry-daily', 'export-collection-config', 'register-daily', 'review-daily', 'evidence-daily', 'verify-release-daily', 'assess-daily', 'publish-daily', 'repair-paper-reviews', 'enrich-papers', 'enrich-figures', 'translate-abstract', 'kimi-preview', 'serve', 'serve-public-preview', 'export', 'export-public', 'model-backend', 'project-action'];
 const optionNames = ['db', 'fixture', 'issue', 'event', 'topic', 'from', 'through', 'months', 'organization',
   'author', 'project', 'keyword', 'item', 'action', 'version', 'request', 'note', 'assessment', 'limit', 'port', 'host', 'output', 'file', 'revision', 'collection-config'] as const;
 
@@ -256,6 +258,23 @@ async function main() {
         result = exportPublicFeed(db, issue ?? required('from'), issue ?? required('through'), resolve(required('output')));
         break;
       }
+      case 'schedule-daily': {
+        seedDatabase(db);
+        result = { status: await runScheduledDaily(db, message => ensureRetryWorker(dbPath,message)) };
+        break;
+      }
+      case 'recover-daily': {
+        const recovered = recoverDaily(db, readJson(resolve(required('file'))));
+        if (recovered.status !== 'ready') { result = recovered; break; }
+        const output = resolve(required('output'));
+        const reviewOutput = output + '.review.json';
+        assert(!existsSync(output) && !existsSync(reviewOutput), 'Choose a new recovery output path');
+        const review = reviewDaily(recovered.manifest, null, undefined, loadPaperInterests(db));
+        writeJsonFile(output, recovered.manifest);
+        writeJsonFile(reviewOutput, review);
+        result = { status: recovered.status, added: recovered.added, output, reviewOutput };
+        break;
+      }
       case 'assess-daily': {
         const output = resolve(required('output'));
         const { assessment, eligible, sent, detailed } = await assessDailyWithLlm(db, readJson(resolve(required('file'))));
@@ -348,6 +367,8 @@ async function main() {
             .catch(() => console.warn('补采队列暂时不可用，稍后重试。')).finally(() => { retrying = undefined; });
         }
         let retryTimer: NodeJS.Timeout | undefined;
+        let stopSchedule: (() => void) | undefined;
+        let stopRepositories: (() => Promise<void>) | undefined;
         let stopReading: (() => Promise<void>) | undefined;
         try {
           await new Promise<void>((finish, fail) => {
@@ -355,6 +376,8 @@ async function main() {
             server.once('close', finish);
             server.listen(port, host, () => {
               stopReading = startPaperReadingWorker(db);
+              stopRepositories = startRepositoryJobs(db);
+              stopSchedule = startDailySchedule(db, resolve(process.argv[1]));
               checkRetry();
               retryTimer = setInterval(checkRetry, 15_000).unref();
               void monthlyAwards(root).then(result => {
@@ -368,6 +391,8 @@ async function main() {
           clearInterval(retryTimer);
           retryStop.abort();
           await retrying;
+          stopSchedule?.();
+          await stopRepositories?.();
           await stopReading?.();
         }
         return;

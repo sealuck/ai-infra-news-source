@@ -41,10 +41,15 @@ const archiveFieldLabels = {
 } satisfies Partial<Record<keyof ManualPreview['draft'], string>>;
 const archiveKinds = { paper: '论文', release: '发布', technical_update: '技术进展' } satisfies Record<ManualKind, string>;
 
-export function prepareAssistantArchiveProposal(db: DatabaseSync, preview: ManualPreview, overrides?: unknown) {
+export function prepareAssistantArchiveProposal(db: DatabaseSync, preview: ManualPreview, overrides?: unknown, omitBackground = false) {
+  if (omitBackground) {
+    preview = { ...preview, draft: { ...preview.draft, authorBackground: '' },
+      research: preview.research.filter(link => /^(论文原文署名|配套代码仓库)$/.test(link.label)),
+      warnings: [...preview.warnings, '作者背景存疑，已移除相关说明及引用。'] };
+  }
   const form = new URLSearchParams(preview.draft);
   for (const [key, value] of Object.entries(overrides ?? {})) {
-    if (Object.hasOwn(preview.draft, key) && typeof value === 'string') form.set(key, value);
+    if (!(omitBackground && key === 'authorBackground') && Object.hasOwn(preview.draft, key) && typeof value === 'string') form.set(key, value);
   }
   const mode = manualArchiveMode(preview);
   const match = preview.matches[0];
@@ -378,12 +383,12 @@ export function projectTools(db: DatabaseSync, sandbox?: ReturnType<typeof openP
           .map(({ label, url }) => remember(evidence.web, 'W', { title: label, url, excerpt: '' }));
         return { draftId, draft: preview.draft, matches: preview.matches, warnings: preview.warnings, sources };
       }),
-    tool('apply_archive', 'Display a confirmation card for a draft from this task when the user asks to archive. Use fields only for corrections explicitly supplied by the user. The archive stays pending until the user confirms in the workbench.',
-      { draftId: { type: 'integer' }, fields: { type: 'object', additionalProperties: string } }, ['draftId'], args => {
+    tool('apply_archive', 'Display a confirmation card for a draft from this task when the user asks to archive. Set omitBackground=true for doubtful authorship, namesakes or unrelated prior work. Use fields only for corrections explicitly supplied by the user. The archive stays pending until the user confirms in the workbench.',
+      { draftId: { type: 'integer' }, omitBackground: { type: 'boolean' }, fields: { type: 'object', additionalProperties: string } }, ['draftId'], args => {
         const id = Number(args.draftId);
         const preview = drafts.get(id);
         assert(preview, '需要当前任务已生成的归档草稿。');
-        const proposal = prepareAssistantArchiveProposal(db, preview, args.fields);
+        const proposal = prepareAssistantArchiveProposal(db, preview, args.fields, args.omitBackground === true);
         const proposed = stage(proposal);
         if (proposed) drafts.delete(id);
         return { title: proposal.title, proposed, confirmationRequired: true };

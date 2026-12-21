@@ -10,7 +10,7 @@
 
 跨日去重同时读取 `outputs/daily-selection-*.json` 中 `reported-in-chat` 的稳定事件标识与已发布数据库。聊天已报道、尚未切换为网页自动发布的事件仍算已报道；仅在核实有实质新增时重报，并注明新增点。不要把新原帖、新抓取时间或未出现在网页上当成新成果。
 
-论文与普通资讯使用独立范围。`config/paper-interests.json` 提供编译器、MLIR 与推理系统的默认方向，网页「采集设置」中的论文规则可覆盖各方向。论文预筛选和发布校验使用生效的兴趣配置，不能靠改 topicId 或中文包装绕过。评估时使用审计文件的 `paperPolicy.snapshot`，并将其中对应的 `paperPolicy.hash` 写入 `paperPolicyHash`。作者、主题检索与关联链接提供论文发现渠道，命中兴趣词及发现原因见原始记录的 `paperInterest` 和 `discoveredBy`。粗筛后读完整标题与摘要，按论文的主要研究问题、技术贡献和实验对象比对方向，并接受有证据的等价表述。只在背景、对照或领域标签中提及方向时应排除。如果编译前端只为建立验证模型，按论文实际验证的对象判断相关性。普通社媒、项目发布、模型和硬件资讯维持广泛覆盖。论文默认为 brief，按需展开详读。
+论文与普通资讯使用独立范围。`config/paper-interests.json` 提供编译器、MLIR 与推理系统的默认方向，网页「采集设置」中的论文规则可覆盖各方向。论文预筛选和发布校验使用生效的兴趣配置，不能靠改 topicId 或中文包装绕过。评估时使用审计文件的 `paperPolicy.snapshot`，并将其中对应的 `paperPolicy.hash` 写入 `paperPolicyHash`。作者、主题检索与关联链接提供论文发现渠道，命中兴趣词及发现原因见原始记录的 `paperInterest` 和 `discoveredBy`。粗筛后读完整标题与摘要，按论文的主要研究问题、技术贡献和实验对象比对方向，并接受有证据的等价表述。只在背景、对照或领域标签中提及方向时应排除。如果编译前端只为建立验证模型，按论文实际验证的对象判断相关性。普通社媒、项目发布、模型和硬件资讯维持广泛覆盖。按实际技术成果选择方向，区分生成编译器和生成算子，区分内核融合和推理服务应用场景。作者背景提及其他工作须给出具体论文名或项目名及角色，避免用“同日另一篇”指代。论文默认为 brief，按需展开详读。
 
 采集后程序会自动生成 `daily-review-YYYY-MM-DD.json`，也可以用 `review-daily --file <manifest> --output <review>` 离线重建。用 `review-daily --file <manifest> --index-only` 查看标题、时间、来源与匹配规则，用 `evidence-daily --file <manifest> --alias <alias>` 读取正文摘录。按需分批阅读，同一成果的明确关联证据按 `eventGroups` 合并，符合编辑标准的独立成果均可入选。规则由 `config/news-policy.json` 统一维护，不能通过改写标题绕过。评估文件带上审计中的 `policyHash` 与 `paperPolicyHash`。
 

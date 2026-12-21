@@ -1,3 +1,4 @@
+import { paperTopic } from './paper-topic.js';
 import assert from 'node:assert/strict';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,7 @@ import { hash, readJson } from '../core/json.js';
 import { issueWindow } from '../core/time.js';
 import { root, transaction } from '../db/connection.js';
 import { scanDaily, type Sources } from '../collectors/daily.js';
-import { acknowledgeSupplements, finishCollection, recoveryState } from './collection-retry.js';
+import { acknowledgeSupplements, appendSupplements, finishCollection, recoveryState } from './collection-retry.js';
 import { importDigests } from './import-digests.js';
 import { recordEditionCoverage } from './edition-coverage.js';
 import { recordId, recordSection, type Collection, type RevisionDecision, type SourceRecord } from './publication.js';
@@ -24,6 +25,7 @@ import { createPaperEvidenceValidator } from './paper-evidence.js';
 
 interface DailyManifest {
   schemaVersion: 1;
+  recoveryOf?: string;
   window: ReturnType<typeof issueWindow>;
   collection: Collection;
 }
@@ -142,7 +144,27 @@ export function readManifest(value: unknown) {
   assert(manifest.schemaVersion === 1 && hash(manifest) === manifestHash, 'Invalid daily manifest hash');
   const window = issueWindow(manifest.window.issue);
   assert.deepEqual(manifest.window, window, 'Manifest window does not match issue');
-  return { manifestHash, window, collection: manifest.collection };
+  return { manifestHash, window, collection: manifest.collection, recoveryOf: manifest.recoveryOf };
+}
+
+function alreadyIssued(db: DatabaseSync, until: string) {
+  return !!db.prepare("SELECT 1 FROM daily_report WHERE time_zone='Asia/Shanghai' AND cutoff_utc >= ? LIMIT 1").get(until);
+}
+
+// Only retry a completed zero-selection review. An in-progress first review
+// and an already published edition keep their original evidence snapshots.
+export function recoverDaily(db: DatabaseSync, value: unknown, sources = configuredSources(db)) {
+  const { window, collection, manifestHash: recoveryOf } = readManifest(value);
+  if (alreadyIssued(db, window.until)) return { status: 'published' as const };
+  if (!db.prepare('SELECT 1 FROM edition_coverage WHERE issue_date=? AND manifest_hash=? AND unselected=1')
+    .get(window.issue, recoveryOf)) return { status: 'not-reviewed' as const };
+  const batch = { records: collection.records.map(item => item.record),
+    coverage: collection.coverage.filter(c => c.source !== 'retry'), metrics: collection.metrics };
+  const added = appendSupplements(db, window.issue, sources, batch, true);
+  if (!added) return { status: 'no-new-evidence' as const };
+  const { manifestHash: _, ...data } = createDailyManifest(window, batch);
+  const recovered = { ...data, recoveryOf };
+  return { status: 'ready' as const, added, manifest: { ...recovered, manifestHash: hash(recovered) } };
 }
 
 export async function verifyDailyReleases(value: unknown, releaseUrls: string[], db: DatabaseSync) {
@@ -428,7 +450,12 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
       validatePaper(primary, summary.researchLinks, assessment.schemaVersion === 2);
     }
     if (typeof summary.authorBackground === 'string') summary.background = { ...(summary.background as object), notes: summary.authorBackground };
-    return { eventId, eventKind: entry.eventKind, revisionKey, topicId: entry.topicId, title,
+    const topicId = primary.source === 'arxiv'
+      ? paperTopic(entry.topicId, primary.payload.title, primary.payload.abstract, new Set(catalog
+        .filter(d => !paperInterests.enabled || paperInterests.topicRoots.some(root => d.id === root || d.id.startsWith(root + '/')))
+        .map(d => d.id)))
+      : entry.topicId;
+    return { eventId, eventKind: entry.eventKind, revisionKey, topicId, title,
       reasonToRead: entry.reasonToRead, summary, primary, references, targets,
       reports: [{ issue: window.issue, section }] };
   });
@@ -440,7 +467,11 @@ export function publishDaily(db: DatabaseSync, value: unknown, decisions: unknow
   const entries = publicationEntries(db, manifest, decisions);
   const coverage = { issue: manifest.window.issue, manifestHash: manifest.manifestHash, collection: manifest.collection };
   return transaction(db, () => {
-    acknowledgeSupplements(db, manifest.window.issue, manifest.collection.records.map(r => r.alias));
+    if (manifest.recoveryOf && alreadyIssued(db, manifest.window.until)) {
+      const prior = db.prepare('SELECT 1 FROM edition_coverage WHERE manifest_hash=? AND run_id IS NOT NULL').get(manifest.manifestHash);
+      assert(prior, '本期或后续日报已发布，补采结果保留到下期');
+    }
+    acknowledgeSupplements(db, manifest.window.issue, manifest.collection.records.map(r => r.alias), !!manifest.recoveryOf);
     if (!entries.length) {
       recordEditionCoverage(db, { ...coverage, unselected: true });
       return { issues: [], entriesInSource: 0, created: 0, linked: 0 };

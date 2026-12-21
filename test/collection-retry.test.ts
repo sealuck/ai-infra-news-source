@@ -7,7 +7,7 @@ import { scanDaily, type Sources } from '../src/collectors/daily.js';
 import { SourceHttpError } from '../src/collectors/arxiv.js';
 import { openDatabase } from '../src/db/connection.js';
 import { finishCollection, retryDue, recoveryState, retryNotice } from '../src/app/collection-retry.js';
-import { createDailyManifest, publishDaily, reviewDaily } from '../src/app/daily.js';
+import { createDailyManifest, publishDaily, recoverDaily, reviewDaily } from '../src/app/daily.js';
 import { getReport } from '../src/app/queries.js';
 import { loadPaperInterests } from '../src/app/paper-interests.js';
 import { issueWindow } from '../src/core/time.js';
@@ -18,6 +18,43 @@ const original = issueWindow('2026-12-18');
 const next = issueWindow('2026-12-19');
 const empty: Sources = { repositories: [], accounts: [], feeds: [], paperAuthors: [], categories: [], mirrors: [] };
 const blog = { name: 'Technical Blog', url: 'https://blog.example.org/feed' };
+
+test('same-day recovery requires a zero-selection review and consumes only reviewed records on commit', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const sources = { ...empty, feeds: [blog] };
+  const first = createDailyManifest(original, await scanDaily(empty, original, 1));
+  const evidence = createDailyManifest(original, await scanDaily(sources, original, 1, async () => feed));
+  const { alias, record } = evidence.collection.records[0];
+  const insert = db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)');
+  insert.run(alias, original.issue, JSON.stringify(record));
+  assert.equal(recoverDaily(db, first, sources).status, 'not-reviewed');
+  publishDaily(db, first, { schemaVersion: 2, manifestHash: first.manifestHash, entries: [] });
+  assert.equal(recoverDaily(db, first, empty).status, 'no-new-evidence');
+  const result = recoverDaily(db, first, sources);
+  assert(result.status === 'ready');
+  assert.equal(result.added, 1);
+  assert.equal(first.collection.records.length, 0);
+  const manifest = result.manifest;
+  const assessment = { schemaVersion: 2, manifestHash: manifest.manifestHash, entries: [
+    { primary: alias, eventKind: 'technical_update', topicId: 'compiler', title: '编译器支持 GPU 代码生成',
+      reasonToRead: '新增编译路径', summary: { digest: '新增 GPU 编译路径。' } },
+  ] };
+  assert.throws(() => publishDaily(db, manifest, { ...assessment, manifestHash: 'stale' }));
+  assert.equal(recoverDaily(db, first, sources).status, 'ready');
+  const late = { ...record, externalId: 'later', url: 'https://blog.example.org/later' };
+  const later = createDailyManifest(original, { coverage: [], records: [late] }).collection.records[0];
+  insert.run(later.alias, original.issue, JSON.stringify(late));
+  const concurrent = recoverDaily(db, first, sources);
+  assert(concurrent.status === 'ready');
+  assert.equal(publishDaily(db, manifest, assessment).linked, 1);
+  assert.equal(getReport(db, original.issue).items[0].section, 'new');
+  assert.equal(recoverDaily(db, first, sources).status, 'published');
+  assert.throws(() => publishDaily(db, concurrent.manifest, { ...assessment, manifestHash: concurrent.manifest.manifestHash }), /已发布/);
+  const tomorrow = await scanDaily(empty, next, 1);
+  finishCollection(db, next.issue, sources, tomorrow, recoveryState(db));
+  assert.deepEqual(tomorrow.records.map(r => r.externalId), ['later']);
+});
 const feed = '<rss><item><pubDate>' + original.from + '</pubDate><title>Compiler adds GPU code generation</title>'
   + '<link>https://blog.example.org/article</link></item><item><pubDate>2025-01-01T00:00:00Z</pubDate></item></rss>';
 

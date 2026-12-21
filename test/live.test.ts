@@ -1876,6 +1876,9 @@ test('public feed exports selected editions without private review state or priv
     assert.deepEqual(publicFeed(db, '2026-11-23', '2026-11-23'), feed);
     assert.doesNotMatch(JSON.stringify(feed), /internal-digest|example\.invalid|私有备注|state_version/);
     assert.equal(publicSourceUrl('https://arxiv.org/abs/1234.56789?token=private'), 'https://arxiv.org/abs/1234.56789');
+    assert.equal(publicSourceUrl('https://www.youtube.com/watch?v=GIpgBajB4m8&token=private'), 'https://www.youtube.com/watch?v=GIpgBajB4m8');
+    assert.equal(publicSourceUrl('https://www.youtube.com/watch'), null);
+    assert.equal(publicSourceUrl('https://example.org/watch?v=GIpgBajB4m8'), 'https://example.org/watch');
     assert.equal(publicSourceUrl('https://chatgpt.com/space/private-sample'), null);
     assert.equal(publicSourceUrl('https://127.0.0.1/info'), null);
   } finally { db.close(); }

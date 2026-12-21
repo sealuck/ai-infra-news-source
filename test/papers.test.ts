@@ -1918,6 +1918,14 @@ test('career evidence uses the current paper identity and excludes same-day or l
   const works = [
     { title: 'Existing Compiler', publication_date: '2025-01-01', doi: 'https://doi.org/10.1234/old',
       authorships: [{ author: { id: 'https://openalex.org/A999', display_name: 'Another Author' } }, { author }] },
+    { title: 'Experimental study of CO2 hydrate in nanoparticle-based media', publication_date: '2025-01-01',
+      doi: 'https://doi.org/10.1234/unrelated', authorships: [{ author }] },
+    { title: 'A Parallel Compiler', publication_date: '2025-01-01',
+      doi: 'https://doi.org/10.1234/conflict', authorships: [{ raw_author_name: 'Another Name', author }] },
+    { title: 'Earlier Compiler', publication_date: '2025-01-01',
+      doi: 'https://doi.org/10.1234/affiliation', authorships: [{ institutions: [{id:'other'}], author }] },
+    { title: 'Previous Compiler', publication_date: '2025-01-01',
+      doi: 'https://doi.org/10.1234/orcid', authorships: [{ raw_orcid:'0000-0000-0000-0010', author }] },
     { title: 'Later Compiler', publication_date: '2026-11-25', doi: 'https://doi.org/10.1234/new', authorships: [{ author }] },
     { title: 'Namesake Compiler', publication_date: '2025-01-01', doi: 'https://doi.org/10.1234/namesake',
       authorships: [{ author: { ...author, id: 'https://openalex.org/A456' } }] },
@@ -1928,7 +1936,7 @@ test('career evidence uses the current paper identity and excludes same-day or l
       if (url.hostname === 'pub.orcid.org') return Response.json({
         'researcher-urls': { 'researcher-url': [{ url: { value: 'https://example.org/wei' } }] },
       });
-      if (url.pathname.includes('/works/https:')) return Response.json({ authorships: [{ author }] });
+      if (url.pathname.includes('/works/https:')) return Response.json({ authorships: [{ institutions: [{id:'here'}], author }] });
       assert.match(url.searchParams.get('filter')!, /A123/);
       return Response.json({ results: works });
     });

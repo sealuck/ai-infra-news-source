@@ -4,7 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { readJson } from '../core/json.js';
-import { paperCodeRepositories } from '../core/paper-code.js';
+import { requestCodexJson } from './llm-codex.js';
+import { paperCodeRepositories, trackedRepository } from '../core/paper-code.js';
 import { root } from '../db/connection.js';
 import { prepareDailyPublication, readManifest, reviewDaily } from './daily.js';
 import { loadPaperInterests } from './paper-interests.js';
@@ -54,6 +55,10 @@ export function llmSettings(env: NodeJS.ProcessEnv = process.env) {
 
 export async function requestLlmJson(options: ReturnType<typeof llmSettings>,
   messages: { role: 'system' | 'user'; content: string }[], request = fetch, signal?: AbortSignal): Promise<unknown> {
+  if ('cli' in options && options.cli === true) {
+    return requestCodexJson(messages.filter(m => m.role === 'system').map(m => m.content).join('\n'),
+      messages.filter(m => m.role === 'user').map(m => m.content).join('\n'), signal);
+  }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (options.apiKey) headers.Authorization = 'Bearer ' + options.apiKey;
   let response: Response;
@@ -84,7 +89,8 @@ function modelEntry(value: unknown) {
   const background = source.background as Record<string, unknown> | undefined;
   const strings = (value: unknown) => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 30) : [];
   const text = (value: unknown) => typeof value === 'string' ? value : '';
-  return { primary: entry.primary, references: entry.references ?? [], eventKind: entry.eventKind,
+  return { primary: entry.primary, references: Array.isArray(entry.references)
+    ? [...new Set(entry.references.filter(ref => ref !== entry.primary))] : entry.references ?? [], eventKind: entry.eventKind,
     eventId: entry.eventId, topicId: entry.topicId, title: entry.title, reasonToRead: entry.reasonToRead,
     summary: { digest: source.digest, ...(Array.isArray(source.projects) ? { projects: strings(source.projects) } : {}),
       background: { authors: strings(background?.authors), affiliations: strings(background?.affiliations) },
@@ -101,7 +107,7 @@ export function editorialEvidence(alias: string, record: SourceRecord) {
   const evidence = ['abstract', 'text', 'body', 'description', 'summary'].map(key => record.payload[key])
     .find(value => typeof value === 'string' && value.trim());
   const codeRepositories = record.source === 'arxiv'
-    ? paperCodeRepositories(null, [{ ...record, isPaperSource: true }]).map(repo => 'https://github.com/' + repo) : [];
+    ? paperCodeRepositories(null, [{ ...record, isPaperSource: true }]).map(repo => trackedRepository(repo)!.url) : [];
   const social = record.source === 'x' ? xPostContext(record.payload) : undefined;
   const socialLinks = (values: string[]) => [...new Set(values.map(publicSourceUrl).filter((url): url is string => Boolean(url)))];
   return { alias, source: record.source, url: publicSourceUrl(record.url), published: record.published,
@@ -182,7 +188,14 @@ export async function reviewPaperContributions(queue: PaperReviewInput[], option
   return reviews;
 }
 
-export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, options = llmSettings(modelEnvironment(db)), request = fetch) {
+function dailyModel(db: DatabaseSync) {
+  const env = modelEnvironment(db);
+  if (llmBackend(env) !== 'codex') return llmSettings(env);
+  return { cli: true, batchSize: 8, url: new URL('codex://cli'), timeout: 120, deepseek: false, apiKey: undefined,
+    mode: 'object', model: 'codex' } as ReturnType<typeof llmSettings> & { cli: true };
+}
+
+export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, options = dailyModel(db), request = fetch) {
   const review = reviewDaily(manifest, null, undefined, loadPaperInterests(db));
   const records = new Map(readManifest(manifest).collection.records.map(item => [item.alias, item.record]));
   const context = paperReviewContext(db, review.paperPolicy.snapshot, review.paperReviewQueue, review.window.until);

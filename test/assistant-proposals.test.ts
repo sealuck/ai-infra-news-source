@@ -79,17 +79,26 @@ test('paper archive keeps verified background and links when the model omits the
           gap: undefined };
       },
       codex: async (_instructions, input) => {
+        if (!JSON.parse(input).paperByline) return {
+          problem: '传统调度器需要反复试验不同的执行顺序。',
+          method: '作者在编译时比较各条可行路径，提前确定执行顺序。',
+          result: '测试表明新方案减少了调度开销。',
+        };
         assert.deepEqual(JSON.parse(input).paperByline.byline, [{ name: 'Ada Example', affiliations: ['Example University'] }]);
-        return { title: 'Kernel Scheduling Test', digest: 'Scheduler evidence.', authorBackground: 'Unsupported biography.',
+        return { title: 'Kernel Scheduling Test', digest: 'Scheduler evidence.'.repeat(20), authorBackground: 'Unsupported biography.',
           researchLinks: ['https://example.net/unverified'], affiliations: 'Unverified University' };
       },
     });
+    assert.match(preview.draft.digest, /^传统调度器.*调度开销。$/);
     assert.equal(preview.draft.affiliations, 'Example University');
     assert.match(preview.draft.authorBackground, /Ada Example.*2025.*Scheduling Basics.*第 2 位/);
     assert.deepEqual(preview.research.map(source => source.url), [priorWork, signedByline]);
     assert.deepEqual(preview.warnings, []);
     const proposal = prepareAssistantArchiveProposal(db, preview);
     assert(proposal.details.some(detail => detail.href === priorWork));
+    const safe = prepareAssistantArchiveProposal(db, preview, { authorBackground: '不可采信' }, true);
+    assert(!safe.details.some(detail => detail.href === priorWork || /Scheduling Basics|不可采信/.test(detail.text)));
+    assert(safe.details.some(detail => detail.href === signedByline));
     assert.match(proposal.title, /含待核实信息/);
     assert.match(proposal.confirm(), /^\/archive\?entry=/);
     const row = db.prepare('SELECT summary_json AS summary FROM event_revision WHERE event_id = ?').get('arxiv:2601.12345');

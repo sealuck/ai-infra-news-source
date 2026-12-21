@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson } from '../core/json.js';
 import { root, transaction } from '../db/connection.js';
-import { githubRepository, paperCodeRepositories, trackedRepository } from '../core/paper-code.js';
+import { paperCodeRepositories, repositoryLinks, trackedRepository } from '../core/paper-code.js';
 import { submittedCategories } from './tracking-categories.js';
 
 type Repository = { repository: string; project: string; categories: string[]; enabled: boolean };
@@ -29,7 +29,7 @@ export function trackedRepositories(db?: DatabaseSync, includeRemoved = false) {
       trackPullRequests: item.trackPullRequests === true }));
   return repositories.map(item => {
     const result = { ...item, categories: item.categories.filter(category => category !== 'other'),
-      source: item.paper ? '来源于论文' : defaultCategories.has(item.repository.toLowerCase()) ? '项目预置' : '手动添加' };
+      source: item.paper ? (item.paper.id.startsWith('arxiv:') ? '来源于论文' : '来源于资讯') : defaultCategories.has(item.repository.toLowerCase()) ? '项目预置' : '手动添加' };
     return { ...result, version: hash(result) };
   });
 }
@@ -107,9 +107,9 @@ export function revisionCodeRepositories(db: DatabaseSync, revisionId: string, s
   return paperCodeRepositories(summary, paperSourcesByRevision(db, [revisionId]).get(revisionId) ?? []);
 }
 
-export function proposePaperRepositories(db: DatabaseSync, revisionId: string) {
+export function proposeArchivedRepositories(db: DatabaseSync, revisionId: string, verified: string[] = []) {
   const paper = db.prepare(`SELECT r.event_id, r.title, r.primary_topic_id, r.summary_json FROM event_revision r
-    JOIN event e ON e.id = r.event_id WHERE r.id = ? AND e.kind = 'paper'`).get(revisionId);
+    JOIN review_item i ON i.revision_id = r.id WHERE r.id = ? AND i.state = 'archived'`).get(revisionId);
   if (!paper) return;
   const summary = JSON.parse(String(paper.summary_json)) as { projects?: string[] };
   const known = db.prepare('SELECT 1 FROM tracked_repository WHERE repository = ?');
@@ -117,13 +117,23 @@ export function proposePaperRepositories(db: DatabaseSync, revisionId: string) {
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(repository) DO NOTHING`);
   const topic = String(paper.primary_topic_id).split('/')[0];
   const category = topic === 'runtime' ? 'inference' : topic === 'compiler' ? 'compiler' : '';
-  for (const repo of revisionCodeRepositories(db, revisionId, summary)) {
+  const id = String(paper.event_id);
+  const primary = /^(?:github-(?:release|pr)|project):([^@#]+)(?:[@#]|$)/i.exec(id)?.[1];
+  const sources = paperSourcesByRevision(db, [revisionId]).get(revisionId) ?? [];
+  const explicit = sources.flatMap(source => /^git(?:hub|code)-(?:pr|release):/i.test(id)
+    ? repositoryLinks(source.url).filter(repo => id.toLowerCase().includes(repo.fullName.toLowerCase())).map(repo => repo.key) : []);
+  const repos = new Set([...paperCodeRepositories(summary, sources), ...explicit, ...verified]);
+  if (primary && trackedRepository(primary)) repos.add(primary);
+  for (const value of repos) {
+    const repo = trackedRepository(value)?.key;
+    if (!repo) continue;
     if (known.get(repo)) continue;
-    const fallback = repo.split('/')[1];
+    const fallback = repo.split('/').at(-1)!;
     const project = Array.isArray(summary.projects) ? summary.projects.find(value => typeof value === 'string'
       && value.toLowerCase().replace(/\W/g, '') === fallback.toLowerCase().replace(/\W/g, '')) ?? fallback : fallback;
     insert.run(repo, project, category, String(paper.event_id), String(paper.title));
   }
+  return [...repos].flatMap(value => trackedRepository(value)?.key ?? []);
 }
 
 export function pendingRepositories(db: DatabaseSync) {
@@ -135,7 +145,7 @@ export function pendingRepositories(db: DatabaseSync) {
 }
 
 export function decideRepository(db: DatabaseSync, form: URLSearchParams) {
-  const repo = githubRepository(form.get('repository') ?? '');
+  const repo = trackedRepository(form.get('repository') ?? '')?.key;
   const action = form.get('action');
   assert(repo && (action === 'approve' || action === 'skip'), '无效的仓库审核操作。');
   const categories = action === 'approve' ? submittedCategories(form) : [];

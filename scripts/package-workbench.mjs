@@ -84,7 +84,8 @@ try {
   for (const file of ['README.md', 'LICENSE', 'NOTICE', '.env.example', 'install.cmd', 'install.sh', 'scripts/start-workbench.mjs',
     'run-daily-news.cmd', 'run-daily-news.ps1', 'scripts/restore-edition-coverage.mjs',
     'scripts/import-paper-awards.mjs', 'scripts/paper-award-matching.mjs', 'scripts/annual-paper-awards.mjs',
-    'scripts/award-coverage.mjs']) include(file);
+    'scripts/preview-pages.mjs', 'scripts/publish-pages.mjs', 'scripts/pages-preview-client.js',
+    'scripts/public-analytics.mjs', 'scripts/analytics-client.js', 'scripts/award-coverage.mjs']) include(file);
   include('docs/install.md', 'INSTALL.md');
   include('docs/dependencies.md', 'DEPENDENCIES.md');
   writeFileSync(join(stage, 'package.json'), JSON.stringify({

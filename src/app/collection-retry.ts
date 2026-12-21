@@ -139,11 +139,17 @@ export function retryNotice(db: DatabaseSync) {
 export function finishCollection(db: DatabaseSync, issue: string, current: Sources, batch: Batch, state: Recovery, includeSupplements = true) {
   transaction(db, () => save(db, issue, state, batch));
   if (!includeSupplements) return retryNotice(db);
+  appendSupplements(db, issue, current, batch);
+  return retryNotice(db);
+}
+
+export function appendSupplements(db: DatabaseSync, issue: string, current: Sources,
+  batch: Pick<Batch, 'records' | 'coverage'>, recovery = false) {
   const seen = new Set(batch.records.map(recordId));
-  const rows = db.prepare(`SELECT alias, issue, record_json FROM collection_supplement WHERE issue < ?
+  const rows = db.prepare(`SELECT alias, issue, record_json FROM collection_supplement WHERE issue ${recovery ? '=' : '<'} ?
     AND NOT EXISTS (SELECT 1 FROM revision_evidence WHERE source_record_id=alias) ORDER BY issue,alias`).all(issue);
   const extras = rows.map(row => JSON.parse(String(row.record_json)) as SourceRecord);
-  const parents = new Set(extras.filter(r => r.source === 'x' && includes(current.accounts, r.scope))
+  const parents = new Set([...batch.records, ...extras].filter(r => r.source === 'x' && includes(current.accounts, r.scope))
     .map(r => xReplyParent(r.payload)?.id));
   for (const record of extras) {
     if (seen.has(recordId(record))) continue;
@@ -151,14 +157,14 @@ export function finishCollection(db: DatabaseSync, issue: string, current: Sourc
   }
   const count = batch.records.filter(r => !seen.has(recordId(r))).length;
   if (count > 0) batch.coverage.push({ source: 'supplement', scope: issue, status: 'complete', cursor: null, error: null,
-    note: '前期补采获得 ' + count + ' 条候选，按原始发布时间评审。' });
-  return retryNotice(db);
+    note: (recovery ? '当期' : '前期') + '补采获得 ' + count + ' 条候选，按原始发布时间评审。' });
+  return count;
 }
 
 // Consume only evidence that actually reached a completed editorial decision.
 // A failed publish, a preview or a second worker cannot lose pending records.
-export function acknowledgeSupplements(db: DatabaseSync, issue: string, aliases: string[]) {
-  db.prepare('DELETE FROM collection_supplement WHERE issue < ? AND alias IN (SELECT value FROM json_each(?))')
+export function acknowledgeSupplements(db: DatabaseSync, issue: string, aliases: string[], recovery = false) {
+  db.prepare(`DELETE FROM collection_supplement WHERE issue ${recovery ? '<=' : '<'} ? AND alias IN (SELECT value FROM json_each(?))`)
     .run(issue, JSON.stringify(aliases));
 }
 

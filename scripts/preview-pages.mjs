@@ -10,7 +10,7 @@ import { beijingDate } from '../dist/src/core/time.js';
 import { targetOptions } from '../dist/src/app/entries.js';
 import { bylineIndex } from '../dist/src/app/byline-index.js';
 import { entrySearchIndex } from '../dist/src/app/entry-search.js';
-import { writeJsonFile } from '../dist/src/core/json.js';
+import { hash, writeJsonFile } from '../dist/src/core/json.js';
 import { workbenchLocation } from '../dist/src/core/workbench-location.js';
 import { root } from '../dist/src/db/connection.js';
 import { createReviewServer } from '../dist/src/web/server.js';
@@ -181,6 +181,8 @@ try {
   const detailIds = new Set();
   const figures = new Set();
   const paperTitles = new Map();
+  const currentDetails = new Set();
+  let currentManifest;
   for (const [scope, rows] of Object.entries(scopes)) {
     const records = [];
     const renderCard = entry => relocate(cards([entry], id => String(topics.get(id)?.label ?? id), scope === 'history', '', true));
@@ -191,6 +193,7 @@ try {
       const fragments = entries.map(entry => {
         if (entry.figure) figures.add(entry.figure.src);
         if (entry.hasDetail) detailIds.add(entry.event_id);
+        if (scope === 'current' && entry.hasDetail) currentDetails.add(entry.event_id);
         if (entry.hasDetail && /^arxiv:\d{4}\.\d{4,5}$/.test(entry.event_id)) {
           const path = base + eventPath(entry.event_id);
           if (!paperTitles.has(path)) paperTitles.set(path, entry.title);
@@ -219,8 +222,10 @@ try {
       await write('data/' + scope + '-' + chunk + '.json', JSON.stringify(fragments));
     }
     // The export range can end after the latest edition. Match the rendered page's default history window.
-    await write('data/' + scope + '.json', JSON.stringify({ through: scope === 'history' ? beijingDate(cutoff) : through,
-      defaultMonths: DEFAULT_HISTORY_MONTHS, pageSize: historyPageSize, includeLabels, records }));
+    const manifest = { through: scope === 'history' ? beijingDate(cutoff) : through,
+      defaultMonths: DEFAULT_HISTORY_MONTHS, pageSize: historyPageSize, includeLabels, records };
+    if (scope === 'current') currentManifest = manifest;
+    else await write('data/' + scope + '.json', JSON.stringify(manifest));
   }
 
   for (const src of figures) {
@@ -236,7 +241,13 @@ try {
     await writePage(path.slice(1) + '/index.html', html);
     if (scope === 'current') await writePage('index.html', html);
   }
-  for (const id of detailIds) await writePage(eventPath(id) + 'index.html', relocate(await render('/events/' + encodeURIComponent(id))));
+  const detailHashes = [];
+  for (const id of detailIds) {
+    const html = relocate(await render('/events/' + encodeURIComponent(id)));
+    if (currentDetails.has(id)) detailHashes.push(hash(html));
+    await writePage(eventPath(id) + 'index.html', html);
+  }
+  await write('data/current.json', JSON.stringify({ ...currentManifest, detailsHash: hash(detailHashes) }));
   await writePage('stats/index.html', relocate(analyticsPage(analyticsSnapshot, paperTitles, analyticsEndpoint)));
   if (analyticsEndpoint) {
     await write('data/analytics-titles.json', JSON.stringify(Object.fromEntries(paperTitles)));

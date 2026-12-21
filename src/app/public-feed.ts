@@ -12,7 +12,10 @@ export function publicSourceUrl(value: string) {
   if (!url || url.protocol !== 'https:' || url.username || url.password) return null;
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (!host.includes('.') || isIP(host) || /(?:^|\.)(?:localhost|local|internal|test|invalid|chatgpt\.com)$/.test(host)) return null;
-  url.search = '';
+  const video = /^(?:(?:www|m)\.)?youtube\.com$/.test(host) && url.pathname === '/watch';
+  const videoId = url.searchParams.get('v') ?? '';
+  if (video && !/^[\w-]{11}$/.test(videoId)) return null;
+  url.search = video ? '?v=' + videoId : '';
   return url.href;
 }
 
