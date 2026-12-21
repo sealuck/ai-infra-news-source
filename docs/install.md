@@ -2,7 +2,7 @@
 
 下载与系统架构相符的 Node.js 24，版本从 24.14.1 起。SQLite 随 Node.js 提供。安装后运行 `node --version` 确认终端能找到 Node。 [Node.js 下载](https://nodejs.org/)
 
-解压 `ai-infra-workbench-0.1.3.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
+解压 `ai-infra-workbench-0.1.4.zip` 到可写目录，例如自己的文档目录。Windows 和 Linux 使用同一个 ZIP。
 
 安装包包含工作台、运行依赖、Windows 日报脚本、历年论文奖项目录及公司署名高亮规则。包内 `workbench-release.json` 记录奖项目录的覆盖范围及配置文件的 SHA-256 校验值。
 
@@ -31,6 +31,27 @@ Windows 可运行 `.\install.cmd --check`，Linux 可运行 `sh ./install.sh --c
 - 模型设置保存在数据库旁边的 `*.model-settings.json`。该文件可能含密钥，请留在本机。
 
 启动后可在工作台添加关注对象、仓库或论文方向。Windows 可双击 `run-daily-news.cmd` 生成日报，安装版直接使用预编译文件。 [工作台使用指南](workbench.md) · [运行日报](news-processing.md#手动运行日报)
+
+## 自动补采和定时日报
+
+工作台运行时会自动重试临时失败的信源，重启后继续处理未完成的任务。无需单独开启补采。当天首轮没有入选资讯时，后续检查会重新评审补回的内容。当天已有日报时，迟到的候选会留到下一期。手动补录进当期日报的内容会触发当期重新同步。
+
+先在「采集设置」确认信源和模型。定时生成日报可能消耗模型额度，默认关闭。在解压目录执行以下命令，Windows PowerShell 可将 `npm` 换成 `npm.cmd`。
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run daily:setup` | 查看当前数据库使用的调度配置和发布目标 |
+| `npm run daily:setup -- local` | 每天自动生成本地日报，关闭公开同步 |
+| `npm run daily:setup -- off` | 关闭定时生成和公开同步，保留信源自动补采 |
+
+保持工作台运行。北京时间 13:40 开始采集，14:40 和 17:40 检查补采结果。当天晚启动会执行已到时间的任务。单独运行 `npm run daily:run` 可执行一次当前时段任务，13:40 前返回 `waiting`。使用自定义数据库时，在命令参数末尾指定 `--db "数据库路径"`，例如 `npm run daily:setup -- local --db "D:/news.sqlite"`。
+
+## 将日报同步到自己的 GitHub Pages
+
+1. 安装 Git，并确保本机有权限推送自己的公开仓库 `ai-infra-news`。创建仓库时使用 `main` 分支。已有正常部署的工作台公开站可直接跳到第 3 步。
+2. 在仓库的 Settings → Pages 中选择 GitHub Actions。把安装包里的 `examples/pages.yml` 提交到该仓库的 `.github/workflows/pages.yml`，首次发布前让 `reader/` 保持空白。
+3. 在本机解压目录运行 `npm run daily:setup -- pages 用户名 YYYY-MM-DD`。替换为自己的 GitHub 用户名和公开日报起始日期。该命令会开启定时生成和公开同步，新配置默认不公开归档和标签。切换到其他账号时也会关闭这两项。
+4. 当天日报生成并同步后，访问 `https://用户名.github.io/ai-infra-news/inbox/`。发布失败时，工作台会在十分钟后重试。再次运行 `npm run daily:setup` 可核对目标。切换回 local 或 off 会移除发布设置，已经公开的页面会保留。
 
 ## 从源码构建
 

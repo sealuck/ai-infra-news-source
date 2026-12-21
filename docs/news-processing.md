@@ -155,7 +155,7 @@ node --env-file-if-exists=.env dist/src/bin/news.js schedule-daily --db var/news
 
 同一数据库只能有一个调度进程执行，返回 busy 表示已有任务在运行。采集清单和评审保存在数据库旁的 `.editions/日期/` 目录。首轮零入选时，后两轮只复核已经补回的数据，不覆盖首轮清单。已出刊后，新增的迟到证据留到下一期。工作台遇到任务异常会在十分钟后重试，已完成的本地日报不会重复生成。
 
-如需同步到已部署的 GitHub Pages，在配置中增加 pages。以下示例要求本机 Git 已能推送指定用户的 ai-infra-news 仓库，main 分支已有 reader 站点。先按 [部署说明](deployment.md) 完成首次发布。默认不导出归档及标签。
+也可用 `npm run daily:setup -- local` 开启定时日报。公开同步需要本机 Git 已能推送指定用户的 ai-infra-news 仓库。按[安装指南](install.md#将日报同步到自己的-github-pages)配置 main 分支的部署工作流，再用 `npm run daily:setup -- pages 用户名 YYYY-MM-DD` 或在配置中增加 pages。默认不导出归档及标签。
 
 ```json
 {

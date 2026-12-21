@@ -6,6 +6,7 @@ import { resolve, join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { publicGitHub } from '../dist/src/collectors/public-github.js';
+import { SourceHttpError } from '../dist/src/collectors/arxiv.js';
 import { dateOnly } from '../dist/src/core/time.js';
 import { root } from '../dist/src/db/connection.js';
 
@@ -30,7 +31,12 @@ export async function currentCards(manifest, load) {
 }
 
 export async function matchesEdition(expected, cards, load) {
-  const current = JSON.parse(await load('data/current.json'));
+  let current;
+  try { current = JSON.parse(await load('data/current.json')); }
+  catch (error) {
+    if (error instanceof SourceHttpError && error.status === 404) return false;
+    throw error;
+  }
   if (dateOnly(current.through) > expected.through) return true;
   if (!isDeepStrictEqual(current,expected)) return false;
   const actual = await currentCards(current,load);
@@ -81,6 +87,15 @@ async function main() {
     assert(entry.isFile() && !path.split('/').some(x=>x.startsWith('.')) &&
       (path.startsWith('assets/katex/') || /\.(html|css|js|json|webp|png|jpg|jpeg|avif)$/.test(path)), path);
   }
+  await publishReader(output,origin,issue,cards);
+  for (let n=0;n<12;n++) {
+    await delay(12000);
+    if (await check().catch(()=>false)) return;
+  }
+  throw Error('Pages has not yet served the expected edition');
+}
+
+export async function publishReader(output,origin,issue,cards) {
   // Publish only generated files from an isolated checkout. Never stage a user's
   // source tree or force push over newer data.
   const temp = await mkdtemp(join(tmpdir(),'ai-infra-pages-'));
@@ -88,8 +103,19 @@ async function main() {
     const git = async (...args) => (await exec('git',['-c','http.version=HTTP/1.1',...args],
       {cwd:temp,windowsHide:true,timeout:80000,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}})).stdout.trim();
     await git('clone','--single-branch','--depth','1','--branch','main',origin,'.');
-    const previous = await read(join(temp,'reader/data/current.json'));
-    if (await canPublish(previous,issue,cards,localReader(join(temp,'reader')))) {
+    const reader = join(temp,'reader');
+    let previous;
+    try { previous = JSON.parse(await readFile(join(reader,'data/current.json'),'utf8')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      const existing = await readdir(reader).catch(e => {
+        if (e.code !== 'ENOENT') throw e;
+        return [];
+      });
+      assert(!existing.length, 'reader 已有内容但缺少日报索引，已停止覆盖');
+      await readFile(join(temp,'.github/workflows/pages.yml'),'utf8');
+    }
+    if (previous === undefined || await canPublish(previous,issue,cards,localReader(reader))) {
       await cp(output,join(temp,'reader'),{recursive:true});
       await git('-c','core.autocrlf=false','add','--','reader');
       const staged = (await git('diff','--cached','--name-only')).split('\n').filter(Boolean);
@@ -101,11 +127,6 @@ async function main() {
       }
     }
   } finally { await rm(temp,{recursive:true,force:true}); }
-  for (let n=0;n<12;n++) {
-    await delay(12000);
-    if (await check().catch(()=>false)) return;
-  }
-  throw Error('Pages has not yet served the expected edition');
 }
 
 if (import.meta.main) await main();

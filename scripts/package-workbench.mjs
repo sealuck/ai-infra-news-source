@@ -84,14 +84,20 @@ try {
   for (const file of ['README.md', 'LICENSE', 'NOTICE', '.env.example', 'install.cmd', 'install.sh', 'scripts/start-workbench.mjs',
     'run-daily-news.cmd', 'run-daily-news.ps1', 'scripts/restore-edition-coverage.mjs',
     'scripts/import-paper-awards.mjs', 'scripts/paper-award-matching.mjs', 'scripts/annual-paper-awards.mjs',
-    'scripts/preview-pages.mjs', 'scripts/publish-pages.mjs', 'scripts/pages-preview-client.js',
+    'scripts/daily-setup.mjs', 'scripts/preview-pages.mjs', 'scripts/publish-pages.mjs', 'scripts/pages-preview-client.js',
     'scripts/public-analytics.mjs', 'scripts/analytics-client.js', 'scripts/award-coverage.mjs']) include(file);
   include('docs/install.md', 'INSTALL.md');
+  include('examples/pages.yml');
   include('docs/dependencies.md', 'DEPENDENCIES.md');
   writeFileSync(join(stage, 'package.json'), JSON.stringify({
     name: pkg.name, version: pkg.version, private: true, license: pkg.license, type: pkg.type,
     engines: { node: '>=24.14.1 <25' }, dependencies: pkg.dependencies,
-    scripts: { 'awards:update': 'node dist/src/app/award-updates.js' },
+    scripts: {
+      'awards:update': 'node dist/src/app/award-updates.js',
+      'daily:setup': pkg.scripts['daily:setup'], 'daily:run': pkg.scripts['daily:run'],
+      'export:pages': 'node scripts/preview-pages.mjs --build-only',
+      'preview:pages': pkg.scripts['preview:pages'],
+    },
   }, null, 2) + '\n');
   const dataFiles = ['config/paper-awards.json', 'config/paper-credit-highlights.json'];
   const catalogue = readJson(join(stage, dataFiles[0]));
