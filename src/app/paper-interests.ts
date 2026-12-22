@@ -7,6 +7,8 @@ import { folded } from '../core/search.js';
 import { root, transaction } from '../db/connection.js';
 import { hasAcceleratorKernelEvidence, paperTextEvidence, rankPaperTerms } from './paper-relevance.js';
 import { arxivWatchEnabled, watchAuthorProfile, watchCatalog, type WatchCatalog } from './watch-settings.js';
+import { learnPaperCategories, paperTopicRuleKey } from './paper-subscriptions.js';
+export { paperTopicRuleKey };
 
 interface PaperTopic {
   id: string; enabled: boolean; terms: string[]; requiresAny?: string[]; artifact?: 'accelerator-kernel';
@@ -74,11 +76,6 @@ export function loadPaperInterests(db?: DatabaseSync): PaperInterests {
   return value;
 }
 
-export function paperTopicRuleKey({ terms, requiresAny = [], artifact }: Pick<PaperTopic, 'terms' | 'requiresAny' | 'artifact'>) {
-  const canonical = (words: string[]) => [...new Set(words.map(folded))].sort();
-  return JSON.stringify([canonical(terms), canonical(requiresAny), ...(artifact ? [artifact] : [])]);
-}
-
 export function paperTopicRules(form: URLSearchParams) {
   const words = (key: string, limit: number) => {
     const values = [...new Map((form.get(key) ?? '').split(/\r?\n/).map(line => line.normalize('NFKC').trim())
@@ -94,7 +91,7 @@ export function paperTopicRules(form: URLSearchParams) {
   return { enabled: true, terms, requiresAny };
 }
 
-type PaperTopicVerification = { policy: string; rules: string };
+type PaperTopicVerification = { policy: string; rules: string; evidence?: { id: string; categories?: string[] }[] };
 
 function ruleChecks(current: PaperTopic | undefined, rules: Omit<PaperTopic, 'id'>) {
   if (!rules.enabled) return [];
@@ -229,6 +226,8 @@ export function savePaperTopic(db: DatabaseSync, form: URLSearchParams, verifica
     assert(!checks.length || verification?.rules === paperTopicProof(change).rules, '请先通过论文关键词验证。');
     const target = id ?? (directionId ? directionId + '/rule-' : setupPaperTopic + '/custom-') + randomUUID();
     storePaperRule(db, target, directionId ?? target, newLabel, rules, form.get('action') === 'remove');
+    if (rules.enabled && verification?.evidence && verification.rules === paperTopicProof(change).rules)
+      learnPaperCategories(db, paperTopicRuleKey(rules), verification.evidence);
     return target;
   });
 }
@@ -247,6 +246,7 @@ export function addVerifiedGroups(db: DatabaseSync, groups: {
       const key = paperTopicRuleKey(change.rules);
       assert(!keys.has(key), '不能重复添加同一组关键词。');
       keys.add(key);
+      if (proof.evidence) learnPaperCategories(db, key, proof.evidence);
       return { directionId: change.directionId, label: change.newLabel, rules: change.rules };
     });
     return changes.map(({ directionId, label, rules }) => {

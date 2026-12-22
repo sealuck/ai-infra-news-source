@@ -30,7 +30,7 @@ export function validArxivCategory(value: string) {
   return /^(?:[a-z][a-z-]*\.[A-Za-z-]+|[a-z][a-z]+-[a-z][a-z-]+)$/.test(value) && value.length <= 30;
 }
 
-export function arxivCategories(db?: DatabaseSync): string[] {
+export function manualArxivCategories(db?: DatabaseSync): string[] {
   const row = db?.prepare('SELECT arxiv_categories_json FROM collection_setup WHERE id = 1').get();
   return row ? JSON.parse(String(row.arxiv_categories_json)) as string[]
     : (readJson(join(root, 'config', 'queries.json')) as { arxivCategories: string[] }).arxivCategories;

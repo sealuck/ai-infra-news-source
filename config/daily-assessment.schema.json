@@ -22,6 +22,18 @@
         }
       }
     },
+    "paperExclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "reason"],
+        "properties": {
+          "alias": { "type": "string" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "entries": {
       "type": "array",
       "items": {

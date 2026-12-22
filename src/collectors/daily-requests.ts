@@ -1,7 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import timers from 'node:timers/promises';
 import { hash } from '../core/json.js';
-import { SourceHttpError } from './arxiv.js';
+import type { issueWindow } from '../core/time.js';
+import { paperRss } from './paper-search.js';
+import { readHtml, SourceHttpError } from './arxiv.js';
+import { githubBudget } from './github-access.js';
 import type { SourceRecord } from '../app/publication.js';
 
 type Read = (url: string, signal?: AbortSignal) => Promise<string>;
@@ -13,6 +16,7 @@ export interface Interrupted {
 }
 
 export interface Recovery {
+  reviewed?: (id: string, version: string) => boolean;
   cooldowns: Map<string, number>;
   pending: Interrupted[];
   pages?: Record<string, string>;
@@ -23,10 +27,11 @@ export interface Recovery {
 }
 
 type Attempt = Interrupted & { failures: Map<string, number>; bytes: number };
+const reserveGitHub = githubBudget(readHtml);
 
 // Associate nested fetches (including fallbacks and pagination) with the
 // configured scope that can be replayed, never with an arbitrary input URL.
-export function dailyRequests(transport: Read, recovery: Recovery, deadline: AbortSignal) {
+export function dailyRequests(transport: Read, recovery: Recovery, deadline: AbortSignal, window: ReturnType<typeof issueWindow>) {
   const contexts = new AsyncLocalStorage<Attempt>();
   const requests: Record<string, number> = {};
   const retries: Record<string, number> = {};
@@ -47,11 +52,24 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
 
   async function request(url: string, budget?: AbortSignal, metadata = false) {
     const { hostname: host, pathname } = new URL(url);
-    const quota = host === 'api.github.com' && pathname === '/search/issues' ? host + '/search' : host;
+    const github = host === 'api.github.com';
+    const search = github && pathname.startsWith('/search/');
+    const quota = search ? host + '/search' : host;
     const unit = contexts.getStore();
     const key = hash(url);
+    const rss = host === 'rss.arxiv.org' && pathname.startsWith('/rss/');
+    function usable(body: string) {
+      if (!rss) return true;
+      try {
+        const { announced, rows } = paperRss(body);
+        return announced > window.from && announced <= window.until && rows.length > 0;
+      } catch { return false; }
+    }
     const saved = recovery.pages?.[key];
-    if (saved !== undefined) return saved;
+    if (saved !== undefined) {
+      if (usable(saved)) return saved;
+      delete recovery.pages![key];
+    }
     const signals = [metadata ? undefined : deadline, budget, recovery.signal].filter((s): s is AbortSignal => !!s);
     const signal = AbortSignal.any(signals);
     const failed = (at: number) => unit?.failures.set(key, at);
@@ -63,15 +81,26 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       requests[host] = (requests[host] ?? 0) + 1;
       const body = await transport(url, signal);
       unit?.failures.delete(key);
+      if (!usable(body)) {
+        // A successful HTTP response can precede the actual announcement.
+        // Bound retries: the rolling feed will move on to the next edition.
+        if (Date.now() < Date.parse(window.until) + 86_400_000) failed(Date.now() + 5 * 60_000);
+        return body;
+      }
       // Only persist a bounded set of already successful pages on interruption.
       if (unit && (unit.bytes += Buffer.byteLength(body)) <= 16 * 1024 * 1024) unit.pages[key] = body;
       return body;
     }
     for (let n = 0; ; n++) {
-      const until = cooldowns.get(quota);
+      let until = cooldowns.get(quota);
+      if (github && transport === readHtml && (!until || until <= Date.now())) {
+        const reset = await reserveGitHub(search ? 'search' : 'core');
+        if (reset) cooldowns.set(quota, Math.max(reset, cooldowns.get(quota) ?? 0));
+        until = cooldowns.get(quota);
+      }
       if (until && until > Date.now()) {
         failed(until);
-        throw new SourceHttpError(429, url);
+        throw new Error('等待 ' + quota + ' 额度恢复，本次未发送请求，预计恢复时间 ' + new Date(until).toISOString());
       }
       try { return await attempt(); }
       catch (error) {
@@ -89,7 +118,6 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
         failed(Date.now() + Math.max(60_000, pause));
         // Long waits always belong to the durable queue. Keep short transient
         // retries bounded. Paper version lookup already handles its own retry.
-        const github = host === 'api.github.com';
         if (metadata || signal?.aborted || n >= (github ? 2 : 1) || pause > 4000
           || (!github && (retries[host] ?? 0) >= 2)) throw error;
         retries[host] = (retries[host] ?? 0) + 1;

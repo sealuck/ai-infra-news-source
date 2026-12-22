@@ -1,6 +1,6 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { retrySetupReader } from './setup-request.js';
 import { setupPaperUrl, type SetupPaper } from '../collectors/arxiv-setup.js';
-import { plainText, readHtml, SourceHttpError } from '../collectors/arxiv.js';
+import { plainText, readHtml } from '../collectors/arxiv.js';
 import { githubRepository } from '../core/paper-code.js';
 import { folded } from '../core/search.js';
 import { searchAssistantWeb } from './assistant-web-search.js';
@@ -63,29 +63,13 @@ async function mergedRepositoryMetadata(repository: string, read: ReadSource): P
     forks_count: forks ? Number(forks[1]) : undefined };
 }
 
-export function setupGitHubSearchReader(read: ReadSource, onQuota: () => void) {
-  let resumeAt = 0;
+export function setupGitHubSearchReader(read: ReadSource, onQuota: () => void, onFailure?: (message: string) => void) {
+  const search = retrySetupReader(read, { maxWait: 65_000, onQuota, onFailure });
   const lanes = Array.from({ length: 3 }, () => Promise.resolve());
   let nextLane = 0;
-  async function waitForQuota() {
-    const remaining = resumeAt - Date.now();
-    if (remaining > 0) await delay(remaining);
-  }
   return (url: string) => {
     const lane = nextLane++ % lanes.length;
-    const pending = lanes[lane].then(async () => {
-      await waitForQuota();
-      try {
-        return await read(url);
-      } catch (error) {
-        if (!(error instanceof SourceHttpError) || !error.githubQuotaExhausted || error.retryAfterMs === undefined
-          || error.retryAfterMs > 65_000) throw error;
-        resumeAt = Math.max(resumeAt, Date.now() + error.retryAfterMs + 300);
-        onQuota();
-        await waitForQuota();
-        return read(url);
-      }
-    });
+    const pending = lanes[lane].then(() => search(url));
     lanes[lane] = pending.then(() => undefined, () => undefined);
     return pending;
   };
@@ -323,7 +307,7 @@ function xHandle(address: string) {
 
 type GitHubAccount = { login?: string; type?: string; name?: string; twitter_username?: string };
 type SetupProject = { repository: string; project: string; contributions?: SetupContribution[] };
-type ProjectProfile = { name: string; kind: 'organization' | 'person'; handle?: string; source: string };
+type ProjectProfile = { name: string; kind: 'organization' | 'person'; handle?: string; source: string; incomplete?: boolean };
 
 async function githubProfilePage(login: string, read: ReadSource) {
   const source = 'https://github.com/' + login;
@@ -352,16 +336,19 @@ export async function setupProjectAccounts(projects: SetupProject[], read: ReadS
       if (!account || folded(account.login ?? '') !== key || !['User', 'Organization'].includes(account.type ?? '')) return publicProfile;
       const kind = account.type === 'Organization' ? 'organization' : 'person';
       let handle = account.twitter_username?.replace(/^@/, '');
+      let incomplete = false;
       if (!handle && kind === 'person') {
-        const links = await read(address + '/social_accounts').then(body => JSON.parse(body) as { url?: string }[]).catch(() => []);
+        const links = await read(address + '/social_accounts').then(body => JSON.parse(body) as { url?: string }[]).catch(() => undefined);
+        incomplete = !Array.isArray(links);
         const found = [...new Set((Array.isArray(links) ? links : []).flatMap(link => xHandle(link.url ?? '')?.toLowerCase() ?? []))];
         if (found.length === 1) handle = found[0];
       }
       if (!handle && kind === 'organization') {
         const org = await read(github + '/orgs/' + login).then(body => JSON.parse(body) as GitHubAccount).catch(() => undefined);
+        incomplete = folded(org?.login ?? '') !== key;
         if (folded(org?.login ?? '') === key) handle = org?.twitter_username?.replace(/^@/, '');
       }
-      return { name: account.name?.trim() || login, kind,
+      return { name: account.name?.trim() || login, kind, incomplete,
         handle: handle && /^[a-z\d_]{1,15}$/i.test(handle) ? handle : undefined, source: 'https://github.com/' + login };
     })().catch(() => undefined);
     profiles.set(key, result);
@@ -383,7 +370,8 @@ export async function setupProjectAccounts(projects: SetupProject[], read: ReadS
         : folded(login) === folded(owner) ? account.kind === 'organization' ? '所属组织' : '仓库所有者' : '主要贡献者';
       return { ...account, relation, project, repository, contributions: relatedChanges };
     }));
-    return { repository, incomplete: !Array.isArray(response) || members.some(item => !item), members: members.flatMap(item => item ?? []) };
+    return { repository, incomplete: !Array.isArray(response) || members.some(item => !item || item.incomplete),
+      members: members.flatMap(item => item ?? []) };
   }));
   return { members: groups.flatMap(group => group.members), unavailable: groups.filter(group => group.incomplete).map(group => group.repository) };
 }
@@ -463,6 +451,6 @@ export async function findSetupSocial(author: SetupResearcher, read: ReadSource,
   return matches.find(profile => profile.verified) ?? (handles.length === 1 ? handles[0] : undefined);
 }
 
-export function setupDiscoveryReader(read: ReadSource, budget = AbortSignal.timeout(24_000)) {
-  return read === readHtml ? (url: string) => readHtml(url, budget) : read;
+export function setupDiscoveryReader(read: ReadSource, budget = AbortSignal.timeout(24_000), onFailure?: (message: string) => void) {
+  return retrySetupReader(read === readHtml ? url => readHtml(url, budget) : read, { signal: budget, onFailure });
 }

@@ -13,7 +13,7 @@ import { minimumIndependentPapers } from './paper-relevance.js';
 import { searchSetupOpenAlex, setupDiscoveryReader } from './setup-discovery.js';
 import { setupPaperId, setupPaperIndex } from './setup-paper-index.js';
 
-type SamplePaper = { id: string; title: string; abstract: string };
+type SamplePaper = { categories?: string[]; id: string; title: string; abstract: string };
 type Snapshot = { announced: string; rows: SamplePaper[] };
 const maxBatches = 7;
 
@@ -71,7 +71,8 @@ export function recentPaperSample(db: DatabaseSync) {
     for (const { record } of manifest.collection.records) {
       if (record.source !== 'arxiv' || typeof record.payload.title !== 'string' || typeof record.payload.abstract !== 'string') continue;
       const id = record.externalId + record.revisionKey;
-      papers.set(id, { id, title: record.payload.title, abstract: record.payload.abstract });
+      papers.set(id, { id, title: record.payload.title, abstract: record.payload.abstract,
+        ...(Array.isArray(record.payload.categories) && { categories: record.payload.categories }) });
     }
   });
   return { papers: [...papers.values()], rssDates, manifestDates, unavailable };
@@ -183,7 +184,6 @@ export async function verifyPaperTopic(db: DatabaseSync, form: URLSearchParams, 
   const sample = { ...source, papers: source.papers.filter(excludeReferences(rule.references)) };
   const after = { ...interests, topics: [...interests.topics.filter(topic => topic.id !== rule.id), rule] };
   const comparison = comparePaperKeyword(sample.papers, interests, after, rule.id);
-  if (!checks.length) return { proof, sample, comparison, results: [], incomplete: false };
   const index = setupPaperIndex(db);
   const local = [...sample.papers, ...index.collected()];
   const results = checks.map(check => {
@@ -204,6 +204,15 @@ export async function verifyPaperTopic(db: DatabaseSync, form: URLSearchParams, 
     check.samples = keywordSamples(check, [...check.samples, ...history?.papers.get(check.label) ?? []]);
   }
   const passed = results.every(check => check.samples.length >= minimumIndependentPapers);
+  if (passed) {
+    // Changes may only validate an added term, or remove one without a new
+    // network check. Recompute category support for the complete edited group.
+    const context = rule.requiresAny ?? [];
+    const supporting = [...results.flatMap(check => check.samples),
+      ...(previous ? [...local, ...index.search(rule.terms, context)] : [])];
+    proof.evidence = keywordSamples({ label: rule.id, terms: rule.terms, context, rule, excludes: interests.excludeTerms },
+      supporting.filter(p => p.categories?.length)).map(({ id, categories }) => ({ id, categories }));
+  }
   return { proof: passed ? proof : undefined, sample, comparison, results, incomplete: history?.incomplete ?? false };
 }
 

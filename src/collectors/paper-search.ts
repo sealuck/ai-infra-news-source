@@ -17,8 +17,38 @@ import { authorSearchIdentity, bindOpenAlexAuthors, bylineMatches, openAlexArxiv
 type Read = (url: string, signal?: AbortSignal) => Promise<string>;
 type Window = ReturnType<typeof issueWindow>;
 type Origin = { channel: 'authors' | 'topics' | 'links'; scope: string; url: string; evidence?: 'byline' | 'openalex-author'; authorId?: string };
-type Preview = { id: string; title: string; abstract: string; authors: string[]; day?: string; announceType?: string };
+type Preview = { id: string; title: string; abstract: string; authors: string[]; day?: string; announceType?: string; categories?: string[] };
 type LinkedRecords = { ready: Promise<unknown>; available: () => SourceRecord[] };
+type RssSnapshot = { announced: string; url: string; rows: Pick<Preview, 'id' | 'announceType'>[] };
+
+async function savedRss(date: string): Promise<RssSnapshot | undefined> {
+  try {
+    const snapshot = JSON.parse(await readFile(join(root, 'var', 'paper-backtest', date + '.json'), 'utf8'));
+    if (snapshot.url?.startsWith('https://rss.arxiv.org/rss/') && snapshot.announced?.slice(0, 10) === date
+      && Array.isArray(snapshot.rows) && snapshot.rows.every((row: Preview) => typeof row?.id === 'string')) return snapshot;
+  } catch { /* Missing, legacy or incomplete snapshot. */ }
+  return undefined;
+}
+
+export function lowFirstVersions(count: number, history: number[]) {
+  if (history.length < 3) return false;
+  const median = [...history].sort((a, b) => a - b)[Math.floor(history.length / 2)];
+  return median >= 30 && count * 3 < median;
+}
+
+async function unusualBatch(url: string, announced: string, rows: Preview[]) {
+  const from = new Date(Date.parse(announced) - 14 * 86_400_000).toISOString();
+  const first = (items: RssSnapshot['rows']) => items.filter(row => row.id.endsWith('v1')).length;
+  const history: number[] = [];
+  for (const date of expectedArxivRssDates({ from, until: announced }).reverse()) {
+    if (date >= announced.slice(0, 10)) continue;
+    const saved = await savedRss(date);
+    if (saved?.url === url && saved.rows.length) history.push(first(saved.rows));
+    if (history.length === 5) break;
+  }
+  return lowFirstVersions(first(rows), history);
+}
+
 type PaperSearch = { provider: 'topics' | 'qualified-topics'; scope: string; query: string }
   | { provider: 'arxiv'; scope: string; profiles: AuthorProfile[] }
   | { provider: 'openalex'; scope: string; profiles: AuthorProfile[]; filter: string };
@@ -42,7 +72,8 @@ export function paperRss(xml: string) {
     const abstract = field(item, 'description').split(/\bAbstract:\s*/, 2)[1]?.trim();
     const title = field(item, 'title');
     const announceType = field(item, 'arxiv:announce_type') || field(item, 'description').match(/Announce Type:\s*([\w-]+)/i)?.[1];
-    return id && abstract && title ? [{ id, title, abstract, announceType,
+    const categories = [...item.matchAll(/<category\b[^>]*>([^<]+)<\/category>/gi)].map(m => m[1].trim());
+    return id && abstract && title ? [{ id, title, abstract, announceType: announceType?.toLowerCase(), categories,
       authors: field(item, 'dc:creator').split(/,\s*/).filter(Boolean) }] : [];
   });
   return { announced, rows, itemCount: items.length };
@@ -72,7 +103,8 @@ export function paperSearchPage(html: string) {
 
 export async function collectInterestPapers(tracking: PaperTracking, window: Window,
   linkedRecords: LinkedRecords = { ready: Promise.resolve(), available: () => [] }, read: Read = readHtml,
-  categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'], cacheMetadata = read === readHtml, readMetadata = read) {
+  categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'], cacheMetadata = read === readHtml, readMetadata = read,
+  reviewed?: (id: string, version: string) => boolean) {
   const { interests } = tracking;
   const coverage: Collection['coverage'] = [];
   const records = new Map<string, { record: SourceRecord; origins: Origin[] }>();
@@ -88,6 +120,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   function candidate(id: string, origin: Origin, preview?: Preview) {
     const key = id.replace(/v\d+$/, '');
     const versioned = /v\d+$/.test(id);
+    if (versioned && reviewed?.(key, id.slice(key.length))) return;
     // An unversioned mention can reuse a discovered version, explicit version mentions must stay distinct.
     const existing = [...candidates.values()].filter(item => item.id.replace(/v\d+$/, '') === key);
     const prior = candidates.get(id) ?? (versioned ? candidates.get(key) : existing.length === 1 ? existing[0] : undefined);
@@ -109,7 +142,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   async function paced(url: string, deadline: number, timeoutMs: number, request = read) {
     const host = new URL(url).hostname;
     const cooldown = paperCooldowns.get(host);
-    if (cooldown) throw cooldown;
+    if (cooldown) throw new Error('等待 ' + host + ' 限流恢复，本次未发送请求');
     if (Math.max(Date.now(), earliestRequest) >= deadline) throw new Error('Paper request time budget reached');
     await delay(Math.max(0, earliestRequest - Date.now()));
     const remaining = deadline - Date.now();
@@ -122,7 +155,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     }
   }
   async function readOpenAlex(url: string, deadline = stopSearchingAt) {
-    if (openAlexCooldown) throw openAlexCooldown;
+    if (openAlexCooldown) throw new Error('等待 OpenAlex 限流恢复，本次未发送请求');
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('OpenAlex request time budget reached');
     try { return await read(url, AbortSignal.timeout(Math.min(6500, remaining))); }
@@ -137,17 +170,19 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     const rss = 'https://rss.arxiv.org/rss/' + categories.join('+');
     const expectedDates = expectedArxivRssDates(window);
     if (!expectedDates.length) {
-      useDatedTopicSearch = false;
       gaps('paper-rss', categories.join(','), 'complete', rss, null,
-        '本期处于 arXiv 周末公告间隔，按照美东时程没有新的 RSS 论文批次。');
+        '本期处于 arXiv 周末公告间隔，跳过 RSS。' + (interests.channels.topics.enabled
+          ? '按关键词跨分区回查近 ' + interests.retrieval.lookbackDays + ' 天。' : ''));
     } else {
       try {
         const { announced, rows, itemCount } = paperRss(await paced(rss, stopSearchingAt, 28_000));
         const currentBatch = announced > window.from && announced <= window.until;
+        const unusuallySmall = cacheMetadata && currentBatch && rows.length > 0 && await unusualBatch(rss, announced, rows);
         if (currentBatch && rows.length && cacheMetadata) {
           try {
             writeJsonFile(join(root, 'var', 'paper-backtest', announced.slice(0, 10) + '.json'), {
-              announced, rows: rows.map(({ id, title, abstract }) => ({ id, title, abstract })),
+              announced, url: rss, rows: rows.map(({ id, title, abstract, announceType, categories }) =>
+                ({ id, title, abstract, announceType, categories })),
             });
           } catch { /* An unavailable backtest cache must not stop paper collection. */ }
         }
@@ -163,12 +198,15 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
           }
         }
         const usableBatch = currentBatch && rows.length > 0;
-        const coverageNote = !usableBatch ? 'RSS batch does not cover the requested edition; using dated search'
+        const coverageNote = !currentBatch ? 'RSS 批次不属于当期，已按日期补查'
+          : !itemCount ? '当期 RSS 返回空列表，已按日期补查'
+          : !rows.length ? '当期 RSS 记录缺少可解析的论文信息，已按日期补查'
           : itemCount >= 2000 ? 'RSS reached the 2000-item limit; retaining usable entries and supplementing with dated search'
           : rows.length < itemCount ? 'Some RSS entries lacked usable metadata; supplementing with dated search'
           : expectedDates.length > 1 ? 'The edition spans more than one scheduled RSS batch; supplementing with dated search'
+          : unusuallySmall ? '当期 RSS 首版论文数低于近期同分区中位数的三分之一，按日期补查'
           : 'Latest announcement batch only; category scope and announcement timing do not cover the submission window';
-        useDatedTopicSearch = !usableBatch || itemCount >= 2000 || rows.length < itemCount || expectedDates.length > 1;
+        useDatedTopicSearch = !usableBatch || itemCount >= 2000 || rows.length < itemCount || expectedDates.length > 1 || unusuallySmall;
         usableAuthorFeed = !useDatedTopicSearch && rows.every(row => row.authors.length > 0);
         gaps('paper-rss', categories.join(','), 'partial', rss, coverageNote);
       } catch (error) { gaps('paper-rss', categories.join(','), 'failed', rss, String(error)); }
@@ -205,6 +243,11 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     const topics = [...new Set(batch.flatMap(term => [...term.topics]))];
     const scope = topics.join(', ') + (topicBatches.length > 1 ? ' · batch ' + (index + 1) : '');
     topicGroups.push({ provider: 'topics', scope, query: quoted(batch.map(term => term.value)) });
+  }
+  // Rotate large profiles so the same last queries aren't starved by timeouts.
+  if (topicGroups.length > 5) {
+    const offset = Math.floor(Date.parse(window.until) / 86_400_000) % topicGroups.length;
+    topicGroups.push(...topicGroups.splice(0, offset));
   }
   let pagesRemaining = 14;
   const anchors = [...new Set(profiles.flatMap(profile => !authorSearchIdentity(profile) && profile.anchorPaper ? [profile.anchorPaper] : []))];
@@ -473,10 +516,22 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
       gaps('paper-metadata', id, 'failed', url, 'Batch response omitted usable version metadata; abstract page: ' + String(error));
     }
   }
+  // A dated hit may have first appeared in an earlier RSS batch. Never infer
+  // announcement time from a submission date, cross-listing or bare v1.
+  const unresolvedDates = new Set([...verified.values()].filter(r => r.revisionKey === 'v1'
+    && announcements.get(r.externalId + r.revisionKey)?.type !== 'new').map(r => r.externalId + r.revisionKey));
+  if (cacheMetadata && unresolvedDates.size) for (const date of expectedArxivRssDates({ from: lower, until: window.until })) {
+    const snapshot = await savedRss(date);
+    if (!snapshot || snapshot.announced > window.until) continue;
+    for (const row of snapshot.rows) if (row.announceType === 'new' && unresolvedDates.delete(row.id))
+      announcements.set(row.id, { announced: snapshot.announced, type: 'new', url: snapshot.url });
+    if (!unresolvedDates.size) break;
+  }
   for (const item of shortlisted) {
     const paper = verified.get(item.id);
     const time = paper?.submitted;
     if (!paper || time?.precision !== 'instant') continue;
+    if (reviewed?.(paper.externalId, paper.revisionKey)) continue;
     const paperInterest = dailyPaperMatch({ title: String(paper.payload.title), abstract: String(paper.payload.abstract) }, interests);
     const announcement = announcements.get(paper.externalId + paper.revisionKey);
     const first = announcement?.type === 'new' && paper.revisionKey === 'v1' && time.utc <= announcement.announced;

@@ -791,7 +791,12 @@ test('release-only repositories defer a long GitHub reset without blocking or en
     const { repositories, releaseRepositories } = configuredSources(db);
     assert.deepEqual(repositories, []);
     const calls: string[] = [];
+    let checks = 0;
     t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url === 'https://api.github.com/rate_limit') {
+        checks++;
+        return Response.json({resources:{core:{remaining:60,reset:Date.now()/1000+3600}}});
+      }
       calls.push(url);
       if (calls.length === 1) return new Response(null, { status: 403, headers: {
         'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Date.now() / 1000 + 460),
@@ -811,6 +816,7 @@ test('release-only repositories defer a long GitHub reset without blocking or en
     t.mock.timers.tick(1000);
     for (let i = 0; i < 10 && retryNotice(db); i++) await retryDue(db, () => input);
     assert.equal(retryNotice(db), '');
+    assert.equal(checks, 2);
     assert.deepEqual([...calls].sort(), [...releaseRepositories!.map(r => 'https://api.github.com/repos/' + r + '/releases?per_page=30'),
       calls[0]].sort());
     assert.equal(result.metrics.retries['api.github.com'] ?? 0, 0);

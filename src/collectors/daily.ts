@@ -259,7 +259,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
   const coverage: Coverage[] = [];
   const started = performance.now();
   const deadline = AbortSignal.timeout(100_000);
-  const { run, requests, retries, read, readPaperMetadata } = dailyRequests(transport, recovery, deadline);
+  const { run, requests, retries, read, readPaperMetadata } = dailyRequests(transport, recovery, deadline, window);
   const add: AddRecord = record => { records.push(record); };
   type Gap = { cursor?: string | null; error?: string };
   async function capture(source: string, scope: string, task: () => Promise<Gap | void>): Promise<Coverage> {
@@ -544,7 +544,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
         available: () => [...records, ...(recovery.seeds ?? [])].filter(record => record.source !== 'arxiv'),
       };
       const found = await collectInterestPapers(sources.paperTracking, window, seeds, read, sources.paperCategories,
-        transport === readHtml, readPaperMetadata);
+        transport === readHtml, readPaperMetadata, recovery.reviewed);
       records.push(...found.records);
       coverage.push(...found.coverage);
       return;

@@ -584,7 +584,12 @@ export function createReviewServer(db: DatabaseSync, port: number, {
                 void Promise.resolve().then(() => setupAnalysis(snapshot, selection, model, undefined, undefined, {
                   index: setupPaperIndex(db), onProgress: stage => { job.stage = stage; },
                   onlineIndex: process.env.OPENALEX_API_KEY?.trim()
-                    ? (terms, context) => searchSetupOpenAlex(terms, setupDiscoveryReader(readHtml), context) : undefined,
+                    ? (terms, context, onFailure) => {
+                      const failures = new Set<string>();
+                      const read = setupDiscoveryReader(readHtml, undefined, reason => failures.add(reason));
+                      return searchSetupOpenAlex(terms, read, context, () =>
+                        onFailure?.([...failures].join('、') || '返回的论文数据无法解析'));
+                    } : undefined,
                 })).then(result => {
                   saveSetupDraft(db, job.id, selection, result);
                   job.status = 'complete';

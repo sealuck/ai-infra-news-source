@@ -36,6 +36,11 @@ function keywordGroups(analysis: Analysis, comparison?: KeywordComparison) {
     const direction = item.term;
     const choices = groups.get(direction) ?? [];
     const samples = match?.examples ?? [];
+    const gaps = item.archiveIncomplete ? analysis.archiveCoverage.filter(row => row.direction === direction
+      && row.terms?.[0] === item.rule?.terms[0]
+      && JSON.stringify(row.requiresAny ?? []) === JSON.stringify(item.rule?.requiresAny ?? [])) : [];
+    const archiveStatus = !item.archiveIncomplete ? '' : gaps.some(row => row.remoteFailed) ? 'arXiv 补查未完成'
+      : gaps.some(row => row.pending) ? '部分历史论文待模型复核' : '历史论文检索或复核未完成';
     const support = (match?.support ?? []).filter(paper => !samples.some(sample => paper.id === sample.id));
     const links = (papers: typeof samples, name: string) => papers.slice(0, 3).map(paper =>
       '<small>' + name + ' · ' + evidenceLink(setupPaperUrl(paper), paper.title) + '</small>').join('');
@@ -45,7 +50,7 @@ function keywordGroups(analysis: Analysis, comparison?: KeywordComparison) {
       match?.overlap && !match.existing ? '已覆盖 ' + match.overlap + ' 个版本' : '',
       item.rule?.artifact ? '仅匹配加速器算子论文' : '',
       item.authorProvided ? '论文作者关键词' : !match && item.samples ? '从参考论文提取' : '',
-      item.archiveIncomplete ? '不限日期检索未完成' : ''].filter(Boolean).join(' · ');
+      archiveStatus].filter(Boolean).join(' · ');
     const choice = option('keyword', setupKeywordChoice(item),
       keywordPair(item.rule?.terms ?? [item.term], item.rule?.requiresAny),
       description, match?.checked ?? true);

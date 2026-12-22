@@ -24,18 +24,10 @@ export function setupPaperUrl(paper: Pick<SetupPaper, 'id'>) {
   return (/^W\d+$/.test(paper.id) ? 'https://openalex.org/' : 'https://arxiv.org/abs/') + paper.id;
 }
 
-let arxivRequests = Promise.resolve();
-let lastArxivRequest = 0;
-
-function setupArxivRead(url: string, read: (url: string) => Promise<string>, budget?: AbortSignal, notBefore = 0) {
+async function setupArxivRead(url: string, read: (url: string) => Promise<string>, budget?: AbortSignal, notBefore = 0) {
   if (read !== readHtml) return read(url);
-  const pending = arxivRequests.then(async () => {
-    await delay(Math.max(0, Math.max(notBefore, lastArxivRequest + 3000) - Date.now()), undefined, { signal: budget });
-    lastArxivRequest = Date.now();
-    return readHtml(url, budget);
-  });
-  arxivRequests = pending.then(() => undefined, () => undefined);
-  return pending;
+  if (notBefore > Date.now()) await delay(notBefore - Date.now(), undefined, { signal: budget });
+  return readHtml(url, budget);
 }
 
 type SetupArxivQuery = { term: string; terms: string[]; citedTitles: string[]; requiresAny?: string[] };

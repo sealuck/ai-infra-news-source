@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { SourceHttpError } from '../src/collectors/arxiv.js';
 import { scanDaily } from '../src/collectors/daily.js';
 import { searchSetupArxiv } from '../src/collectors/arxiv-setup.js';
-import { collectInterestPapers, linkedArxivIds, paperRss, paperSearchPage } from '../src/collectors/paper-search.js';
+import { collectInterestPapers, linkedArxivIds, lowFirstVersions, paperRss, paperSearchPage } from '../src/collectors/paper-search.js';
+import { reviewedPaper } from '../src/app/paper-decisions.js';
+import { assertPaperKeywordEvidence, verifyPaperTopic } from '../src/app/paper-backtest.js';
+import { savePaperTopic } from '../src/app/paper-interests.js';
 import { expectedArxivRssDates } from '../src/collectors/arxiv-schedule.js';
 import { loadPaperInterests, matchPaperInterest, resolvePaperTracking, type PaperTracking } from '../src/app/paper-interests.js';
 import { configuredSources, createDailyManifest, prepareDailyPublication, publishDaily, reviewDaily } from '../src/app/daily.js';
@@ -1296,7 +1299,8 @@ test('a delayed new RSS v1 at cutoff retains its submission and requires an exac
   const old = '2026-10-10T00:00:00.000Z';
   const found = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined, async url =>
     url.includes('rss.arxiv.org') ? rss : atomFeed(ids.map((id, j) => atomEntry(id, { title, abstract,
-      published: j === 4 ? window.until : old, updated: '2026-10-25T00:00:00.000Z' }))));
+      published: j === 4 ? window.until : old, updated: '2026-10-25T00:00:00.000Z' })
+      .replace('</entry>', '<arxiv:primary_category term="cs.MS"/></entry>'))));
   assert.deepEqual(found.records.map(r => r.externalId), ['2610.12345']);
   const paper = found.records[0];
   assert.deepEqual(paper.submitted, { precision: 'instant', utc: old });
@@ -1319,8 +1323,11 @@ test('a delayed new RSS v1 at cutoff retains its submission and requires an exac
     assert.throws(() => check([{ ...result, quote: 'unverified evidence' }]), /逐字/);
     assert.throws(() => check([{ ...result, verdict: 'background' }]), /positive contribution/);
     assert.equal(check([result])[0].reports[0].section, 'new');
+    assert.ok(!configuredSources(db).paperCategories!.includes('cs.MS'));
     assert.equal(publishDaily(db, manifest, { ...assessment, paperReviews: [result] }).created, 1);
     assert.equal(publishDaily(db, manifest, { ...assessment, paperReviews: [result] }).created, 0);
+    assert.ok(configuredSources(db).paperCategories!.includes('cs.MS'));
+    assert.equal(db.prepare('SELECT count(*) n FROM paper_decision').get()?.n, 1);
     for (const publicEditions of [false, true]) {
       const inbox = listItems(db, 'current', { publicEditions });
       assert.deepEqual(inbox.map(row => row.event_id), ['arxiv:2610.12345']);
@@ -1355,6 +1362,14 @@ test('model review uses whole abstracts, retries an invalid batch and removes in
     assert.equal(result.assessment.paperReviews.length, 2);
     assert.equal(result.sent, 0);
     assert.deepEqual(result.assessment.entries, []);
+    assert.equal(db.prepare('SELECT count(*) n FROM paper_decision').get()?.n, 0);
+    publishDaily(db, manifest, result.assessment);
+    assert.equal(db.prepare("SELECT count(*) n FROM paper_decision WHERE outcome='background' AND reason='仅为测试对照。'").get()?.n, 2);
+    const policy = loadPaperInterests(db);
+    assert.ok(reviewedPaper(db, policy, window.issue)(first.externalId, 'v1'));
+    assert.ok(!reviewedPaper(db, policy, window.issue)(first.externalId, 'v2'));
+    policy.excludeTerms.push('changed');
+    assert.ok(!reviewedPaper(db, policy, window.issue)(first.externalId, 'v1'));
     await assert.rejects(reviewPaperContributions(queue, options, async () => respond([])), /尚未逐篇复核/);
   } finally { db.close(); }
 });
@@ -1381,6 +1396,11 @@ test('RSS discovery reads metadata only for papers that pass the local interest 
   assert.equal(result.records[0].externalId, '2611.10001');
   assert.equal(result.records[0].published.precision === 'instant' && result.records[0].published.utc, '2026-11-23T12:00:00.000Z');
   assert.equal(result.coverage[0].status, 'partial');
+  const repeat = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined,
+    async url => { calls.push(url); return rss; }, undefined, false, undefined,
+    (id, version) => id === '2611.10001' && version === 'v1');
+  assert.equal(calls.length, 3);
+  assert.deepEqual(repeat.records, []);
 });
 
 test('daily arXiv metadata retries a timed-out batch and verifies all candidates after the discovery deadline', async t => {
@@ -1755,7 +1775,50 @@ test('missing watch ORCIDs are backfilled from published bylines when the index 
   }
 });
 
-test('scheduled weekend absence skips arXiv topic requests and records an informational notice', async () => {
+test('verified groups learn primary categories and keep manual subscriptions after a pause', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  db.prepare("INSERT INTO collection_setup VALUES (1, ?, '')").run('["cs.PL","cs.LO"]');
+  const form = new URLSearchParams({ label: '自动微分', terms: 'automatic differentiation' });
+  const papers = ['2611.11111v1', '2611.11112v1', '2611.11113v1'].map((id, i) => ({
+    id, title: 'Automatic differentiation of numerical programs ' + i, abstract: 'We present a new technique.',
+    categories: [i === 2 ? 'cs.CV' : 'math.NA', 'cs.CR'],
+  }));
+  const proof = assertPaperKeywordEvidence(await verifyPaperTopic(db, form, {
+    sample: { papers, rssDates: [], manifestDates: [], unavailable: 0 },
+    history: async () => ({ papers: new Map(), incomplete: false }),
+  }));
+  const id = savePaperTopic(db, form, proof);
+  assert.deepEqual(configuredSources(db).paperCategories, ['cs.PL', 'cs.LO', 'cs.MS', 'math.NA']);
+  const version = hash(loadPaperInterests(db).topics.find(r => r.id === id));
+  savePaperTopic(db, new URLSearchParams({ id, action: 'disable', version }));
+  assert.deepEqual(configuredSources(db).paperCategories, ['cs.PL', 'cs.LO']);
+});
+
+test('detect an unusually small v1 cohort only with enough comparable history', () => {
+  assert.ok(lowFirstVersions(62, [516, 560, 509]));
+  assert.ok(!lowFirstVersions(543, [560, 509, 62]));
+  assert.ok(!lowFirstVersions(1, [560, 509]));
+  assert.ok(!lowFirstVersions(1, [5, 4, 6]));
+});
+
+test('record explicit editorial omissions without treating an unexplained omission as a rejection', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const records = ['2611.11221', '2611.11222'].map(id => record(id, 'MLIR Compiler', 'We introduce an MLIR compiler.'));
+  const manifest = createDailyManifest(window, { records, coverage: [] });
+  const [{ alias, record: paper }, other] = manifest.collection.records;
+  const assessment = { schemaVersion: 2, manifestHash: manifest.manifestHash, entries: [],
+    paperExclusions: [{ alias, reason: '重复报道。' }] };
+  assert.throws(() => publishDaily(db, manifest, { ...assessment, paperExclusions: [{ alias: 'bad', reason: '其他' }] }));
+  publishDaily(db, manifest, assessment);
+  const skip = reviewedPaper(db, loadPaperInterests(db), window.issue);
+  assert.ok(skip(paper.externalId, 'v1'));
+  assert.ok(!skip(other.record.externalId, 'v1'));
+});
+
+test('weekend skips RSS but searches all categories over the configured lookback', async () => {
   assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-05')), []);
   assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-06')), []);
   assert.deepEqual(expectedArxivRssDates(issueWindow('2026-12-07')), ['2026-12-07']);
@@ -1764,13 +1827,20 @@ test('scheduled weekend absence skips arXiv topic requests and records an inform
   const interests = structuredClone(loadPaperInterests());
   interests.channels.authors.enabled = false;
   interests.channels.links.enabled = false;
+  interests.retrieval.requestIntervalMs = 0;
+  interests.topics = [{ id: 'compiler', enabled: true, terms: ['automatic differentiation'] }];
+  const requests: URL[] = [];
   const collected = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, weekend, undefined, async url => {
-    assert.fail('Unexpected weekend topic request: ' + url);
+    requests.push(new URL(url));
+    return '<h1>Showing 0 results</h1>';
   });
+  assert.deepEqual(requests.map(u => u.hostname), ['arxiv.org']);
+  assert.equal(requests[0].searchParams.get('date-from_date'), '2026-11-29');
+  assert.equal(requests[0].searchParams.get('date-to_date'), '2026-12-06');
   assert.equal(collected.coverage[0].status, 'complete');
   assert.match(collected.coverage[0].note!, /周末/);
   const review = reviewDaily(createDailyManifest(weekend, collected), 100);
-  assert.deepEqual(review.gaps, []);
+  assert.deepEqual(review.gaps.map(g => g.source), ['paper-topics']);
   assert.equal(review.notices[0].note, collected.coverage[0].note);
 });
 

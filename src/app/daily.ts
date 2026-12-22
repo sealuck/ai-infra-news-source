@@ -18,7 +18,8 @@ import { dailyPaperMatch, loadPaperInterests, paperInterestHash, resolvePaperTra
 import { paperReviewCatalog, validatePaperReviews, type PaperReviewInput } from './paper-review.js';
 import { watchCatalog } from './watch-settings.js';
 import { trackedRepositories } from './repository-tracking.js';
-import { arxivCategories } from './arxiv-categories.js';
+import { effectivePaperCategories } from './paper-subscriptions.js';
+import { paperDecisionWriter, reviewedPaper } from './paper-decisions.js';
 import { trackedRepository } from '../core/paper-code.js';
 import { quotedSocialSources } from './social-sources.js';
 import { createPaperEvidenceValidator } from './paper-evidence.js';
@@ -87,7 +88,7 @@ export function configuredSources(db?: DatabaseSync): Sources {
     repositories: github.filter(item => item.trackPullRequests).map(item => item.key),
     releaseRepositories: github.map(item => item.key),
     ...(gitcode.length ? { gitcodeRepositories: gitcode.map(item => ({ repository: item.key, trackPullRequests: item.trackPullRequests })) } : {}),
-    paperCategories: arxivCategories(db), accounts: identities('x'),
+    paperCategories: effectivePaperCategories(db, interests), accounts: identities('x'),
     paperAuthors: [], categories: [], paperTracking };
 }
 
@@ -119,6 +120,7 @@ export async function collectDaily(issue: string, output: string, limit: number,
   assert(Date.parse(window.until) <= Date.now(), 'The issue window has not closed');
   assert(Number.isInteger(limit) && limit >= 1 && limit <= 200, 'Expected 1–200 papers per page');
   const state = recoveryState(db);
+  if (sources.paperTracking) state.reviewed = reviewedPaper(db, sources.paperTracking.interests, issue);
   const batch = await scanDaily(sources, window, limit, undefined, state);
   const retry = finishCollection(db, issue, sources, batch, state);
   if (retry) batch.coverage.push({ source: 'retry', scope: issue, status: 'partial', note: retry, error: null, cursor: null });
@@ -312,12 +314,12 @@ export function reviewDaily(value: unknown, limit: number | null, scope?: string
 }
 
 export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisions: unknown) {
-  return publicationEntries(db, readManifest(value), decisions);
+  return publicationEntries(db, readManifest(value), decisions).entries;
 }
 
 function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readManifest>, decisions: unknown) {
   const { manifestHash, window, collection } = manifest;
-  const assessment = decisions as { schemaVersion: number; manifestHash: string; policyHash?: string; paperPolicyHash?: string; entries: Selection[]; paperReviews?: unknown };
+  const assessment = decisions as { schemaVersion: number; manifestHash: string; policyHash?: string; paperPolicyHash?: string; entries: Selection[]; paperReviews?: unknown; paperExclusions?: unknown };
   assert([1, 2].includes(assessment?.schemaVersion) && assessment.manifestHash === manifestHash && Array.isArray(assessment.entries),
     'Assessment must cite the current daily manifest');
   assert(!assessment.policyHash || assessment.policyHash === newsPolicy.hash, 'Assessment policy is outdated; rerun review-daily');
@@ -459,18 +461,20 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
       reasonToRead: entry.reasonToRead, summary, primary, references, targets,
       reports: [{ issue: window.issue, section }] };
   });
-  return entries;
+  return { entries, saveDecisions: paperDecisionWriter(db, window.issue, manifestHash, paperInterests,
+    collection.records, matches, catalog, reviewed, assessment.entries, assessment.paperExclusions ?? []) };
 }
 
 export function publishDaily(db: DatabaseSync, value: unknown, decisions: unknown) {
   const manifest = readManifest(value);
-  const entries = publicationEntries(db, manifest, decisions);
+  const { entries, saveDecisions } = publicationEntries(db, manifest, decisions);
   const coverage = { issue: manifest.window.issue, manifestHash: manifest.manifestHash, collection: manifest.collection };
   return transaction(db, () => {
     if (manifest.recoveryOf && alreadyIssued(db, manifest.window.until)) {
       const prior = db.prepare('SELECT 1 FROM edition_coverage WHERE manifest_hash=? AND run_id IS NOT NULL').get(manifest.manifestHash);
       assert(prior, '本期或后续日报已发布，补采结果保留到下期');
     }
+    saveDecisions();
     acknowledgeSupplements(db, manifest.window.issue, manifest.collection.records.map(r => r.alias), !!manifest.recoveryOf);
     if (!entries.length) {
       recordEditionCoverage(db, { ...coverage, unselected: true });

@@ -7,7 +7,8 @@ import { trackedRepository } from '../core/paper-code.js';
 import { folded } from '../core/search.js';
 import { beijingDate } from '../core/time.js';
 import { transaction } from '../db/connection.js';
-import { arxivCategories, arxivCategoryNames, canonicalArxivCategory } from './arxiv-categories.js';
+import { manualArxivCategories, arxivCategoryNames, canonicalArxivCategory } from './arxiv-categories.js';
+import { effectivePaperCategories, learnPaperCategories } from './paper-subscriptions.js';
 import { searchAssistantWeb } from './assistant-web-search.js';
 import { configuredSources } from './daily.js';
 import { llmBackend, llmSettings, requestLlmJson } from './llm-assessment.js';
@@ -19,7 +20,8 @@ import { hasAcceleratorKernelEvidence, minimumIndependentPapers, paperContributi
 import { saveTrackedRepository, trackedRepositories } from './repository-tracking.js';
 import { rankSetupPapers } from './setup-paper-ranking.js';
 import { matchesProjectEvidence, projectPassages } from './setup-project-evidence.js';
-import { keywordDecision, keywordReviewBatches, type KeywordReview } from './setup-keyword-review.js';
+import { keywordDecision, keywordReviewBatches, reviewPassages, type KeywordReview } from './setup-keyword-review.js';
+import { retrySetupReader } from './setup-request.js';
 import {
   compactTerm, groundedReferenceTopics, infrastructureTerm, interestTopicInstructions, isAcceleratorKernel, keywordPattern, matchesContribution,
   matchesQuotedRule, mergeReferenceTopics, missingInterestInputs, needsReferenceAlternatives, referenceRuleKey,
@@ -67,7 +69,7 @@ export function setupSnapshot(db: DatabaseSync) {
   const extraTopics = allTopics.filter(row => row.id === setupPaperTopic || row.id === legacySetupTopic
     || (row.id.startsWith(setupPaperTopic + '/') && !row.id.startsWith(setupPaperTopic + '/custom-')));
   const topics = allTopics.filter(row => !extraTopics.includes(row)).map(topic => ({ ...topic, label: labels.get(topic.id) ?? topic.id }));
-  const categories = arxivCategories(db);
+  const categories = effectivePaperCategories(db, policy);
   const interests = String(setup?.interests ?? '');
   const version = hash({ repositories, authors, topics, extraTopics, categories, interests, initialized: Boolean(setup),
     ...(excludeTerms.length ? { excludeTerms } : {}) });
@@ -99,7 +101,7 @@ type SocialAccount = { name: string; kind: 'person' | 'organization'; handle: st
 type SetupRepositorySuggestion = { repository: string; project: string; known: boolean; source: string; clueIds: string[]; keywords: string[];
   excerpt?: string; stars?: number; forks?: number; contributions?: SetupContribution[] };
 type SetupSources = { web?: typeof searchAssistantWeb; savedRss?: typeof savedPaperRssBatches; index?: ReturnType<typeof setupPaperIndex>;
-  onlineIndex?: (terms: string[], requiresAny?: string[]) => Promise<SetupPaper[]>; onProgress?: (stage: string) => void };
+  onlineIndex?: (terms: string[], requiresAny?: string[], onFailure?: (reason: string) => void) => Promise<SetupPaper[]>; onProgress?: (stage: string) => void };
 
 export function setupModel(db: DatabaseSync, signal?: AbortSignal): SetupModel {
   const env = modelEnvironment(db);
@@ -190,7 +192,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const today = beijingDate((now ?? new Date()).toISOString());
   const saved = (sources.savedRss ?? savedPaperRssBatches)(35).batches;
   const toPapers = (batches: typeof saved) => batches.flatMap(batch => batch.rows.map(row =>
-    ({ ...row, authors: [], categories: [], submitted: null } satisfies SetupPaper)));
+    ({ ...row, authors: [], categories: row.categories ?? [], submitted: null } satisfies SetupPaper)));
   const archivedRss = toPapers(saved.filter(batch => batch.date >= month.from && batch.date <= today));
   let local: SetupPaper[] = [];
   const report = await inspectArxivSetup(examples, async checked => {
@@ -275,7 +277,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const referenceIds = new Set(papers.map(paper => paper.id.replace(/v\d+$/, '')));
   const referenceTitles = new Set(papers.map(paper => folded(paper.title)));
   const historyIds = new Set(history.map(paper => paper.id.replace(/v\d+$/, '')));
-  const recentPool = uniquePapers([...rss.map(paper => ({ ...paper, categories: [], submitted: null })), ...history])
+  const recentPool = uniquePapers([...rss.map(paper => ({ ...paper, categories: paper.categories ?? [], submitted: null })), ...history])
     .filter(distinctPaperFilter(excluded));
   const recentRanked = new Map(report.queryTerms.map(term => [term, rankCandidates(recentPool, term, searchTermsFor(term), [], contextFor(term))]));
   const referencesFor = (term: string) => papers.filter(paper =>
@@ -286,11 +288,23 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   const approvedExcerpts = new Map<string, Map<string, string>>();
   const pendingRecent = new Map<string, number>();
   const incompleteReview = new Map<string, number>();
+  const pendingReasons = new Map<string, string>();
   const shortlistLimit = 8;
   type ReviewBatch = KeywordReview[];
 
   async function reviewShortlist(batch: ReviewBatch, retry: boolean, phase: 'recent' | 'archive') {
     const approvals = phase === 'recent' ? approvedRecent : approvedArchive;
+    const papers = [...new Map(batch.flatMap(sample => sample.candidates.map(paper => [paper.id, paper] as const))).values()];
+    // A retry contains only the still undecided papers for a single rule.
+    const passages = new Map(retry ? papers.map(paper => [paper.id,
+      reviewPassages(paper, searchTermsFor(batch[0].term), contextFor(batch[0].term))] as const) : []);
+    const record = (sample: KeywordReview, paper: SetupPaper, reason: string) => {
+      if (!retry) return;
+      const rule = hintFor(sample.term);
+      const label = rule ? [rule.keyword, ...rule.requiresAny].join(' + ') : topicLabel(sample.term);
+      const key = [phase, sample.term, paper.id].join('/');
+      pendingReasons.set(key, (phase === 'archive' ? '历史' : '近期') + '论文复核 · ' + label + ' · ' + paper.id + ' · 重试后' + reason);
+    };
     try {
       const response = await model(
         'Verify ' + phase + ' candidates separately for each search term. Evaluate every candidate for every term that lists it. '
@@ -304,13 +318,15 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         + 'Evolving convolution filter weights or receptive fields, a statistical kernel, or operating-system code does not qualify, even with the exact phrase in the title. '
         + 'Keep the technical meaning and the actual rule constraints. An accepted paper for one term can be unrelated to another. '
         + paperContributionCriterion + ' The quoted evidence must establish the technical meaning, not just repeat the search phrase. '
-        + 'Give every candidate an explicit true or false decision and a reason. A true decision must include a short verbatim '
+        + 'Give every candidate an explicit true or false decision and a reason. '
+        + (retry ? 'For each true decision select one key from that paper’s passages proving its contribution. Never rewrite the text. '
+          + 'Output JSON: {"decisionsByKeyword":{"term":{"candidate ID":{"related":true,"reason":"short technical reason","evidenceId":"passage key"}}}}.'
+        : 'A true decision must include a short verbatim '
         + 'evidence span from that candidate title or one sentence of its own technical contribution. Never cite prior work, '
         + 'an unrelated sentence, or another group’s evidence. Each term and candidate ID must be copied exactly. '
         + 'Candidate IDs refer to papers below. Output JSON: {"decisionsByKeyword":{"term":{"candidate ID":{"related":true,"reason":"short technical reason","evidence":"exact excerpt"}}}}.'
-        + (retry ? ' Decide each of these previously incomplete candidates.' : ''),
-        { papers: [...new Map(batch.flatMap(sample => sample.candidates.map(paper => [paper.id, paper] as const))).values()]
-            .map(({ id, title, abstract }) => ({ id, title, abstract })),
+        ),
+        { papers: papers.map(({ id, title, abstract }) => ({ id, title, abstract, passages: passages.get(id) })),
           searches: batch.map(({ term, aliases, candidates }) => ({
             term, topic: topicLabel(term), aliases, rule: hintFor(term), interest: plans.get(term)?.interest?.label,
             interestInputs: plans.get(term)?.interest?.inputs,
@@ -319,7 +335,10 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
             candidateIds: candidates.map(paper => paper.id),
           })) });
       const decisions = (response as { decisionsByKeyword?: Record<string, Record<string, { related?: unknown; reason?: unknown; evidence?: unknown }>> })?.decisionsByKeyword;
-      assert(decisions && typeof decisions === 'object' && !Array.isArray(decisions), '模型未返回逐关键词核验结果。');
+      if (!decisions || typeof decisions !== 'object' || Array.isArray(decisions)) {
+        for (const sample of batch) for (const paper of sample.candidates) record(sample, paper, '模型返回格式有误');
+        return batch;
+      }
       const words = new Map(Object.entries(decisions).map(([term, decision]) => [folded(term), decision]));
       return batch.flatMap(sample => {
         const approved = approvals.get(sample.term) ?? [];
@@ -328,8 +347,12 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         const byId = words.get(folded(sample.term));
         const pending = sample.candidates.filter(paper => {
           const decision = byId?.[paper.id] ?? byId?.[setupPaperId(paper.id)];
-          const verdict = keywordDecision(paper, decision, searchTermsFor(sample.term), contextFor(sample.term));
-          if (!verdict) return true;
+          const verdict = keywordDecision(paper, decision, searchTermsFor(sample.term), contextFor(sample.term), passages.get(paper.id));
+          if (!verdict) {
+            record(sample, paper, !decision ? '模型未返回结论' : decision.related === true && typeof decision.reason === 'string'
+              && decision.reason.trim() ? '证据未通过原文核对' : '模型未返回有效结论或理由');
+            return true;
+          }
           if (verdict.related) {
             approved.push(paper);
             excerpts.set(paper.id, verdict.evidence);
@@ -342,7 +365,12 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
         approvedExcerpts.set(sample.term, excerpts);
         return pending.length ? [{ ...sample, candidates: pending }] : [];
       });
-    } catch { return batch; }
+    } catch (error) {
+      const status = error instanceof Error ? error.message.match(/HTTP \d{3}/)?.[0] : undefined;
+      for (const sample of batch) for (const paper of sample.candidates) record(sample, paper,
+        '模型请求失败' + (status ? '（' + status + '）' : ''));
+      return batch;
+    }
   }
 
   async function reviewCandidates(samples: ReviewBatch, phase: 'recent' | 'archive') {
@@ -400,7 +428,6 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     }
   }
   await reviewRanked(recentRanked, 'recent');
-  if (pendingRecent.size) report.warnings.push('部分近期论文未完成相关性核验。');
   const recentPapers = uniquePapers([...approvedRecent.values()].flat());
   const recentAttempts = (term: string) => (recentShortlist.get(term) ?? []).map(({ paper }) => paper);
   const priorities = new Set([...interests.map(group => group.keys[0]), ...[...referenceTerms.values()].map(keys => keys[0])]);
@@ -441,8 +468,10 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     const recalled = new Map<string, SetupPaper[]>();
     if (!online) return recalled;
     for (let start = 0; start < queryGroup.length; start += 3) {
-      const results = await Promise.all(queryGroup.slice(start, start + 3).map(async ({ term, terms, requiresAny }) =>
-        [term, await online(terms, requiresAny).catch(() => [])] as const));
+      const results = await Promise.all(queryGroup.slice(start, start + 3).map(async ({ term, terms, requiresAny }) => {
+        const gap = (reason: string) => report.warnings.push('OpenAlex 论文补查 · ' + [...terms, ...requiresAny].join(' + ') + ' · ' + reason);
+        return [term, await online(terms, requiresAny, gap).catch(() => { gap('请求失败'); return []; })] as const;
+      }));
       for (const [term, found] of results) recalled.set(term, found);
     }
     const supplemental = [...recalled.values()].flat();
@@ -465,7 +494,7 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   await reviewArchive(missing, new Map(archiveResults.map(result => [result.term, result.papers])));
   sources.index?.save(uniquePapers([...indexed, ...history, ...fetched, ...papers]));
   const archiveSearches = new Map(archiveResults.map(result => [result.term, result]));
-  if (incompleteReview.size) report.warnings.push('部分不限日期的论文结果未完成相关性核验。');
+  report.warnings.push(...unique([...pendingReasons.values()]));
   const archivePapers = uniquePapers([...approvedArchive.values()].flat());
   const relatedPapers = uniquePapers([...recentPapers, ...archivePapers]);
   const candidates = report.queryTerms.flatMap(term => {
@@ -495,7 +524,8 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
       && verified.some(candidate => compactTerm(candidate.word) === compactTerm(alias)));
     return [{ term: label, directions: [label], fromInput, fromInterest, authorProvided: authorTerms.has(folded(term)), samples: references,
       aliases, verifiedAliases, rule,
-      ...(supporting.length ? { supportPapers: supporting.slice(0, 12).map(({ id, title }) => ({ id, title })) } : {}),
+      ...(supporting.length ? { supportPapers: supporting.slice(0, 12).map(({ id, title }) => ({ id, title })),
+        categoryEvidence: supporting.filter(p => p.categories?.length).map(({ id, categories }) => ({ id, categories })) } : {}),
       rss: rssHits, historical, archive, archiveIncomplete, independent, reviewed, compared, validated }];
   });
   const recommendations = new Map<string, typeof candidates[number]>();
@@ -538,7 +568,13 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
     }),
   ];
   sources.onProgress?.('核对关联项目和社媒账号');
-  const discovery = await discoverSetupSources(scopes, read, relatedPapers, now, searchGitHub);
+  const projectIssues = new Set<string>();
+  const projectRead = retrySetupReader(read, { onFailure: reason => projectIssues.add(reason) });
+  const discovery = await discoverSetupSources(scopes, projectRead, relatedPapers, now, searchGitHub);
+  if (discovery.some(group => group.repositoryIncomplete || group.papersIncomplete)) {
+    for (const reason of projectIssues) report.warnings.push('关联信源 · ' + reason);
+  }
+  sources.onProgress?.('核验项目与论文的相关性');
   const clues: DiscoveryClue[] = scopes.map(scope => ({ id: scope.id, title: scope.title, keyword: scope.terms[0],
     ...(scope.paper ? { url: setupPaperUrl(scope.paper) } : {}) }));
   const workClues = new Map<string, Set<string>>();
@@ -757,7 +793,9 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
       if (work) for (const author of work.authors.slice(0, 2)) addAuthor(author, work);
     }
   }
-  const socialRead = setupDiscoveryReader(read, AbortSignal.timeout(18_000));
+  sources.onProgress?.('核对社媒账号');
+  const socialBudget = AbortSignal.timeout(18_000);
+  const socialRead = setupDiscoveryReader(read, socialBudget);
   const mirrors = configuredSources().mirrors.slice(0, 2);
   const authorsToCheck = perClue([...citedAuthors.values()], item => workClues.get(folded(item.work.url)) ?? [], 4, item => folded(item.author.name));
   const authorLookups = new Map<string, ReturnType<typeof findSetupSocial>>();
@@ -776,8 +814,13 @@ async function analyzeSetupBatch(snapshot: ReturnType<typeof setupSnapshot>, sel
   }));
   const projectsToCheck = perClue(visibleProjects, repo => repo.clueIds, projectLimit);
   const checkedProjects = new Map(projectsToCheck.map(repo => [folded(repo.repository), repo]));
-  const members = setupProjectAccounts(projectsToCheck, socialRead);
+  const memberIssues = new Set<string>();
+  const members = setupProjectAccounts(projectsToCheck, setupDiscoveryReader(read, socialBudget, reason => memberIssues.add(reason)));
   const [foundAuthors, memberDiscovery] = await Promise.all([authorsWithAccounts, members]);
+  if (memberDiscovery.unavailable.length) {
+    report.warnings.push('成员资料未核实 · ' + memberDiscovery.unavailable.join('、'));
+    for (const reason of memberIssues) report.warnings.push('成员资料 · ' + reason);
+  }
   const byHandle = new Map(snapshot.authors.flatMap(target => target.identities.filter(identity => identity.namespace === 'x')
     .map(identity => [folded(identity.value), target] as const)));
   const projectAccounts = memberDiscovery.members.flatMap((member): SocialAccount[] => {
@@ -861,8 +904,13 @@ export async function analyzeSetup(snapshot: ReturnType<typeof setupSnapshot>, s
   model: SetupModel, read: typeof readHtml = readHtml, now = new Date(), sources: SetupSources = {}): Promise<SetupAnalysis> {
   const inputs = setupInterestInputs(selection.interests);
   let progress = sources.onProgress;
-  const searchGitHub = setupGitHubSearchReader(read, () => progress?.('等待 GitHub 检索额度'));
-  if (inputs.length <= setupBatchSize) return analyzeSetupBatch(snapshot, selection, model, read, now, sources, searchGitHub);
+  const searchIssues = new Set<string>();
+  const searchGitHub = setupGitHubSearchReader(read, () => progress?.('等待 GitHub 检索额度'), reason => searchIssues.add(reason));
+  if (inputs.length <= setupBatchSize) {
+    const result = await analyzeSetupBatch(snapshot, selection, model, read, now, sources, searchGitHub);
+    result.warnings.push(...searchIssues);
+    return result;
+  }
   assert(selection.examples.length <= maxSetupReferenceChars, '参考论文文本最多 ' + maxSetupReferenceChars + ' 个字符。');
   const count = Math.ceil(inputs.length / setupBatchSize);
   const results: SetupAnalysis[] = [];
@@ -920,7 +968,7 @@ export async function analyzeSetup(snapshot: ReturnType<typeof setupSnapshot>, s
     total: Math.max(historicalPapers.length, ...results.map(result => result.historical?.total ?? 0)) };
   return {
     ...first, keywords, suggestedRepositories, socialAccounts, paperScores, historical, indexedPaperIds, indexedCount: indexedPaperIds.length,
-    warnings: unique([...across(result => result.warnings), ...failures]),
+    warnings: unique([...across(result => result.warnings), ...failures, ...searchIssues]),
     archiveRequests: results.reduce((sum, result) => sum + result.archiveRequests, 0),
     archiveCoverage: across(result => result.archiveCoverage),
     discoveryCoverage: across(result => result.discoveryCoverage),
@@ -1120,6 +1168,7 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
       const { term } = keyword;
       if (keyword.rule) {
         saveKeywords(keyword.rule, term);
+        learnPaperCategories(db, paperTopicRuleKey(keyword.rule), keyword.categoryEvidence ?? []);
         continue;
       }
       const aliases = suggestionList(keyword.verifiedAliases).filter(alias => keywordPattern.test(alias) && folded(alias) !== folded(term)).slice(0, 2);
@@ -1136,7 +1185,7 @@ export function applySetup(db: DatabaseSync, form: URLSearchParams) {
     }
     if (newTerms.length) saveKeywords({ terms: newTerms, requiresAny: [] }, selection.interests || newTerms[0]);
     db.prepare('INSERT INTO collection_setup VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET arxiv_categories_json=excluded.arxiv_categories_json,interests=excluded.interests')
-      .run(JSON.stringify(unique([...snapshot.categories, ...categoryCodes.flatMap(code => code ?? [])])), selection.interests);
+      .run(JSON.stringify(unique([...manualArxivCategories(db), ...categoryCodes.flatMap(code => code ?? [])])), selection.interests);
     if (draftId) db.prepare('DELETE FROM collection_setup_draft WHERE job_id = ?').run(draftId);
     return { skippedRules: skipped.size, pendingAccounts };
   });

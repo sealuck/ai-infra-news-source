@@ -55,6 +55,7 @@ export function arxivVersionRecord(paper: ReturnType<typeof arxivAtomPage>['pape
     source: 'arxiv', scope: base, externalId: base, revisionKey: version, url: 'https://arxiv.org/abs/' + paper.id,
     published, submitted: published,
     payload: { title: paper.title, abstract: paper.abstract, authors: paper.authors, doi: paper.doi, history,
+      ...(paper.categories.length && { categories: paper.categories }),
       htmlUrl: 'https://arxiv.org/html/' + paper.id, ...(paper.comment ? { comment: paper.comment } : {}) },
   };
 }

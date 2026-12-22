@@ -25,11 +25,19 @@ test('news cards highlight whole company bylines without matching names, handles
   for (const readOnly of [false, true]) {
     const render = (item: typeof row) => cards([item], id => id, false, '', readOnly);
     assert.ok(render(row).includes('<dt>作者</dt><dd>' + marked('OpenAI') + '</dd>'));
-    const aliases = ['Google DeepMind', '英伟达', 'microsoft research', 'International Business Machines'];
+    const aliases = ['Google DeepMind', '英伟达', 'microsoft research', 'International Business Machines',
+      '小红书', 'XiaoHongShu', 'REDnote', '美团', 'Meituan', 'Meituan-Dianping',
+      'Meituan LongCat Team', 'Meituan LongCat', 'LongCat Team', 'longcat'];
     const plain = ['Alice Chen', 'Amy OpenAI', '@OpenAI', 'OpenAI_dev', '小腾讯', 'ETH Zurich', '苏黎世联邦理工学院', 'A&B'];
     const release = render({ ...row, kind: 'release', authors: [...aliases, ...plain] });
     assert.ok(release.includes('<dt>作者</dt><dd>' + [...aliases.map(marked), ...plain].join('、').replace('&', '&amp;') + '</dd>'));
     assert.doesNotMatch(render({ ...row, kind: 'paper' }), /paper-credit-institution/);
+    const signed = render({ ...row, kind: 'paper', affiliations: [...aliases, 'notMeituan', 'RED', 'XHS'] });
+    for (const name of aliases) assert.ok(signed.includes(marked(name)), name);
+    assert.ok(signed.includes('notMeituan、RED、XHS'));
+    const mention = render({ ...row, authors: ['@LongCat', 'LongCat-Flash'], blocks: [{ text: '测试 LongCat 模型。' }] });
+    assert.ok(mention.includes('测试 LongCat 模型。'));
+    assert.doesNotMatch(mention, /paper-credit-institution/);
   }
 });
 

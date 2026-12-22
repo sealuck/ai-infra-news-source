@@ -7,6 +7,7 @@ import { scanDaily, type Sources } from '../collectors/daily.js';
 import type { Recovery, Interrupted } from '../collectors/daily-requests.js';
 import { readHtml } from '../collectors/arxiv.js';
 import { recordId, type SourceRecord } from './publication.js';
+import { reviewedPaper } from './paper-decisions.js';
 
 const minute = 60_000;
 type Batch = Awaited<ReturnType<typeof scanDaily>>;
@@ -36,7 +37,9 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     attempts=max(attempts,excluded.attempts), checkpoint=excluded.checkpoint`);
   for (const task of state.pending) {
     const attempts = job && task.source === job.source && task.scope === job.scope ? job.attempts + 1 : 0;
-    const due = Math.max(task.due, Date.now() + minute * Math.min(60, 2 ** attempts));
+    const quota = task.source === 'github-pr' ? 'api.github.com/search' : 'api.github.com';
+    const waitingForGitHub = task.source.startsWith('github-') && state.cooldowns.get(quota) === task.due;
+    const due = waitingForGitHub ? task.due : Math.max(task.due, Date.now() + minute * Math.min(60, 2 ** attempts));
     const seeds = task.source === 'papers' ? state.seeds ?? batch.records.filter(r => r.source !== 'arxiv')
       : task.source === 'x-reply-context' ? replySeeds(batch.records, task.scope) : undefined;
     const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds }), { level: 1 });
@@ -138,14 +141,22 @@ export function retryNotice(db: DatabaseSync) {
 
 export function finishCollection(db: DatabaseSync, issue: string, current: Sources, batch: Batch, state: Recovery, includeSupplements = true) {
   transaction(db, () => save(db, issue, state, batch));
-  if (!includeSupplements) return retryNotice(db);
-  appendSupplements(db, issue, current, batch);
-  return retryNotice(db);
+  if (includeSupplements) appendSupplements(db, issue, current, batch);
+  const notice = retryNotice(db);
+  if (!notice) return '';
+  const gaps = batch.coverage.map(row => row.error ?? '');
+  const limited = gaps.filter(text => /HTTP 429\b|HTTP 403\b.*remaining=0/.test(text)).length;
+  const deferred = gaps.filter(text => text.includes('本次未发送请求')).length;
+  const rss = batch.coverage.find(row => row.source === 'paper-rss' && row.error?.startsWith('当期 RSS'));
+  const details = [limited && limited + ' 项收到限流响应', deferred && deferred + ' 项因限流暂停请求', rss?.error]
+    .filter(Boolean).join('，');
+  return details ? details + '。' + notice : notice;
 }
 
 export function appendSupplements(db: DatabaseSync, issue: string, current: Sources,
   batch: Pick<Batch, 'records' | 'coverage'>, recovery = false) {
   const seen = new Set(batch.records.map(recordId));
+  const reviewed = current.paperTracking && reviewedPaper(db, current.paperTracking.interests, issue);
   const rows = db.prepare(`SELECT alias, issue, record_json FROM collection_supplement WHERE issue ${recovery ? '=' : '<'} ?
     AND NOT EXISTS (SELECT 1 FROM revision_evidence WHERE source_record_id=alias) ORDER BY issue,alias`).all(issue);
   const extras = rows.map(row => JSON.parse(String(row.record_json)) as SourceRecord);
@@ -153,6 +164,7 @@ export function appendSupplements(db: DatabaseSync, issue: string, current: Sour
     .map(r => xReplyParent(r.payload)?.id));
   for (const record of extras) {
     if (seen.has(recordId(record))) continue;
+    if (record.source === 'arxiv' && reviewed?.(record.externalId, record.revisionKey)) continue;
     if (stillEnabled(record, current) || (record.source === 'x' && parents.has(record.externalId))) batch.records.push(record);
   }
   const count = batch.records.filter(r => !seen.has(recordId(r))).length;
@@ -184,6 +196,7 @@ export async function retryDue(db: DatabaseSync, sources: () => Sources, transpo
       const checkpoint = JSON.parse(inflateSync(job.checkpoint).toString()) as Checkpoint;
       const state: Recovery = { cooldowns, pending: [], pages: checkpoint.pages, signal };
       const input = select(job, settings, state, checkpoint);
+      if (input?.paperTracking) state.reviewed = reviewedPaper(db, input.paperTracking.interests, job.issue);
       const batch = input && await scanDaily(input, issueWindow(job.issue), 50, transport, state);
       if (signal?.aborted) throw signal.reason;
       transaction(db, () => {

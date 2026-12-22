@@ -389,6 +389,9 @@ test('review sees the contribution at the end of a long abstract and ignores a q
     review: item => item.id === 'incorrect' ? unrelated : item.abstract.includes(positive) && positive,
   });
   assert(reviews.every(({paper}) => paper.id === 'incorrect' || paper.abstract.endsWith(positive)));
+  assert.equal(reviews.filter(({paper}) => paper.id === 'incorrect').length, 2);
+  assert.equal(reviews.filter(({paper}) => paper.id !== 'incorrect').length, 3);
+  assert(result.warnings.some(message => /历史论文复核.*tensor sharding.*incorrect.*重试后证据/.test(message)));
   assert.equal(result.keywords[0]?.independent, 3);
   assert(!result.relatedPapers.some(p => p.id === 'incorrect'));
 });

@@ -3,6 +3,8 @@ import { hash } from '../core/json.js';
 import { dateOnly, utcInstant, type TimeEvidence } from '../core/time.js';
 import type { Collection, SourceRecord } from '../app/publication.js';
 import { validArxivCategory } from '../app/arxiv-categories.js';
+import { githubToken } from './github-access.js';
+import { pacedArxiv } from './arxiv-pacing.js';
 
 const idPattern = /^(\d{4}\.\d{4,5})(v[1-9]\d*)?$/;
 const entities: Record<string, string> = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ' };
@@ -38,18 +40,29 @@ export async function readHtml(url: string, budget?: AbortSignal) {
   const source = new URL(url);
   assert.equal(source.protocol, 'https:', 'Source URL must use HTTPS');
   const isPaperFeed = source.hostname === 'rss.arxiv.org' && source.pathname.startsWith('/rss/');
-  const isPaperSearch = source.hostname === 'arxiv.org' && source.pathname === '/search/';
+  const isPaperSearch = source.hostname === 'arxiv.org' && /^\/(?:search|list)\//.test(source.pathname);
   const timeout = AbortSignal.timeout(isPaperFeed ? 25_000 : isPaperSearch ? 20_000 : 12_000);
+  const signal = budget ? AbortSignal.any([budget, timeout]) : timeout;
+  if (isPaperFeed || isPaperSearch || source.hostname === 'export.arxiv.org') {
+    return pacedArxiv(() => readSource(source, signal), signal);
+  }
+  return readSource(source, signal);
+}
+
+async function readSource(source: URL, signal: AbortSignal) {
+  const url = source.href;
   const githubApi = source.origin === 'https://api.github.com'
-    && (source.pathname === '/search/issues' || source.pathname === '/search/repositories' || /^\/(?:repos|users|orgs)\//.test(source.pathname));
-  const token = githubApi ? process.env.GITHUB_TOKEN?.trim()
+    && (source.pathname === '/rate_limit' || source.pathname === '/search/issues' || source.pathname === '/search/repositories' || /^\/(?:repos|users|orgs)\//.test(source.pathname));
+  const dailyApi = source.pathname === '/rate_limit' || source.pathname === '/search/issues'
+    || /^\/repos\/[\w.-]+\/[\w.-]+(?:\/releases(?:\/tags\/[^/]+)?)?$/.test(source.pathname);
+  const token = githubApi ? (dailyApi ? await githubToken() : process.env.GITHUB_TOKEN?.trim())
     : source.origin === 'https://api.openalex.org' ? process.env.OPENALEX_API_KEY?.trim() : undefined;
   const response = await fetch(url, {
     headers: { 'User-Agent': 'ai-infra-news/0.2 (personal research digest)',
       ...(source.origin === 'https://pub.orcid.org' ? { Accept: 'application/json' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     ...(token ? { redirect: 'error' as const } : {}),
-    signal: budget ? AbortSignal.any([budget, timeout]) : timeout,
+    signal,
   });
   if (!response.ok) {
     const headers = response.headers;
