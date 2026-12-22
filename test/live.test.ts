@@ -494,6 +494,8 @@ test('paper imports get a versioned reading page and brief releases stay in the 
     assert.equal(multi.status, 200);
     assert.deepEqual((await multi.json()).labels, ['CUDA 版本', '可移植性']);
     assert.match(html, /给所选加标签/);
+    assert.match(html, /type="button" class="batch-count" aria-expanded="true" aria-controls="batch-selection"/);
+    assert.match(html, /<ul id="batch-selection" aria-label="已选资讯">/);
     const batchRows = listItems(db, 'pending').filter(item => item.event_id === eventId || item.event_id === 'arxiv:2611.13741');
     assert.equal(batchRows.length, 2);
     const batch = (itemIds: string[]) => fetch(origin + '/api/entries/labels/batch', {
@@ -707,6 +709,7 @@ test('live contracts and local review page preserve evidence, topic and archival
       await post('labels', { ...toggle, label: 'PIM' });
       const archiveList = await (await fetch(origin + '/archive')).text();
       assert.match(archiveList, /取消归档[\s\S]+删除所选/);
+      assert.match(archiveList, /<ul id="batch-selection"/);
       const review = async (...items: Record<string, unknown>[]) => (await (await fetch(origin + '/api/review/decisions', {
         ...options, body: JSON.stringify({ items }),
       })).json()).items;
@@ -1913,7 +1916,7 @@ test('public preview reuses the reading views without exposing workbench state',
       assert.match(archive, /class="card feed-entry read-only-entry"/);
       assert.match(archive, /<section class="tag-filter"[^>]*><h2[^>]*>按标签<\/h2>[\s\S]*?<\/section><details class="filter-more">/);
       assert(archive.includes('/events/' + encodeURIComponent(paper.event_id)));
-      assert.doesNotMatch(archive, /私有归档备注|data-single-review>|data-label-entry=|data-remove-label=|取消归档/);
+      assert.doesNotMatch(archive, /私有归档备注|data-single-review>|data-label-entry=|data-remove-label=|取消归档|id="batch-selection"/);
       const firstLabel = /data-archive-label="编译验证" href="([^"]+)"/.exec(archive)?.[1];
       assert(firstLabel);
       const firstSelection = await (await fetch(origin + firstLabel.replaceAll('&amp;', '&'))).text();

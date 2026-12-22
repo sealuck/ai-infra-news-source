@@ -190,6 +190,8 @@ function institutionCredit(name: string) {
   let cursor = 0;
   for (const match of display.matchAll(institutionPattern)) {
     const key = match[0].toLowerCase();
+    // Short aliases can also be personal or place names, e.g. Ali Khan or 阿里地区.
+    if ((key === 'ali' || key === '阿里') && display.trim().toLowerCase() !== key) continue;
     const institution = esc(institutionDisplayNames.get(key) ?? match[0]);
     html += esc(display.slice(cursor, match.index));
     html += highlightedInstitutionNames.has(key) ? '<strong class="paper-credit-institution">' + institution + '</strong>' : institution;
@@ -200,7 +202,8 @@ function institutionCredit(name: string) {
 
 function newsAuthorCredit(name: string) {
   // Company bylines must match in full. People and handles may mention a company.
-  return currentMatcher().highlightedInstitutionNames.has(name.trim().toLowerCase()) ? institutionCredit(name) : esc(name);
+  const key = name.trim().toLowerCase();
+  return key !== 'ali' && currentMatcher().highlightedInstitutionNames.has(key) ? institutionCredit(name) : esc(name);
 }
 
 const paperAuthorKey = (name: string) => arxivAuthorText(name).toLowerCase();
@@ -379,14 +382,64 @@ for (const form of document.querySelectorAll('form[data-review]')) {
   const batchButtons = [...batchActions?.querySelectorAll('button[type=submit]') ?? []];
   const batchPicker = form.querySelector('[data-batch-labels]');
   const batchLabel = batchPicker?.querySelector('[name=newLabels]');
+  const countButton = form.querySelector('.batch-count');
+  const selectionList = form.querySelector('#batch-selection');
+  const selectedRows = new Map();
   let saving = false;
   function syncBatchActions() {
-    const selected = results?.querySelector('input[name=reviewItem]:checked');
-    if (batchActions) batchActions.hidden = !selected;
-    for (const button of batchButtons) button.disabled = saving || !selected || (button.value === 'label' && !selectedLabelValues(batchPicker).length);
+    for (const button of batchButtons) button.disabled = saving || !selectedRows.size || (button.value === 'label' && !selectedLabelValues(batchPicker).length);
+  }
+  function syncSelection() {
+    if (!results) return;
+    // Keep the card checkboxes authoritative, including restored pages and partial saves.
+    for (const [input, row] of selectedRows) {
+      if (input.checked && results.contains(input)) continue;
+      row.remove();
+      selectedRows.delete(input);
+    }
+    for (const input of results.querySelectorAll('input[name=reviewItem]:checked')) {
+      if (selectedRows.has(input)) continue;
+      const card = input.closest('[data-review-row]');
+      const title = card.querySelector('h2').textContent;
+      const row = document.createElement('li');
+      const jump = document.createElement('a');
+      jump.href = '#' + card.id;
+      jump.textContent = title;
+      jump.addEventListener('click', event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        selectionList.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        jump.setAttribute('aria-current', 'location');
+        card.tabIndex = -1;
+        card.focus({ preventScroll: true });
+        window.scrollBy(0, card.getBoundingClientRect().top - form.getBoundingClientRect().height - 8);
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', '取消选择 ' + title);
+      remove.addEventListener('click', () => {
+        const next = row.nextElementSibling ?? row.previousElementSibling;
+        input.click();
+        (next?.querySelector('button') ?? input).focus({ preventScroll: true });
+      });
+      row.append(jump, remove);
+      selectedRows.set(input, row);
+      // Append in selection order without moving the user's current reading position.
+      selectionList.append(row);
+    }
+    batchActions.hidden = !selectedRows.size;
+    countButton.textContent = '已选 ' + selectedRows.size + ' 条';
+    syncBatchActions();
   }
   if (results) {
-    results.addEventListener('change', syncBatchActions);
+    countButton.addEventListener('click', () => {
+      selectionList.hidden = !selectionList.hidden;
+      countButton.setAttribute('aria-expanded', String(!selectionList.hidden));
+    });
+    results.addEventListener('change', event => {
+      if (event.target.matches('input[name=reviewItem]')) syncSelection();
+    });
     batchPicker?.addEventListener('input', syncBatchActions);
     batchLabel?.addEventListener('keydown', event => {
       if (event.key !== 'Enter' || event.isComposing) return;
@@ -394,8 +447,8 @@ for (const form of document.querySelectorAll('form[data-review]')) {
       const button = batchButtons.find(button => button.value === 'label');
       if (!button.disabled) form.requestSubmit(button);
     });
-    onPage(window, 'pageshow', syncBatchActions);
-    syncBatchActions();
+    onPage(window, 'pageshow', syncSelection);
+    syncSelection();
   }
   let retry = null;
   form.addEventListener('submit', async event => {
@@ -501,7 +554,7 @@ for (const form of document.querySelectorAll('form[data-review]')) {
     finally {
       saving = false;
       for (const button of buttons) button.disabled = false;
-      syncBatchActions();
+      syncSelection();
       if (moveFocus && form.isConnected && document.activeElement === document.body) {
         const target = single.isConnected ? event.submitter : adjacent?.querySelector('[data-single-review]')
           ?? document.querySelector('[data-history-next]:not([hidden])') ?? message;

@@ -12,6 +12,13 @@ const paper = { title: 'An Optimizing Compiler', authors: ['Jane Compiler', 'Joh
 const lines = [paper.title, 'Jane Compiler1 John Smith2', '1Alpha University 2Beta Research', 'Abstract'];
 const page = { stamp: key, lines, notes: [] };
 
+test('PDFs can identify company signatures without an Inc. or Research suffix', async () => {
+  for (const company of ['Baidu', '百度', 'Alibaba', '阿里云', 'ByteDance Seed', '字节跳动']) {
+    const result = await pdfSignature(key, { ...page, lines: [paper.title, paper.authors.join(', '), company, 'Abstract'] }, paper);
+    assert.deepEqual(result?.affiliations, [company]);
+  }
+});
+
 test('PDF evidence requires the correct version, title and signed authors before invoking a model', async () => {
   for (const data of [{ ...page, stamp: '2612.12345v1' }, { ...page, lines: ['Different paper', ...lines.slice(1)] },
     { ...page, lines: [paper.title, 'Other Person', ...lines.slice(2)] }]) {

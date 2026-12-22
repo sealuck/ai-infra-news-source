@@ -196,6 +196,8 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
     ? '<form id="review-list" class="list-batch" data-review="list"><div class="actions" data-review-actions hidden>' + actions
       + '<details class="tag-add label-add batch-label-add" data-batch-labels><summary>给所选加标签</summary><div class="tag-picker label-picker">'
       + labelPickerFields(true) + '</div></details>'
+      + '<button type="button" class="batch-count" aria-expanded="true" aria-controls="batch-selection" aria-live="polite"></button>'
+      + '<ul id="batch-selection" aria-label="已选资讯"></ul>'
       + '</div><div class="status" role="status"></div></form>' : '';
   const searchQuery = new URLSearchParams(listQuery);
   searchQuery.set('scope', state);
@@ -214,7 +216,7 @@ function listing(db: DatabaseSync, query: URLSearchParams, state: ReviewPage, fi
   const allHistory = filter.itemId ? '<p class="muted"><a href="/history">查看全部历史资讯</a></p>' : '';
   const retry = !readOnly && state === 'current' ? retryNotice(db) : '';
   const layout = '<div class="listing-layout"><aside class="filter-sidebar" aria-label="资讯筛选">' + search
-    + '</aside><div class="listing-column">' + (retry ? '<p role="status" class="settings-help">' + esc(retry) + '</p>' : '')
+    + '</aside><div class="listing-column">' + (retry ? '<p role="status" class="settings-help collection-notice">' + esc(retry) + '</p>' : '')
     + allHistory + batchForm + list + pagination + '</div></div>';
   return page(reviewTitles[state], layout + (readOnly ? '' : labelChoices(labels)), {
     math, activeList: state, listQuery, readOnly, assistantQuery: searchQuery.toString(), assistantContext: paperScope + listContext,

@@ -55,7 +55,7 @@ async function decode(data: Uint8Array) {
 }
 
 const normalize = (s: string) => arxivAuthorText(s.replace(/\\mu\b/g, 'μ')).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const institutional = /\b(?:universit\p{L}*|univ|institute|institut|college|laborator(?:y|ies)|labs?|studio|research|technolog(?:y|ies)|polytechnic|academy|kaist|epfl|unist|mit|cmu|eth z[üu]rich|google|deepmind|microsoft|nvidia|amd|openai|meta|ibm|alibaba|huawei|bytedance|tencent|intel|qualcomm|inc|ltd)\b|大学|研究院|研究所/iu;
+const institutional = /\b(?:universit\p{L}*|univ|institute|institut|college|laborator(?:y|ies)|labs?|studio|research|technolog(?:y|ies)|polytechnic|academy|kaist|epfl|unist|mit|cmu|eth z[üu]rich|google|deepmind|microsoft|nvidia|amd|openai|meta|ibm|baidu|alibaba|aliyun|alicloud|qwen team|huawei|byte ?dance|volcengine|tencent|intel|qualcomm|inc|ltd)\b|大学|研究院|研究所|百度|阿里巴巴|阿里云|阿里达摩院|字节跳动|火山引擎/iu;
 const prose = /\b(?:abstract|introduction|keywords?|correspondence|copyright|preprint|acknowledg\w*|funded|supported|thanks|repository|figure|table|authors?|we|this|our)\b|https?:|@|[<>{}]/i;
 const marker = /^(\d{1,2}|[†‡∗*])\s*(?=\p{Lu})/u;
 const startBody = /^(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t\b|(?:1[. ]+)?introduction\b|overview\b|summary\b|figure\s+\d|keywords?\b)/i;

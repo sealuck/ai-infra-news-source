@@ -26,9 +26,13 @@ test('news cards highlight whole company bylines without matching names, handles
     const render = (item: typeof row) => cards([item], id => id, false, '', readOnly);
     assert.ok(render(row).includes('<dt>作者</dt><dd>' + marked('OpenAI') + '</dd>'));
     const aliases = ['Google DeepMind', '英伟达', 'microsoft research', 'International Business Machines',
+      'baidu', 'Baidu Inc.', 'Baidu Research', '百度', '百度智能云', '阿里', '阿里巴巴', '阿里云',
+      'Alibaba Group', 'Alibaba Cloud', 'Aliyun', 'Qwen Team', '阿里达摩院',
+      '字节跳动', 'bytedance', 'ByteDance Seed', 'ByteDance Research', '火山引擎', 'Volcengine',
       '小红书', 'XiaoHongShu', 'REDnote', '美团', 'Meituan', 'Meituan-Dianping',
       'Meituan LongCat Team', 'Meituan LongCat', 'LongCat Team', 'longcat'];
-    const plain = ['Alice Chen', 'Amy OpenAI', '@OpenAI', 'OpenAI_dev', '小腾讯', 'ETH Zurich', '苏黎世联邦理工学院', 'A&B'];
+    const plain = ['Alice Chen', 'Amy OpenAI', '@OpenAI', 'OpenAI_dev', '小腾讯', 'ETH Zurich', '苏黎世联邦理工学院',
+      'Ali', 'Asif Ali Khan', '@Baidu', 'ByteDance_dev', 'A&B'];
     const release = render({ ...row, kind: 'release', authors: [...aliases, ...plain] });
     assert.ok(release.includes('<dt>作者</dt><dd>' + [...aliases.map(marked), ...plain].join('、').replace('&', '&amp;') + '</dd>'));
     assert.doesNotMatch(render({ ...row, kind: 'paper' }), /paper-credit-institution/);
@@ -38,6 +42,17 @@ test('news cards highlight whole company bylines without matching names, handles
     const mention = render({ ...row, authors: ['@LongCat', 'LongCat-Flash'], blocks: [{ text: '测试 LongCat 模型。' }] });
     assert.ok(mention.includes('测试 LongCat 模型。'));
     assert.doesNotMatch(mention, /paper-credit-institution/);
+  }
+});
+
+test('institution aliases in cards and details preserve addresses and avoid namesakes', () => {
+  for (const view of ['card', 'detail'] as const) {
+    const html = paperCredits(['Asif Ali Khan', 'Ali'], ['Baidu Inc., Beijing, China', 'ali', 'Ali Khan University',
+      '阿里地区', 'ByteDance Seed, Singapore', 'NotBaidu', 'Seed'], new Map(), view);
+    assert.ok(html.includes('Asif Ali Khan、Ali'));
+    assert.ok(html.includes('<strong class="paper-credit-institution">Baidu Inc.</strong>, Beijing, China'));
+    assert.ok(html.includes('<strong class="paper-credit-institution">ali</strong>、Ali Khan University、阿里地区'));
+    assert.ok(html.includes('<strong class="paper-credit-institution">ByteDance Seed</strong>, Singapore、NotBaidu、Seed'));
   }
 });
 
