@@ -25,7 +25,7 @@ export function scheduleSlot(now: Date) {
 
 type Operations = {
   collect: (issue: string, file: string) => Promise<void>;
-  assess: (manifest: unknown) => Promise<unknown>;
+  assess: (manifest: unknown, progressRoot: string) => Promise<unknown>;
   enrich: (issue: string) => Promise<unknown>;
   sync: (issue: string, config: NonNullable<Schedule['pages']>) => Promise<void>;
 };
@@ -72,7 +72,7 @@ export async function dailyTick(db: DatabaseSync, directory: string, now: Date, 
       const audit = file('review-' + name);
       if (!existsSync(audit)) writeJsonFile(audit,reviewDaily(value,null,undefined,loadPaperInterests(db)));
       const target = file('assessment-' + name);
-      if (!existsSync(target)) writeJsonFile(target,await ops.assess(value));
+      if (!existsSync(target)) writeJsonFile(target,await ops.assess(value, target + '.progress'));
       const decision = readJson(target);
       const result = transaction(db, () => latest() >= until ? null : publishDaily(db,value,decision));
       if (result?.issues.length) await ops.enrich(issue).catch(() => console.warn('日报已保存，配图暂未完成。'));
@@ -125,7 +125,9 @@ export async function runScheduledDaily(db: DatabaseSync, retry: (message?: stri
         const result = await collectDaily(issue,file,sources.paperTracking?.interests.retrieval.pageSize ?? 50,sources,db);
         retry(result.retry);
       },
-      async assess(manifest) { return (await assessDailyWithLlm(db,manifest)).assessment; },
+      async assess(manifest, progressRoot) {
+        return (await assessDailyWithLlm(db,manifest,undefined,undefined,progressRoot)).assessment;
+      },
       enrich: issue => enrichNewsFigures(db,issue),
       async sync(issue,settings) {
         await exec(process.execPath,[join(root,'scripts','publish-pages.mjs'),path,issue,JSON.stringify(settings)],

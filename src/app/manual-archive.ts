@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash } from '../core/json.js';
-import { readPaperPdf } from '../collectors/paper-pdf.js';
+import { printedAuthorNames, readPaperPdf } from '../collectors/paper-pdf.js';
 import { trackedRepository } from '../core/paper-code.js';
 import { beijingDate, dateOnly, issueWindow } from '../core/time.js';
 import { fetchPaper } from '../collectors/arxiv.js';
@@ -14,7 +14,7 @@ import { root, transaction } from '../db/connection.js';
 import { llmBackend, llmSettings, requestLlmJson } from './llm-assessment.js';
 import { modelEnvironment } from './model-preference.js';
 import { requestCodexJson } from './llm-codex.js';
-import { paperLinks, parsePaperHtml } from './paper-reading.js';
+import { collectPaperByline, paperLinks, type PaperByline } from './paper-reading.js';
 import { publicSourceUrl } from './public-feed.js';
 import { applyDecision, recordId, saveRecords, type SourceRecord } from './publication.js';
 import { listTopics } from './queries.js';
@@ -162,31 +162,27 @@ export async function prepareManualArchive(db: DatabaseSync, form: URLSearchPara
   let output: Record<string, unknown> = {};
   const research = new Map<string, string>();
   let background: Awaited<ReturnType<typeof paperCareer>> | undefined;
-  let paperByline: { url: string; byline: ReturnType<typeof parsePaperHtml>['byline'] } | undefined;
+  let paperByline: PaperByline | undefined;
   const duplicate = matches.length > 0 && !(matches.length === 1 && paper
     && matches[0].eventId === 'arxiv:' + paper.externalId
     && Number(paper.revisionKey.slice(1)) > Number(matches[0].revisionKey.slice(1)));
   if (!duplicate && (supplied || abstract || sources.some(source => source.payload.text))) {
     if (initialKind === 'paper') {
-      const fullText = paper && paperLinks('arxiv:' + paper.externalId, paper.revisionKey)?.html;
+      const links = paper && paperLinks('arxiv:' + paper.externalId, paper.revisionKey);
       const [careerResult, bylineResult] = await Promise.allSettled([
         authors.length && firstDate && focus.payload.title ? career({ id: paper?.externalId, doi: text(focus.payload.doi, 300),
           title: String(focus.payload.title), authors, firstDate }, budget(12_000)) : undefined,
-        fullText ? read(fullText, budget(7_000)).then(html => parsePaperHtml(html, authors).byline.filter(author =>
-          authors.some(name => name.normalize('NFKC').toLowerCase() === author.name.normalize('NFKC').toLowerCase()))) : undefined,
+        links && authors.length ? collectPaperByline(links, authors, {}, {
+          html: () => read(links.html, budget(7_000)),
+          pdf: read === readManualSource ? () => readPaperPdf(links.key,
+            { title: text(paper.payload.title, 2000), authors }, undefined, signal) : undefined,
+        }) : undefined,
       ]);
       signal?.throwIfAborted();
       if (careerResult.status === 'fulfilled') background = careerResult.value;
-      if (fullText && bylineResult.status === 'fulfilled' && bylineResult.value?.length) {
-        paperByline = { url: fullText, byline: bylineResult.value };
-      }
-      if (!paperByline && paper && authors.length && read === readManualSource) {
-        const signed = await readPaperPdf(paper.externalId + paper.revisionKey, { title: String(paper.payload.title), authors }).catch(() => null);
-        signal?.throwIfAborted();
-        if (signed?.affiliations.length) {
-          paperByline = { url: signed.url, byline: signed.byline.length ? signed.byline :
-            [{ name: '', affiliations: signed.affiliations }] };
-        }
+      if (bylineResult.status === 'fulfilled' && bylineResult.value?.evidence.affiliations.length) {
+        const signed = bylineResult.value.evidence;
+        paperByline = { ...signed, byline: signed.byline.map(({ name, affiliations }) => ({ name, affiliations })) };
       }
       for (const author of background?.authors ?? []) {
         const links = [[author.profile, author.name + ' 的作者资料'], [author.homepage, author.name + ' 的个人主页'],
@@ -231,7 +227,7 @@ export async function prepareManualArchive(db: DatabaseSync, form: URLSearchPara
   } else if (!duplicate) warnings.push('暂时没有可用于生成草稿的正文。可以补充材料，或手动填写。');
   const filled = fieldsFrom(key => output[key]);
   filled.title ||= text(focus.payload.title, draftFields.title);
-  if (authors.length) filled.authors = authors.join('\n');
+  if (authors.length) filled.authors = (printedAuthorNames(authors, paperByline?.authorLine) ?? authors).join('\n');
   for (const item of Array.isArray(output.gaps) ? output.gaps.slice(0, 6) : []) {
     const gap = text(item, 300);
     if (gap) warnings.push(gap);
@@ -264,10 +260,8 @@ export async function prepareManualArchive(db: DatabaseSync, form: URLSearchPara
       draft.authorBackground = text(notes.join('\n'), draftFields.authorBackground);
     }
     if (!draft.authorBackground) warnings.push(background?.gap || '已尝试自动查询，作者的前期工作暂未核实。');
-    if (paperByline) {
-      draft.affiliations = text([...new Set(paperByline.byline.flatMap(author => author.affiliations))].join('\n'), draftFields.affiliations);
-      cited.set(paperByline.url, '论文原文署名');
-    }
+    if (paper) draft.affiliations = text(paperByline?.affiliations.join('\n') ?? '', draftFields.affiliations);
+    if (paperByline) cited.set(paperByline.url, '论文原文署名');
     if (!draft.affiliations) warnings.push('论文署名单位暂未核实。');
     if (Array.isArray(output.codeRepositories)) {
       const suppliedRepositories = new Set(sources.map(item => trackedRepository(item.url)?.key.toLowerCase()).filter(Boolean));

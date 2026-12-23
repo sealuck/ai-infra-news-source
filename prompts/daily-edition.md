@@ -39,6 +39,6 @@ summary.digest 是列表页的完整短评，第一句直接写技术变化。�
 
 论文一律按条目评读标准完成摘要翻译和署名核验，深读仍按需。按论文原始版本在 summary.abstractTranslation 填写完整中文译文。summary.authorBackground 写出版前的代表作或项目，标明个人或团队角色、年份及其与本论文的关联。第一作者的资料较少时，继续查可确认的导师、技术指导者、共同作者和课题组的早期工作。problem、contributions、approach、results 都要填写，结果条件缺失时写明证据范围。普通资讯的 abstractTranslation 和 researchLinks 可用空字符串与空数组。
 
-每篇 arXiv 论文的 summary.researchLinks 都要包含与 primary 编号和版本完全相同的原文或题录，标为“本文署名”或“本篇题录”。优先采用该条 paperByline 的原文链接，缺少时保留该条带版本的题录链接。summary.background.affiliations 只填在本版原文中核实的机构。未核实时填空数组，并在 summary.authorBackground 中说明“署名机构待核实”。即使两篇作者重合，也不要借用同批其他论文的署名、单位、主页或代码。
+每篇 arXiv 论文的 summary.researchLinks 都要包含与 primary 编号和版本完全相同的原文或题录，标为“本文署名”或“本篇题录”。优先采用该条 paperByline 的原文链接，缺少时保留该条带版本的题录链接。summary.background.affiliations 逐项照录 paperByline.affiliations，这是本版论文的署名机构。只有 paperByline.byline 明确列出的对应关系才能用于描述某位作者的单位。共同署名的机构可以写作“本文署名单位包括……”。缺少机构时填空数组，并在 summary.authorBackground 中说明“署名机构待核实”。不要用邮箱域名、个人履历、既往单位或同批其他论文推断本篇单位。即使两篇作者重合，也不要借用同批其他论文的署名、主页或代码。
 
 代表作、奖项、作者主页和版本对照在 summary.researchLinks 分别标明用途。引用同批另一篇论文作为作者前期工作时，先核对共同署名和作者身份，注明“作者背景”。同篇旧版可以标为“首版”或“版本对照”。这些链接都不能代替本篇署名来源。

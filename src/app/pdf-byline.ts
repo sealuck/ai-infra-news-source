@@ -9,10 +9,11 @@ const instruction = [
   'Never infer, translate or expand a name. If unclear return an empty array.',
 ].join(' ');
 
-export async function proposePdfAffiliations(db: DatabaseSync, lines: string[]) {
+export async function proposePdfAffiliations(db: DatabaseSync, lines: string[], budget?: AbortSignal) {
   const env = modelEnvironment(db);
   const evidence = JSON.stringify(lines);
-  const signal = AbortSignal.timeout(20_000);
+  const timeout = AbortSignal.timeout(20_000);
+  const signal = budget ? AbortSignal.any([budget, timeout]) : timeout;
   if (llmBackend(env) === 'codex') {
     // An unconfigured installation may have no CLI. Do not launch it implicitly in a background task.
     if (!env.AI_NEWS_LLM_PROVIDER) return null;

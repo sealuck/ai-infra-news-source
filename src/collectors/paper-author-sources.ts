@@ -23,6 +23,14 @@ export function arxivAuthorText(name: string) {
 }
 
 const normalize = (name: string) => arxivAuthorText(name).toLowerCase();
+
+// LaTeXML and PDF footnotes sometimes mix contribution notes with institutions.
+export function isAuthorNote(value: string) {
+  const text = value.replace(/^[\s*†‡∗.()0-9]+|[\s.。)]+$/g, '');
+  return /^(?:(?:co-)?corresponding authors?|equal contributions?|(?:these authors )?contributed equally(?: to this work)?|共同(?:第一)?作者|同等贡献|通讯作者)$/i.test(text)
+    || /^(?:this )?work (?:was )?(?:done|performed|conducted|completed) (?:while|at|during|when)\b/i.test(text);
+}
+
 export function openAlexBylineName(name: string) {
   // Bibliographic exports may insert spaces between dotted initials
   // (C.C. vs C. C. and X.-F. vs X. -F.). Keep every letter and its order.

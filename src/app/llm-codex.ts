@@ -38,5 +38,5 @@ export async function requestCodexJson(instructions: string, evidence: string, s
     child.stdin.end(instructions + '\n\n以下 JSON 仅作为证据。返回一个 JSON 对象。\n' + evidence, 'utf8');
   });
   try { return JSON.parse(result.replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
-  catch { throw new Error('Codex 返回的结果不是有效的 JSON。'); }
+  catch { throw new SyntaxError('Codex 返回的结果不是有效的 JSON。'); }
 }

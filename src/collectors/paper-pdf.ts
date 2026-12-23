@@ -1,19 +1,21 @@
 import { Worker } from 'node:worker_threads';
 import { hash } from '../core/json.js';
 import { SourceHttpError } from './arxiv.js';
-import { arxivAuthorText } from './paper-author-sources.js';
+import { arxivAuthorText, isAuthorNote } from './paper-author-sources.js';
 import type { FirstPage } from './pdf-first-page.js';
 
 type Paper = { title: string; authors: string[] };
 type Propose = (lines: string[]) => Promise<unknown>;
 export type PdfSignature = {
   url: string; method: 'layout' | 'model'; affiliations: string[];
+  authorLine?: string;
   byline: { name: string; affiliations: string[]; groupEmailHashes?: string[] }[];
 };
 const maxBytes = 64 * 1024 * 1024;
 
-async function download(url: string) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(45_000),
+async function download(url: string, budget?: AbortSignal) {
+  const timeout = AbortSignal.timeout(45_000);
+  const response = await fetch(url, { redirect: 'error', signal: budget ? AbortSignal.any([budget, timeout]) : timeout,
     headers: { 'User-Agent': 'ai-infra-news/0.2 (paper byline verification)' } });
   if (!response.ok) {
     await response.body?.cancel();
@@ -55,12 +57,12 @@ async function decode(data: Uint8Array) {
 }
 
 const normalize = (s: string) => arxivAuthorText(s.replace(/\\mu\b/g, 'μ')).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const institutional = /\b(?:universit\p{L}*|univ|institute|institut|college|laborator(?:y|ies)|labs?|studio|research|technolog(?:y|ies)|polytechnic|academy|kaist|epfl|unist|mit|cmu|eth z[üu]rich|google|deepmind|microsoft|nvidia|amd|openai|meta|ibm|baidu|alibaba|aliyun|alicloud|qwen team|huawei|byte ?dance|volcengine|tencent|intel|qualcomm|inc|ltd)\b|大学|研究院|研究所|百度|阿里巴巴|阿里云|阿里达摩院|字节跳动|火山引擎/iu;
+const institutional = /\b(?:universit\p{L}*|univ|institute|institut|college|laborator(?:y|ies)|labs?|studio|research|technolog(?:y|ies)|polytechnic|academy|kaist|epfl|unist|mit|cmu|eth z[üu]rich|google|deepmind|microsoft|nvidia|amd|openai|meta|ibm|apple|amazon|lenovo|baidu|alibaba|aliyun|alicloud|qwen team|huawei|byte ?dance|volcengine|tencent|intel|qualcomm|inc|ltd)\b|大学|研究院|研究所|百度|阿里巴巴|阿里云|阿里达摩院|字节跳动|火山引擎/iu;
 const prose = /\b(?:abstract|introduction|keywords?|correspondence|copyright|preprint|acknowledg\w*|funded|supported|thanks|repository|figure|table|authors?|we|this|our)\b|https?:|@|[<>{}]/i;
 const marker = /^(\d{1,2}|[†‡∗*])\s*(?=\p{Lu})/u;
 const startBody = /^(?:a\s*b\s*s\s*t\s*r\s*a\s*c\s*t\b|(?:1[. ]+)?introduction\b|overview\b|summary\b|figure\s+\d|keywords?\b)/i;
 function withoutContacts(line: string) {
-  return line.split(/(?:\b(?:correspond(?:ing|ence)|equal contribution|e-?mail)\b|\{[^{}]*\}@|[^\s]*@|https?:\/\/)/i)[0]
+  return line.split(/(?:\b(?:correspond(?:ing|ence)|equal contributions?|e-?mail)\b|\{[^{}]*\}@|[^\s]*@|https?:\/\/)/i)[0]
     .replace(/[\s(.:*†‡∗]+$/, '').trim();
 }
 
@@ -109,40 +111,88 @@ function signedHeader(page: FirstPage, paper: Paper) {
 }
 
 function authorMarks(name: string, lines: string[]) {
-  const key = arxivAuthorText(name).toLowerCase();
-  const source = lines.filter(line => !line.includes('@') && line.toLowerCase().includes(key));
+  const simplify = (s: string) => arxivAuthorText(s).toLowerCase().replace(/[()]/g, '');
+  const key = simplify(name);
+  const source = lines.filter(line => !line.includes('@') && simplify(line).includes(key));
   if (source.length !== 1) return [];
-  const text = source[0].toLowerCase();
+  const text = simplify(source[0]);
   const at = text.indexOf(key);
   if (at < 0 || (at && /\p{L}/u.test(text[at - 1]))) return [];
   return text.slice(at + key.length).match(/^[\s,\d†‡∗*]+/)?.[0].match(/\d{1,2}|[†‡∗*]/g) ?? [];
+}
+
+// Some arXiv records contain only given names. Require a complete numbered
+// row, in order, with exactly one additional surname for every metadata name.
+export function printedAuthorNames(authors: string[], line: unknown) {
+  if (typeof line !== 'string' || line.length > 1000 || authors.length < 2 ||
+      !authors.some(name => /^\p{L}+$/u.test(name)) || new Set(authors.map(normalize)).size !== authors.length) return;
+  const parts = line.trim().split(/\s*\d{1,2}(?:,\d{1,2})*\s*[,|]?\s*/);
+  if (parts.pop() !== '' || parts.length !== authors.length) return;
+  if (!parts.every((full, i) => {
+    const space = full.lastIndexOf(' ');
+    return space > 0 && /^[\p{L}\p{M}.'’ -]+$/u.test(full) && /^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(full.slice(space + 1))
+      && !institutional.test(full) && !prose.test(full) && normalize(full.slice(0, space)) === normalize(authors[i]);
+  })) return;
+  return parts;
 }
 
 export async function pdfSignature(key: string, page: FirstPage, paper: Paper, propose?: Propose): Promise<PdfSignature | null> {
   if (page.stamp && page.stamp !== key) return null;
   const header = signedHeader(page, paper);
   if (!header) return null;
+  if (page.stamp === key && header.length === 1) {
+    const authors = printedAuthorNames(paper.authors, header[0]);
+    if (authors) {
+      // Only deterministic layout evidence may extend a name.
+      const signed = await pdfSignature(key, page, { ...paper, authors });
+      if (signed?.byline.length === authors.length && signed.byline.every(p => p.affiliations.length))
+        return { ...signed, authorLine: header[0] };
+    }
+  }
   const names = paper.authors.map(normalize);
   const containsAuthor = (s: string) => names.some(n => n && normalize(s).includes(n));
   const marks = paper.authors.map(name => authorMarks(name, header));
   const emails = [...new Set(header.flatMap(line => (line.match(/[\w.%+-]+@[\w.-]+\.[a-z]{2,}\b/gi) ?? [])
     .map(address => hash(address.toLowerCase()))))];
+  const url = 'https://arxiv.org/pdf/' + key;
+  const valid = (s: string) => s.length >= 2 && s.length <= 180 && /\p{L}/u.test(s)
+    && !containsAuthor(s) && !prose.test(s) && !isAuthorNote(s) && !/^\d|[|]/.test(s) && !normalize(paper.title).includes(normalize(s));
+  // Some templates print one "Name, Institution, email" line per author.
+  // Only use this mapping for an exact, complete sequence of distinct names.
+  const inline = header.slice(0, names.length).map((line, i) => {
+    const comma = line.indexOf(',');
+    if (comma < 0 || normalize(line.slice(0, comma)) !== names[i]) return '';
+    const rest = withoutContacts(line.slice(comma + 1));
+    return valid(rest) && institutional.test(rest) ? rest : '';
+  });
+  if (inline.length === names.length && new Set(names).size === names.length && inline.every(Boolean)) {
+    return { url, method: 'layout', affiliations: [...new Set(inline)],
+      byline: paper.authors.map((name, i) => ({ name, affiliations: [inline[i]],
+        ...(emails.length ? { groupEmailHashes: emails } : {}) })) };
+  }
   const candidates = header.flatMap(line => line.split(' | ')).map(withoutContacts)
     .filter(s => s && !prose.test(s) && s.length < 240 && !normalize(paper.title).includes(normalize(s)));
-  const body = [...candidates, ...footnotes(page.notes).filter(s => !prose.test(s))];
+  const body = [...candidates, ...footnotes(page.notes).filter(s => !prose.test(s))].filter(s => !isAuthorNote(s));
   // A model may select contiguous text from the signed block, never supply
   // new institutions, authors, or identity mappings.
   const source = body.join(' ');
   const clean = (s: string) => s.replace(marker, '').trim().replace(/[.,;]+$/, '');
-  const valid = (s: string) => s.length >= 2 && s.length <= 180 && /\p{L}/u.test(s)
-    && !containsAuthor(s) && !prose.test(s) && !/^\d|[|]/.test(s) && !normalize(paper.title).includes(normalize(s));
-  const direct = [...new Set(body.flatMap(s => s.split(/\s+(?=(?:\d{1,2}|[†‡∗*])\s*\p{Lu})/u))
+  const split = (s: string) => s.split(/\s+(?=(?:\d{1,2}|[†‡∗*])\s*\p{Lu})/u);
+  const direct = [...new Set(body.flatMap(split)
     .map(clean).filter(s => valid(s) && institutional.test(s) && !/\d\s*\p{Lu}/u.test(s)))];
   const simple = direct.length === 1 && !marks.some(m => m.some(v => /\d/.test(v))) &&
     !body.some(s => marker.test(s)) && body.every(s => containsAuthor(s) || clean(s) === direct[0]);
+  // If each numbered line is already identified and every number is
+  // referenced by the authors, there is nothing for a model to select.
+  const rows = body.filter(s => !containsAuthor(s)).flatMap(split);
+  const referenced = new Set(marks.flat().filter(value => /^\d+$/.test(value)));
+  const numbers = rows.map(row => row.match(marker)?.[1] ?? '');
+  const explicit = rows.length > 0 && rows.length === referenced.size && rows.length === direct.length
+    && new Set(numbers).size === rows.length && numbers.every(number => referenced.has(number))
+    && rows.every(row => direct.includes(clean(row)));
   let affiliations = direct;
   let method: PdfSignature['method'] = 'layout';
-  if (!simple && propose && body.some(s => !containsAuthor(s) || institutional.test(s))) {
+  if (!simple && !explicit && propose && body.some(s => !containsAuthor(s) || institutional.test(s))) {
     const response = await propose(body).catch(error => {
       if (!direct.length) throw error;
       return null;
@@ -168,11 +218,15 @@ export async function pdfSignature(key: string, page: FirstPage, paper: Paper, p
     const linked = simple ? affiliations : marks[i].flatMap(m => numbered.get(m)?.length === 1 ? numbered.get(m)! : []);
     return [{ name, affiliations: [...new Set(linked)], ...(emails.length ? { groupEmailHashes: emails } : {}) }];
   });
-  return { url: 'https://arxiv.org/pdf/' + key, affiliations, byline, method };
+  return { url, affiliations, byline, method };
 }
 
-export async function readPaperPdf(key: string, paper: Paper, propose?: Propose) {
+export async function readPaperPdf(key: string, paper: Paper, propose?: Propose, budget?: AbortSignal) {
   if (!/^\d{4}\.\d{4,5}v[1-9]\d*$/.test(key) || !paper.authors.length || !paper.title) return null;
-  const data = await download('https://arxiv.org/pdf/' + key);
-  return data ? pdfSignature(key, await decode(data), paper, propose) : null;
+  const data = await download('https://arxiv.org/pdf/' + key, budget);
+  if (!data) return null;
+  budget?.throwIfAborted();
+  const page = await decode(data);
+  budget?.throwIfAborted();
+  return pdfSignature(key, page, paper, propose);
 }

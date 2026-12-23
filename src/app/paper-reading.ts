@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { plainText, fetchPaper, readHtml, SourceHttpError } from '../collectors/arxiv.js';
-import { arxivAuthorText } from '../collectors/paper-author-sources.js';
+import { arxivAuthorText, isAuthorNote, openAlexBylineName } from '../collectors/paper-author-sources.js';
 import { paperCareer } from '../collectors/paper-career.js';
-import { readPaperPdf, type PdfSignature } from '../collectors/paper-pdf.js';
+import { printedAuthorNames, readPaperPdf, type PdfSignature } from '../collectors/paper-pdf.js';
 import { proposePdfAffiliations } from './pdf-byline.js';
 import { hash, parseJson } from '../core/json.js';
 import { paperMetadata } from '../core/paper.js';
@@ -20,6 +20,7 @@ interface PaperReading {
   authorEvidence?: PaperAuthorEvidence | null;
   authorEvidencePending?: boolean;
   verification?: PaperVerification;
+  bylineVersion?: number;
 }
 
 type Check = 'pending' | 'verified' | 'partial' | 'unmatched' | 'unavailable';
@@ -58,11 +59,37 @@ function hasAffiliations(source?: Pick<PaperHtml, 'affiliations' | 'byline'> | n
   return Boolean(source?.affiliations?.length || source?.byline.some(person => person.affiliations.length));
 }
 
+function mappedAuthors(source?: Pick<PaperHtml, 'byline'> | null) {
+  return new Set(source?.byline.filter(p => p.affiliations.length).map(p => authorNameKey(p.name)));
+}
+
+function preferPdf(html: PaperHtml | null | undefined, pdf: PdfSignature) {
+  if (!hasAffiliations(html)) return true;
+  if (!html || html.affiliations?.length) return false;
+  const original = mappedAuthors(html);
+  const updated = mappedAuthors(pdf);
+  if (updated.size <= original.size || ![...original].every(name => updated.has(name))) return false;
+  // A PDF can separate institutions flattened into a single HTML cell. Keep
+  // the HTML if the PDF would lose any of its institution names.
+  const printed = ' ' + authorNameKey(pdf.affiliations.join(' ')) + ' ';
+  return html.byline.every(p => {
+    if (!p.affiliations.length) return true;
+    const corresponding = pdf.byline.find(row => authorNameKey(row.name) === authorNameKey(p.name));
+    return p.affiliations.every(value => {
+      const cell = ' ' + authorNameKey(value) + ' ';
+      return printed.includes(cell) && corresponding?.affiliations.some(name => cell.includes(' ' + authorNameKey(name) + ' '));
+    });
+  });
+}
+
 // Keep HTML availability and PDF provenance separate. A PDF never supplies HTML sections.
-export function paperSignature(reading?: PaperReading) {
+export function paperSignature(reading?: PaperReading): {
+  byline: Byline[]; affiliations: string[]; url?: string; authorLine?: string;
+} {
   const html = reading?.html;
   const pdf = reading?.pdf;
-  if (!pdf || hasAffiliations(html)) return { byline: html?.byline ?? [], affiliations: html?.affiliations ?? [] };
+  if (!pdf || !preferPdf(html, pdf)) return { byline: html?.byline ?? [], affiliations: html?.affiliations ?? [] };
+  if (pdf.authorLine) return { byline: pdf.byline, affiliations: pdf.affiliations, url: pdf.url, authorLine: pdf.authorLine };
   const byline: Byline[] = pdf.byline.map(person => {
     const same = html?.byline.filter(p => authorNameKey(p.name) === authorNameKey(person.name));
     return same?.length === 1 ? { ...same[0], ...person } : person;
@@ -71,6 +98,47 @@ export function paperSignature(reading?: PaperReading) {
     if (!pdf.byline.some(p => authorNameKey(p.name) === authorNameKey(person.name))) byline.push(person);
   }
   return { byline, affiliations: pdf.affiliations, url: pdf.url };
+}
+
+export type PaperByline = { url: string; byline: Byline[]; affiliations: string[]; authorLine?: string };
+export const bylineVersion = 2;
+
+// Editorial review, manual imports and the background worker share the same
+// evidence rules. Callers may defer the slower PDF pass until all HTML is read.
+export async function collectPaperByline(links: NonNullable<ReturnType<typeof paperLinks>>, authors: string[],
+  sources: Pick<PaperReading, 'html' | 'pdf' | 'bylineVersion'>,
+  load: { html?: () => Promise<string>; pdf?: () => Promise<PdfSignature | null> }) {
+  const errors: unknown[] = [];
+  // Revisit old negative parses once. A previously successful PDF is reusable.
+  if (sources.pdf && (sources.pdf.url !== 'https://arxiv.org/pdf/' + links.key ||
+    (!hasAffiliations(sources.pdf) && sources.bylineVersion !== bylineVersion))) delete sources.pdf;
+  if (sources.html) sources.html = reconcilePaperByline(sources.html, authors);
+  if (sources.html === undefined && !hasAffiliations(sources.pdf) && load.html) {
+    try {
+      sources.html = parsePaperHtml(await load.html(), authors);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('HTTP 404 ')) sources.html = null;
+      else errors.push(error);
+    }
+  }
+  const limited = errors.some(error => error instanceof SourceHttpError && error.status === 429);
+  const needsPdf = !limited && sources.pdf === undefined && !sources.html?.affiliations?.length
+    && mappedAuthors(sources.html).size < new Set(authors.map(authorNameKey)).size;
+  if (needsPdf && load.pdf) {
+    try {
+      const pdf = await load.pdf();
+      if (pdf && pdf.url !== 'https://arxiv.org/pdf/' + links.key) throw new Error('Unexpected paper PDF version');
+      sources.pdf = pdf;
+      if (hasAffiliations(sources.pdf)) errors.length = 0;
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  sources.bylineVersion = bylineVersion;
+  const signed = paperSignature(sources);
+  const affiliations = [...new Set([...signed.byline.flatMap(p => p.affiliations), ...signed.affiliations])];
+  const evidence: PaperByline = { ...signed, url: signed.url ?? links.html, affiliations };
+  return { evidence, errors, needsPdf: needsPdf && sources.pdf === undefined };
 }
 
 export function readPaperMetadata(db: DatabaseSync, eventId: string, revisionId: string) {
@@ -134,7 +202,8 @@ function bylineText(markup: string) {
     .trim();
 }
 
-const authorNameKey = (value: string) => arxivAuthorText(value).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+const authorNameKey = (value: string) => arxivAuthorText(value.replace(/\\(?:firstname|lastname|fnsep)\b/g, ' '))
+  .toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 
 function bylineEmailHashes(markups: string[]) {
   const addresses = new Set<string>();
@@ -150,65 +219,104 @@ function bylineEmailHashes(markups: string[]) {
 }
 
 function numberedSuperscripts(markup: string) {
-  return [...markup.matchAll(/<sup\b[^>]*>\s*(\d+(?:\s*,\s*\d+)*)\s*<\/sup>/gi)].map(match => ({
-    numbers: match[1].split(',').map(number => number.trim()), start: match.index, end: match.index + match[0].length,
-  }));
+  return [...markup.matchAll(/<sup\b[^>]*>([\s\S]*?)<\/sup>/gi)].flatMap(match => {
+    const text = plainText(match[1]);
+    return /^\d+(?:\s*,\s*\d+)*$/.test(text) ? [{
+      numbers: text.split(',').map(number => number.trim()), start: match.index, end: match.index + match[0].length,
+    }] : [];
+  });
 }
 
 function groupedByline(person: string, contacts: { content: string }[], authors: readonly string[], emailHashes: string[]): Byline[] {
   const markers = numberedSuperscripts(person);
   if (markers.length < 2 || bylineText(person.slice(markers.at(-1)!.end))) return [];
-  const affiliations = new Map<string, string>();
+  const affiliations = new Map<string, Set<string>>();
   for (const { content } of contacts) {
     const groups = numberedSuperscripts(content);
     groups.forEach((group, index) => {
       const affiliation = bylineText(content.slice(group.end, groups[index + 1]?.start));
-      if (/\p{L}/u.test(affiliation)) for (const number of group.numbers) affiliations.set(number, affiliation);
+      if (/\p{L}/u.test(affiliation)) for (const number of group.numbers) {
+        const values = affiliations.get(number) ?? new Set<string>();
+        affiliations.set(number, values.add(affiliation));
+      }
     });
   }
   const names = new Set(authors.map(authorNameKey));
   const byline = markers.map((marker, index) => ({
     name: bylineText(person.slice(markers[index - 1]?.end ?? 0, marker.start)).replace(/^[\s,;]+(?:and\s+)?/i, ''),
-    affiliations: marker.numbers.map(number => affiliations.get(number) ?? '').filter(Boolean),
+    affiliations: marker.numbers.flatMap(number => [...affiliations.get(number) ?? []]),
     ...(emailHashes.length ? { groupEmailHashes: emailHashes } : {}),
   }));
-  return byline.every(author => author.affiliations.length && author.name && (!names.size || names.has(authorNameKey(author.name))))
+  return markers.every(marker => marker.numbers.every(number => affiliations.get(number)?.size === 1))
+    && byline.every(author => author.affiliations.length && author.name && (!names.size || names.has(authorNameKey(author.name))))
     && new Set(byline.map(author => authorNameKey(author.name))).size === byline.length ? byline : [];
 }
 
-export function reconcilePaperByline(html: PaperHtml, authors: readonly string[]): PaperHtml {
-  // Some LaTeXML templates put project links, author notes and address-only
-  // lines in the same list as the institution.
-  const cleaned = html.byline.map(person => {
-    const affiliations = person.affiliations.map(value => value.replace(/\s*\((?:co-)?corresponding authors?\)$/i, '').trim())
-      .filter(value => value && !/https?:\/\/|^www\./i.test(value));
-    // Keep company names such as "NVIDIA, USA" even after a university.
-    return { ...person, affiliations: affiliations.filter((value, index) => !index ||
-      !/^[\p{L} .-]+,\s*[A-Z]{2},\s*USA$/u.test(value)) };
-  });
-  html = { ...html, byline: cleaned };
-  const names = [...new Set([...authors, ...html.byline.map(author => author.name)].map(authorNameKey).filter(Boolean))]
+function authorListMatcher(authors: readonly string[]) {
+  const names = [...new Set(authors.map(authorNameKey).filter(Boolean))]
     .sort((left, right) => right.length - left.length);
-  const isAuthorList = (value: string) => {
+  return (value: string) => {
     let remaining = authorNameKey(value);
     if (!remaining) return false;
     while (remaining) {
       const name = names.find(name => remaining === name || remaining.startsWith(name + ' '));
       if (!name) return false;
-      remaining = remaining.slice(name.length).trimStart();
+      remaining = remaining.slice(name.length).trimStart().replace(/^and\s+/, '');
     }
     return true;
   };
-  const affiliations = new Set(html.affiliations);
-  const byline = html.byline.filter(author => {
-    const institutions = author.affiliations.filter(name => !isAuthorList(name));
-    if (institutions.length === author.affiliations.length) return true;
-    // A misparsed author group cannot establish which author owns the remaining affiliation.
-    for (const institution of institutions) affiliations.add(institution);
-    return false;
+}
+
+function cleanInstitutions(values: string[]) {
+  return values.map(value => value.replace(/\s*\((?:co-)?corresponding authors?\)$/i, '').trim())
+    .filter(value => value && !/https?:\/\/|^www\.|@/i.test(value) && !isAuthorNote(value));
+}
+
+// Some templates split a name across creators, or spell one token differently
+// between the metadata and a long byline. This can corroborate the document,
+// never the identity or affiliations of the person whose name differs.
+function corroboratedRoster(byline: Byline[], authors: readonly string[]) {
+  const signed = authorNameKey(byline.map(person => person.name).join(' '));
+  const expected = authorNameKey(authors.join(' '));
+  if (!expected || !signed) return false;
+  if (signed === expected) return true;
+  if (new Set(authors.map(authorNameKey)).size < 4) return false;
+  const words = expected.split(' ');
+  const printed = signed.split(' ');
+  return printed.length === words.length && printed.filter((word, i) => word !== words[i]).length === 1;
+}
+
+const addressOnly = /^[\p{L} .-]+,\s*[A-Z]{2},\s*USA$/u;
+
+// Apply the same exclusions to legacy summaries when they supply the displayed institutions.
+export function paperInstitutions(values: string[], authors: readonly string[]) {
+  const isAuthorList = authorListMatcher(authors);
+  return cleanInstitutions(values).filter(name => !isAuthorList(name));
+}
+
+export function reconcilePaperByline(html: PaperHtml, authors: readonly string[]): PaperHtml {
+  const names = new Set(authors.map(openAlexBylineName).filter(Boolean));
+  const isAuthorList = authorListMatcher(authors.length ? authors : html.byline.map(p => p.name));
+  const affiliations = new Set(cleanInstitutions(html.affiliations ?? []).filter(name => !isAuthorList(name)));
+  let corroborated: boolean | undefined;
+  const byline = html.byline.flatMap(person => {
+    const values = cleanInstitutions(person.affiliations);
+    const group = names.size > 0 && !names.has(openAlexBylineName(person.name));
+    if (group && !isAuthorList(person.name)) {
+      corroborated ??= corroboratedRoster(html.byline, authors);
+      if (!corroborated) return [];
+    }
+    const institutions = values.filter((value, index) => !isAuthorList(value) &&
+      ((!group && !index) || !addressOnly.test(value)));
+    // A group or a second row of authors in the affiliation field provides
+    // paper-level evidence only. Never attribute its ORCID or email to one person.
+    if (group || values.some(isAuthorList)) {
+      for (const institution of institutions) affiliations.add(institution);
+      return [];
+    }
+    return [{ ...person, affiliations: institutions }];
   });
-  if (byline.length === html.byline.length) return html;
-  return { ...html, byline, ...(affiliations.size ? { affiliations: [...affiliations] } : {}) };
+  return { ...html, byline, ...(html.affiliations || affiliations.size ? { affiliations: [...affiliations] } : {}) };
 }
 
 export function parsePaperHtml(html: string, authors: readonly string[] = []): PaperHtml {
@@ -290,9 +398,11 @@ function takeJobs(db: DatabaseSync, issue?: string) {
       ${readingTargets}
         AND r.event_id GLOB 'arxiv:[0-9][0-9][0-9][0-9].[0-9][0-9][0-9][0-9]*'
         AND (p.revision_id IS NULL OR p.retry_after_utc <= $now
-          OR (p.retry_after_utc IS NULL AND json_type(p.evidence_json, '$.verification') IS NULL))
+          OR (p.retry_after_utc IS NULL AND (json_type(p.evidence_json, '$.verification') IS NULL
+            OR (json_array_length(p.evidence_json, '$.pdf.affiliations') = 0
+              AND coalesce(json_extract(p.evidence_json, '$.bylineVersion'), 0) < $bylineVersion))))
       ORDER BY r.rowid DESC
-    `).iterate({ $now: now.toISOString(), $cutoff: cutoff });
+    `).iterate({ $now: now.toISOString(), $cutoff: cutoff, $bylineVersion: bylineVersion });
     const ready = [];
     for (const row of candidates) {
       const eventId = String(row.event_id);
@@ -323,31 +433,18 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
     return { title: paper.title, abstract: paper.abstract, authors: paper.authors,
       firstDate: paper.history.find(item => item.version === 'v1')?.submittedAt.slice(0, 10) };
   };
-  const fullText = async () => {
-    if (cached.html !== undefined) return cached.html;
-    if (hasAffiliations(cached.pdf)) return undefined;
-    try {
-      return parsePaperHtml(await readHtml(links.html));
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith('HTTP 404 ')) return null;
-      throw error;
-    }
-  };
-  const [meta, html] = await Promise.allSettled([metadata(), fullText()]);
-  if (meta.status === 'fulfilled') cached.metadata = meta.value;
-  if (html.status === 'fulfilled') {
-    cached.html = html.value && reconcilePaperByline(html.value, cached.metadata?.authors ?? stored?.authors ?? []);
+  const errors: unknown[] = [];
+  try { cached.metadata = await metadata(); }
+  catch (error) { errors.push(error); }
+  const paper = cached.metadata;
+  if (!errors.some(error => error instanceof SourceHttpError && error.status === 429)) {
+    const result = await collectPaperByline(links, paper?.authors ?? stored?.authors ?? [], cached, {
+      html: () => readHtml(links.html),
+      pdf: paper && (() => readPaperPdf(links.key, paper, lines => proposePdfAffiliations(db, lines))),
+    });
+    if (paper && result.evidence.authorLine) paper.authors = printedAuthorNames(paper.authors, result.evidence.authorLine) ?? paper.authors;
+    errors.push(...result.errors);
   }
-  const failures = [meta, html].flatMap(result => result.status === 'rejected' ? [result.reason] : []);
-  if (cached.metadata?.authors.length && !hasAffiliations(cached.html) && cached.pdf === undefined &&
-    !failures.some(error => error instanceof SourceHttpError && error.status === 429)) {
-    try {
-      cached.pdf = await readPaperPdf(links.key, cached.metadata, lines => proposePdfAffiliations(db, lines));
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  const errors = failures.filter(error => !(html.status === 'rejected' && error === html.reason && hasAffiliations(cached.pdf)));
   const hour = 60 * 60_000;
   let rateLimitMs = 0;
   let failed = false;

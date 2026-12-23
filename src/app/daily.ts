@@ -1,4 +1,5 @@
 import { paperTopic } from './paper-topic.js';
+import { printedAuthorNames } from '../collectors/paper-pdf.js';
 import assert from 'node:assert/strict';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -313,6 +314,12 @@ export function reviewDaily(value: unknown, limit: number | null, scope?: string
       .map(([source, rows]) => [source, editorialIndex(rows, limit ?? rows.length, source === 'github-pr' || source === 'gitcode-pr' || source === 'x')])) };
 }
 
+export function allowedPaperTopic(policy: ReturnType<typeof loadPaperInterests>, id: string) {
+  return !policy.enabled || policy.topicRoots.some(root => id === root || id.startsWith(root + '/'));
+}
+
+export const outsidePaperTopics = 'Paper topic is outside configured interest roots';
+
 export function prepareDailyPublication(db: DatabaseSync, value: unknown, decisions: unknown) {
   return publicationEntries(db, readManifest(value), decisions).entries;
 }
@@ -397,7 +404,7 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
         assert(catalog.some(d => d.id === entry.topicId && d.rules.some(r => match.topics.includes(r.id))),
           '跨方向发布需要明确的论文复核方向');
       }
-      assert(!paperInterests.enabled || paperInterests.topicRoots.some(root => entry.topicId === root || entry.topicId.startsWith(root + '/')), 'Paper topic is outside configured interest roots');
+      assert(allowedPaperTopic(paperInterests, entry.topicId), outsidePaperTopics);
     }
     const revisionKey = primary.source === 'arxiv' ? primary.revisionKey : '1';
     const matched = [primary, ...references].flatMap(record => {
@@ -446,7 +453,13 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
           prefix + '需要中文贡献说明');
         assert(Array.isArray(summary.results) && summary.results.length
           && summary.results.every(row => chinese(row?.result) && chinese(row?.conditions)), prefix + '需要结果及适用条件');
-        summary.background = { ...background, authors: primary.payload.authors };
+        // Ignore free-form model names. Recheck the signed row retained by
+        // the collector against the original ordered names and PDF version.
+        const pdf = summary.pdfByline as { url?: unknown; authorLine?: unknown } | undefined;
+        const printed = pdf?.url === 'https://arxiv.org/pdf/' + primary.externalId + primary.revisionKey
+          ? printedAuthorNames(primary.payload.authors, pdf.authorLine) : undefined;
+        if (!printed) delete summary.pdfByline;
+        summary.background = { ...background, authors: printed ?? primary.payload.authors };
         summary.abstractTranslation = { originalHash: hash(original), text: translation.trim() };
       }
       validatePaper(primary, summary.researchLinks, assessment.schemaVersion === 2);
@@ -454,7 +467,7 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
     if (typeof summary.authorBackground === 'string') summary.background = { ...(summary.background as object), notes: summary.authorBackground };
     const topicId = primary.source === 'arxiv'
       ? paperTopic(entry.topicId, primary.payload.title, primary.payload.abstract, new Set(catalog
-        .filter(d => !paperInterests.enabled || paperInterests.topicRoots.some(root => d.id === root || d.id.startsWith(root + '/')))
+        .filter(d => allowedPaperTopic(paperInterests, d.id))
         .map(d => d.id)))
       : entry.topicId;
     return { eventId, eventKind: entry.eventKind, revisionKey, topicId, title,

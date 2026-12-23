@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { seedDatabase } from '../src/app/config.js';
+import { bylineIndex } from '../src/app/byline-index.js';
 import { createDailyManifest, prepareDailyPublication, publishDaily } from '../src/app/daily.js';
 import { assessDailyWithLlm, llmSettings } from '../src/app/llm-assessment.js';
 import { createPaperEvidenceValidator } from '../src/app/paper-evidence.js';
+import { reviewedPaper } from '../src/app/paper-decisions.js';
+import { loadPaperInterests } from '../src/app/paper-interests.js';
 import type { SourceRecord } from '../src/app/publication.js';
 import { issueWindow } from '../src/core/time.js';
 import { openDatabase } from '../src/db/connection.js';
@@ -34,6 +37,114 @@ function example(records: SourceRecord[], links: { label: string; url: string }[
 
 const own = { label: 'Alloy v1 · 论文原文', url: 'https://arxiv.org/html/2612.16421v1#S1' };
 const background = { label: 'Canonical Parallel Form v2 · 作者背景', url: earlier.url };
+
+test('publication and the reading index preserve a matching printed roster without changing source metadata', () => {
+  for (const version of ['v1', 'v2']) {
+    const db = openDatabase(':memory:');
+    try {
+      seedDatabase(db);
+      const original = ['Omar', 'Yunzhao'];
+      const record = paper('2612.12345', 'v1', original);
+      const { manifest, entry, assessment } = example([record], [{ label: '本篇题录', url: record.url }]);
+      Object.assign(entry.summary, { pdfByline: { url: 'https://arxiv.org/pdf/2612.12345' + version,
+        authorLine: 'Omar Basit 1 Yunzhao Liu 1' } });
+      publishDaily(db, manifest, assessment);
+      const expected = version === 'v1' ? ['Omar Basit', 'Yunzhao Liu'] : original;
+      assert.deepEqual([...bylineIndex(db).credits.values()][0].authors, expected);
+      assert.deepEqual(record.payload.authors, ['Omar', 'Yunzhao']);
+    } finally { db.close(); }
+  }
+});
+
+test('daily assessment keeps paper-level evidence independent of personal affiliations and model guesses', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  const url = current.url.replace('/abs/', '/html/');
+  t.mock.method(globalThis, 'fetch', async (source: string) => {
+    assert.equal(source, url);
+    return new Response('<article class="ltx_document"><span class="ltx_creator">'
+      + '<span class="ltx_personname">First Author and Last Author</span>'
+      + '<span class="ltx_role_affiliation">University A</span><span class="ltx_role_affiliation">Lab B</span>'
+      + '<span class="ltx_role_email">team@example.test</span></span></article>');
+  });
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, assessment, entry } = example([current], [{ label: '本文署名', url }]);
+  entry.summary.background.affiliations = ['Invented Lab'];
+  entry.summary.authorBackground = '原文列出了两家机构，未注明作者与机构的对应关系。';
+  const result = await assessDailyWithLlm(db, manifest, options, async (_, init) => {
+    const data = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    assert.deepEqual(data.candidates[0].paperByline, { url, affiliations: ['University A', 'Lab B'], byline: [] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(assessment) } }] });
+  });
+  assert.deepEqual(result.assessment.entries[0].summary.background, { authors: team, affiliations: ['University A', 'Lab B'] });
+});
+
+test('unavailable affiliations add a specific disclosure without losing supported author history or retrying the model', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429 }));
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, assessment, entry } = example([current], [{ label: '本篇题录', url: current.url }]);
+  entry.summary.authorBackground = '第一作者为 First Author。';
+  let calls = 0;
+  const result = await assessDailyWithLlm(db, manifest, options, async () => {
+    calls++;
+    return Response.json({ choices: [{ message: { content: JSON.stringify(assessment) } }] });
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.assessment.entries[0].summary.authorBackground, '第一作者为 First Author。 署名机构待核实。');
+});
+
+test('award matching uses the complete byline even when the editorial preview stops at 20 authors', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  const authors = [...Array.from({ length: 20 }, (_, i) => 'Example Author ' + i), 'Zhe Zhou'];
+  const record = paper('2612.16421', 'v1', authors);
+  record.payload.history = [{ version: 'v1', submittedAt: window.from }];
+  t.mock.method(globalThis, 'fetch', async (source: string | URL) => {
+    if (String(source).includes('openalex.org')) return new Response('', { status: 429 });
+    return new Response('<article class="ltx_document">' + authors.map(name =>
+      '<span class="ltx_creator"><span class="ltx_personname">' + name + '</span>'
+      + '<span class="ltx_role_affiliation">Peking University</span>'
+      + (name === 'Zhe Zhou' ? '<span class="ltx_role_email">zhouzhe956@pku.edu.cn</span>' : '') + '</span>'
+    ).join('') + '</article>');
+  });
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, entry, assessment } = example([record], [{ label: '本篇题录', url: record.url }]);
+  entry.summary.authorBackground = '论文署名北京大学。';
+  const result = await assessDailyWithLlm(db, manifest, options, async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(assessment) } }] }));
+  const summary = result.assessment.entries[0].summary;
+  assert.deepEqual(summary.background.authors, authors);
+  assert.deepEqual(summary.authorAwards?.map(award => award.name), ['Zhe Zhou']);
+});
+
+test('the editor sees publication topic restrictions and can decline an out-of-scope paper without forcing a label', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429 }));
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, entry } = example([current], [{ label: '本篇题录', url: current.url }]);
+  let calls = 0;
+  const result = await assessDailyWithLlm(db, manifest, options, async (_, init) => {
+    const data = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    calls++;
+    assert(data.paperTopicIds.includes('compiler/mlir'));
+    assert(!data.paperTopicIds.includes('hardware'));
+    if (data.repair) assert(!data.topics.some((topic: {id: string}) => topic.id === 'hardware'));
+    const draft = data.repair ? { entries: [], paperExclusions: [{ alias: entry.primary, reason: '只讨论存储硬件。' }] }
+      : { entries: [{ ...entry, topicId: 'hardware' }] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] });
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.assessment.entries, []);
+  assert('paperExclusions' in result.assessment);
+  assert.deepEqual(result.assessment.paperExclusions, [{ alias: entry.primary, reason: '只讨论存储硬件。' }]);
+});
 
 test('legacy imports allow unversioned primary URLs but not swapped paper numbers or revisions', () => {
   const validate = createPaperEvidenceValidator([current, earlier]);
@@ -100,4 +211,31 @@ test('the model cannot borrow a batch neighbour’s byline or invent affiliation
     assert.match(summary.authorBackground, /暂未核实/);
     assert.deepEqual(summary.researchLinks, entry.summary.researchLinks);
   } finally { db.close(); }
+});
+
+test('a persistent byline mismatch leaves that paper retryable without suppressing a valid neighbour', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429 }));
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, entry: wrong } = example([current, earlier], [{ label: '署名依据', url: earlier.url }]);
+  const { entry: valid } = example([earlier, current], [{ label: '本篇题录', url: earlier.url }]);
+  let calls = 0;
+  const { assessment } = await assessDailyWithLlm(db, manifest, options, async (_, init) => {
+    const data = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    if (calls++) {
+      assert.equal(data.repair.primary, wrong.primary);
+      assert.deepEqual(data.candidates.map((c: { url: string }) => c.url), [current.url]);
+    }
+    const draft = { entries: data.repair ? [wrong] : [wrong, valid],
+      paperExclusions: [{ alias: wrong.primary, reason: '模型返回了冲突的排除理由' }] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] });
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(assessment.entries.map(item => item.primary), [valid.primary]);
+  assert.equal(publishDaily(db, manifest, assessment).created, 1);
+  const reviewed = reviewedPaper(db, loadPaperInterests(db), window.issue);
+  assert.equal(reviewed(current.externalId, current.revisionKey), false);
+  assert.equal(reviewed(earlier.externalId, earlier.revisionKey), true);
 });

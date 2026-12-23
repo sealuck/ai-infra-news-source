@@ -31,3 +31,4 @@ auth.json
 *.log
 *.model-settings.json
 *.model-settings.json.*.tmp
+*.json.progress/

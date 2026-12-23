@@ -2,7 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hash } from '../core/json.js';
 import { folded } from '../core/search.js';
 import { institutionDisplayNames, storedPaperAuthorEvidence, verifiedPaperAuthorId } from './paper-credits.js';
-import { paperSignature, parsePaperReading } from './paper-reading.js';
+import { paperInstitutions, paperSignature, parsePaperReading } from './paper-reading.js';
+import { printedAuthorNames } from '../collectors/paper-pdf.js';
 
 type Role = 'author' | 'organization';
 type Signature = { name: string; role: Role; revision?: string; target?: string; orcid?: string; alex?: string };
@@ -121,7 +122,7 @@ function build(db: DatabaseSync) {
     items.push(target);
     links.set(revision, items);
   }
-  const papers = db.prepare(`SELECT r.id, r.event_id, r.summary_json, i.state, a.snapshot_json, edit.data_json,
+  const papers = db.prepare(`SELECT r.id, r.event_id, r.revision_key, r.summary_json, i.state, a.snapshot_json, edit.data_json,
       p.evidence_json, json_extract(s.payload_json, '$.authors') AS authors,
       json_extract(s.payload_json, '$.history[0].submittedAt') AS submitted
     FROM event_revision r JOIN event e ON e.id = r.event_id JOIN review_item i ON i.revision_id = r.id
@@ -148,7 +149,10 @@ function build(db: DatabaseSync) {
       const author = a as { name?: string; targetId?: string };
       return author.name ?? targets.get(author.targetId ?? '')?.name;
     }) : [];
-    const signed = metadata?.length ? metadata : names(row.authors ? JSON.parse(String(row.authors)) : []);
+    const roster = metadata?.length ? metadata : names(row.authors ? JSON.parse(String(row.authors)) : []);
+    const pdf = summary.pdfByline;
+    const signed = pdf?.url === 'https://arxiv.org/pdf/' + String(row.event_id).slice(6) + row.revision_key
+      ? printedAuthorNames(roster, pdf.authorLine) ?? roster : roster;
     const primary = signed?.length ? signed : reported.length ? reported : byline.length ? byline.map(p => p.name) : fallback('author');
     const raw = [...byline.flatMap(p => p.affiliations), ...affiliations];
     const reportedOrgs = names([...names(background.affiliations), background.organization]);
@@ -156,8 +160,9 @@ function build(db: DatabaseSync) {
     const date = reading?.metadata?.firstDate ?? evidence[0]?.date
       ?? (typeof row.submitted === 'string' ? row.submitted.slice(0, 10) : undefined);
     const unindexed = date && signed.length ? { date, authors: signed, byline } : undefined;
+    const legacy = reportedOrgs.length ? reportedOrgs : fallback('organization');
     const item = { evidence, unindexed, authors: names(edit?.author ?? primary), affiliations: names(edit?.organization ??
-      (raw.length ? raw : reportedOrgs.length ? reportedOrgs : fallback('organization'))) };
+      (raw.length ? raw : paperInstitutions(legacy, primary))) };
     credits.set(revision, item);
     const identities = evidence.flatMap(e => e.identities);
     for (const name of item.authors) {

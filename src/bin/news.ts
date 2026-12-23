@@ -277,7 +277,8 @@ async function main() {
       }
       case 'assess-daily': {
         const output = resolve(required('output'));
-        const { assessment, eligible, sent, detailed } = await assessDailyWithLlm(db, readJson(resolve(required('file'))));
+        const { assessment, eligible, sent, detailed } = await assessDailyWithLlm(db, readJson(resolve(required('file'))),
+          undefined, undefined, output + '.progress');
         writeJsonFile(output, assessment);
         result = { output, eligible, sent, detailed, selected: assessment.entries.length };
         break;
