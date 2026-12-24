@@ -70,6 +70,79 @@ test('paper index links require exact project, implementation evidence and revie
     if(n) assert.equal(result.evidence[0].url,url);
   }
 });
+test('a late delivery supplements a published issue once in the same slot and survives failed review', async t => {
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  const directory=mkdtempDisposableSync(join(tmpdir(),'late-'));
+  t.after(()=>directory.remove());
+  const issue='2026-12-18', window=issueWindow(issue);
+  const sources={repositories:[],feeds:[configuredSources(db).feeds[0]],accounts:[],paperAuthors:[],categories:[],mirrors:[]};
+  async function create(id:string) {
+    return createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
+      '</pubDate><title>GPU compiler '+id+'</title><link>https://blog.example.org/'+id+'</link></item></rss>'));
+  }
+  const first=await create('first');
+  let reviews=0,sync=0;
+  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T17:48:00+08:00'),{pages:{owner:'example',from:issue}},{
+    async collect(_,file){writeJsonFile(file,first);},async enrich(){},async sync(){sync++;},
+    async assess(value) {
+      if (++reviews===2) throw Error('offline');
+      if (reviews===3) await deliver('excluded');
+      const m=readManifest(value);
+      assert.equal(m.collection.records.length,1);
+      return {schemaVersion:2,manifestHash:m.manifestHash,entries:reviews===4?[]:[{
+        primary:m.collection.records[0].alias,eventKind:'technical_update',topicId:'compiler',
+        title:'编译器新增 GPU 支持',reasonToRead:'新增编译路径',summary:{digest:'新增 GPU 编译路径。'}}]};
+    },
+  });
+  const deliver=async (id:string)=>{
+    const [item]=(await create(id)).collection.records;
+    db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)').run(item.alias,issue,JSON.stringify(item.record));
+  };
+  await tick();
+  const original=getReport(db,issue).items[0].revision_id;
+  await deliver('second');
+  await assert.rejects(tick(),/offline/);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,1);
+  await tick();
+  assert.equal(getReport(db,issue).items.length,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,1);
+  await tick();
+  await tick();
+  const items=getReport(db,issue).items;
+  assert(items.some(i=>i.revision_id===original));
+  assert.deepEqual([items.length,reviews,sync],[2,4,2]);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
+});
+
+test('an empty issue receives its first story after the last daily check without another collection',async t=>{
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  const directory=mkdtempDisposableSync(join(tmpdir(),'late-empty-'));
+  t.after(()=>directory.remove());
+  const issue='2026-12-18',window=issueWindow(issue);
+  const sources={repositories:[],feeds:[configuredSources(db).feeds[0]],accounts:[],paperAuthors:[],categories:[],mirrors:[]};
+  const first=createDailyManifest(window,await scanDaily({...sources,feeds:[]},window,1));
+  const [late]=createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
+    '</pubDate><title>GPU compiler</title><link>https://blog.example.org/late</link></item></rss>')).collection.records;
+  let collected=0,reviews=0;
+  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T18:03:00+08:00'),{},{
+    async collect(_,file){collected++;writeJsonFile(file,first);},async enrich(){},async sync(){},
+    async assess(value){
+      reviews++;
+      const m=readManifest(value);
+      return {schemaVersion:2,manifestHash:m.manifestHash,entries:m.recoveryOf?[{
+        primary:late.alias,eventKind:'technical_update',topicId:'compiler',title:'编译器新增 GPU 支持',
+        reasonToRead:'新增编译路径',summary:{digest:'新增 GPU 编译路径。'}}]:[]};
+    }
+  });
+  assert.equal(await tick(),'no-edition');
+  db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)').run(late.alias,issue,JSON.stringify(late.record));
+  assert.equal(await tick(),'local');
+  assert.equal(await tick(),'local');
+  assert.deepEqual([collected,reviews,getReport(db,issue).items.length],[1,2,1]);
+});
+
 test('empty daily edition recovers once without a second collection, retries publication independently and handles archive jobs',async t=>{
   const db=openDatabase(':memory:');
   t.after(()=>db.close());

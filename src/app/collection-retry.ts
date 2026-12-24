@@ -53,6 +53,8 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     const alias = recordId(record);
     const fresh = seen.run(issue, alias).changes;
     if (!job || (!fresh && !state.replies?.length) || linked.get(alias)) continue;
+    // The reply is a search seed. A failed final lookup did not recover it.
+    if (job.source === 'x-reply-context' && batch.coverage.some(c => c.source === job.source && c.status !== 'complete')) continue;
     if (state.pending.some(t => t.source === 'x-reply-context' && replySeeds([record], t.scope).length)) continue;
     found.run(alias, issue, JSON.stringify(record));
   }
@@ -98,6 +100,7 @@ function select(job: Job, current: Sources, state: Recovery, checkpoint: Checkpo
       input.mirrors = current.mirrors;
       break;
     case 'x-reply-context':
+      state.replyAttempts = job.attempts + 1;
       state.replies = checkpoint.seeds?.filter(r => includes(current.accounts, r.scope));
       if (!state.replies?.length) return;
       break;
@@ -136,7 +139,7 @@ export function retryNotice(db: DatabaseSync) {
   const labels = rows.map(row => (names[String(row.source)] ?? row.source) + ' ' + row.n + ' 项').join('、');
   const due = Math.min(...rows.map(row => Number(row.at_ms)));
   const when = due <= Date.now() ? '即将' : '预计北京时间 ' + new Date(due + 8 * 3600_000).toISOString().slice(5,16).replace('T',' ') + ' ';
-  return labels + '未采全，' + when + '自动重试。补回的内容将在后续日报中筛选。';
+  return labels + '未采全，' + when + '自动重试。补回后优先在当期评审，跨日后转入下一期。';
 }
 
 export function finishCollection(db: DatabaseSync, issue: string, current: Sources, batch: Batch, state: Recovery, includeSupplements = true) {

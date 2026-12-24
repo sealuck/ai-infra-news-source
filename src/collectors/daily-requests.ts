@@ -22,6 +22,7 @@ export interface Recovery {
   pages?: Record<string, string>;
   seeds?: SourceRecord[];
   replies?: SourceRecord[];
+  replyAttempts?: number;
   onlyGitcodePR?: boolean;
   signal?: AbortSignal;
 }
@@ -42,7 +43,13 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
     const index = pending.findIndex(x => x.source === source && x.scope === scope);
     if (complete(result)) {
       if (index >= 0) pending.splice(index, 1);
-    } else if (unit.failures.size) {
+    } else if (source === 'x-reply-context' && (recovery.replyAttempts ?? 0) < 3) {
+      // A freshly posted status can temporarily return 404. Retry only
+      // this parent, without caching a tombstone or delaying other sources.
+      const due = Math.max(Date.now() + 5 * 60_000 * 2 ** (recovery.replyAttempts ?? 0), ...unit.failures.values());
+      if (index >= 0) pending.splice(index, 1);
+      pending.push({ source, scope, due, pages: {} });
+    } else if (unit.failures.size && source !== 'x-reply-context') {
       const due = Math.min(...unit.failures.values());
       const previous = index < 0 ? undefined : pending.splice(index, 1)[0];
       pending.push({ source, scope, due, pages: { ...recovery.pages, ...previous?.pages, ...unit.pages } });

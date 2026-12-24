@@ -9,6 +9,7 @@ import { hash, parseJson } from '../core/json.js';
 import { paperMetadata } from '../core/paper.js';
 import { issueWindow } from '../core/time.js';
 import { transaction } from '../db/connection.js';
+import { compactInstitutions, paperProfile } from './paper-profile.js';
 import { mergeVerifiedPaperCredits, paperAuthorNotes, storedPaperAuthorEvidence, verifiedPaperAwards, verifiedPaperCredits, type PaperAuthorEvidence, type SignedPaperAuthor } from './paper-credits.js';
 
 type Byline = SignedPaperAuthor & { affiliations: string[] };
@@ -63,8 +64,17 @@ function mappedAuthors(source?: Pick<PaperHtml, 'byline'> | null) {
   return new Set(source?.byline.filter(p => p.affiliations.length).map(p => authorNameKey(p.name)));
 }
 
+function flattened(html?: PaperHtml | null) {
+  const values = [...html?.affiliations ?? [], ...html?.byline.flatMap(p=>p.affiliations) ?? []];
+  return values.filter(text => (text.match(/\b(?:university|college|institute|laboratory|lab|research|innovation)\b/gi) ?? []).length >= 3
+    || /\bUniversity\s+[A-Z][a-z]+\s+University\b/.test(text));
+}
+
 function preferPdf(html: PaperHtml | null | undefined, pdf: PdfSignature) {
   if (!hasAffiliations(html)) return true;
+  const combined = authorNameKey(pdf.affiliations.join(' '));
+  if (pdf.affiliations.length>1 && flattened(html).some(value=>authorNameKey(value)===combined)
+    && (html?.affiliations ?? []).every(s=>authorNameKey(s)===combined || pdf.affiliations.includes(s))) return true;
   if (!html || html.affiliations?.length) return false;
   const original = mappedAuthors(html);
   const updated = mappedAuthors(pdf);
@@ -94,14 +104,18 @@ export function paperSignature(reading?: PaperReading): {
     const same = html?.byline.filter(p => authorNameKey(p.name) === authorNameKey(person.name));
     return same?.length === 1 ? { ...same[0], ...person } : person;
   });
+  const combined = pdf.affiliations.length > 1 ? authorNameKey(pdf.affiliations.join(' ')) : undefined;
   for (const person of html?.byline ?? []) {
-    if (!pdf.byline.some(p => authorNameKey(p.name) === authorNameKey(person.name))) byline.push(person);
+    // A flattened institution list is paper-level evidence only. Preserve
+    // any other signed affiliations and identifiers for this author.
+    if (!pdf.byline.some(p => authorNameKey(p.name) === authorNameKey(person.name)))
+      byline.push({...person, affiliations:person.affiliations.filter(s=>authorNameKey(s)!==combined)});
   }
   return { byline, affiliations: pdf.affiliations, url: pdf.url };
 }
 
-export type PaperByline = { url: string; byline: Byline[]; affiliations: string[]; authorLine?: string };
-export const bylineVersion = 2;
+export type PaperByline = { url: string; byline: Byline[]; affiliations: string[]; authorLine?: string; method?: PdfSignature['method']; corresponding?: string };
+export const bylineVersion = 3;
 
 // Editorial review, manual imports and the background worker share the same
 // evidence rules. Callers may defer the slower PDF pass until all HTML is read.
@@ -122,8 +136,8 @@ export async function collectPaperByline(links: NonNullable<ReturnType<typeof pa
     }
   }
   const limited = errors.some(error => error instanceof SourceHttpError && error.status === 429);
-  const needsPdf = !limited && sources.pdf === undefined && !sources.html?.affiliations?.length
-    && mappedAuthors(sources.html).size < new Set(authors.map(authorNameKey)).size;
+  const needsPdf = !limited && sources.pdf === undefined && (flattened(sources.html).length>0 ||
+    (!sources.html?.affiliations?.length && mappedAuthors(sources.html).size < new Set(authors.map(authorNameKey)).size));
   if (needsPdf && load.pdf) {
     try {
       const pdf = await load.pdf();
@@ -137,7 +151,8 @@ export async function collectPaperByline(links: NonNullable<ReturnType<typeof pa
   sources.bylineVersion = bylineVersion;
   const signed = paperSignature(sources);
   const affiliations = [...new Set([...signed.byline.flatMap(p => p.affiliations), ...signed.affiliations])];
-  const evidence: PaperByline = { ...signed, url: signed.url ?? links.html, affiliations };
+  const evidence: PaperByline = { ...signed, url: signed.url ?? links.html, affiliations,
+    ...(signed.url && sources.pdf && { method: sources.pdf.method, corresponding: sources.pdf.corresponding }) };
   return { evidence, errors, needsPdf: needsPdf && sources.pdf === undefined };
 }
 
@@ -269,7 +284,7 @@ function authorListMatcher(authors: readonly string[]) {
 
 function cleanInstitutions(values: string[]) {
   return values.map(value => value.replace(/\s*\((?:co-)?corresponding authors?\)$/i, '').trim())
-    .filter(value => value && !/https?:\/\/|^www\.|@/i.test(value) && !isAuthorNote(value));
+    .filter(value => value && !/https?:\/\/|^www\.|@|^orcid\b|^\d{4}-\d{4}-\d{4}-[\dX]{4}/i.test(value) && !isAuthorNote(value));
 }
 
 // Some templates split a name across creators, or spell one token differently
@@ -291,7 +306,7 @@ const addressOnly = /^[\p{L} .-]+,\s*[A-Z]{2},\s*USA$/u;
 // Apply the same exclusions to legacy summaries when they supply the displayed institutions.
 export function paperInstitutions(values: string[], authors: readonly string[]) {
   const isAuthorList = authorListMatcher(authors);
-  return cleanInstitutions(values).filter(name => !isAuthorList(name));
+  return compactInstitutions(cleanInstitutions(values).filter(name => !isAuthorList(name)));
 }
 
 export function reconcilePaperByline(html: PaperHtml, authors: readonly string[]): PaperHtml {
@@ -480,7 +495,20 @@ async function enrichPaper(db: DatabaseSync, { revisionId, eventId, links, cache
   const retryAfter = Math.max(rateLimitMs, failed ? hour : retryCreditsAfter);
   const retry = retryAfter ? new Date(Date.now() + retryAfter).toISOString() : null;
   const update = db.prepare('UPDATE paper_reading SET evidence_json = ?, retry_after_utc = ?, last_error = ? WHERE revision_id = ? AND retry_after_utc = ?');
-  update.run(JSON.stringify(cached), retry, errors.join('\n') || null, revisionId, claimedUntil);
+  transaction(db,()=>{
+    if (!update.run(JSON.stringify(cached),retry,errors.join('\n') || null,revisionId,claimedUntil).changes) return;
+    // A successful background lookup must also replace the pending text
+    // on the card. Never rewrite curated editions or user overrides.
+    const original = db.prepare('SELECT summary_json FROM event_revision WHERE id=?').get(revisionId);
+    const summary = original && JSON.parse(String(original.summary_json));
+    if (summary?.profileVersion!==1 || summary.background?.affiliations?.length) return;
+    const signature=paperSignature(cached);
+    if (!hasAffiliations(signature)) return;
+    const signed={...signature,url:signature.url ?? links.html,
+      affiliations:[...new Set([...signature.affiliations,...signature.byline.flatMap(p=>p.affiliations)])],
+      corresponding:signature.url ? cached.pdf?.corresponding : undefined};
+    refreshPaperProfile(db,eventId,links.key.slice(eventId.slice(6).length),signed);
+  });
   return { eventId, revisionId, available: Boolean(cached.metadata || cached.html), retry: Boolean(retry),
     verification: cached.verification, ...(rateLimitMs && { rateLimitMs }) };
 }
@@ -507,6 +535,72 @@ function verificationFor(eventId: string, cached: PaperReading, firstDate: strin
     awards: awardCount ? 'verified' : identities === 'verified' ? 'unmatched'
       : cached.authorEvidencePending || !cached.metadata || (cached.html === undefined && !cached.pdf) ? 'pending' : identities === 'partial' ? 'partial' : 'unavailable',
   };
+}
+
+// Preserve verified signatures from the editorial pass in the worker's
+// versioned store. Never borrow a signature from another version or paper.
+export function savePaperSignature(db: DatabaseSync, eventId: string, version: string, signed: PaperByline,
+  catalog: ReturnType<typeof verifiedPaperAwards>) {
+  const links = paperLinks(eventId,version);
+  assert(links && (signed.url === links.html || signed.url === 'https://arxiv.org/pdf/' + links.key), '署名版本不匹配');
+  const row = db.prepare('SELECT id,summary_json FROM event_revision WHERE event_id=? AND revision_key=?').get(eventId,version);
+  assert(row);
+  const revision = String(row.id);
+  const meta = paperMetadata(db,eventId,revision);
+  assert(meta?.authors.length);
+  const summary = JSON.parse(String(row.summary_json));
+  const roster = printedAuthorNames(meta.authors,signed.authorLine) ?? meta.authors;
+  const existing = readPaperReading(db,revision)?.evidence ?? {};
+  const byline = signed.byline.filter(person=>roster.some(name=>openAlexBylineName(name)===openAlexBylineName(person.name)));
+  const affiliations = paperInstitutions(signed.affiliations,roster);
+  if (!affiliations.length) return;
+  const cached: PaperReading = { ...existing, bylineVersion, metadata: { title: meta.title, abstract: meta.abstract,
+    authors: roster, firstDate: meta.date ?? undefined } };
+  if (signed.url === links.html) {
+    const unassigned = affiliations.filter(s=>!byline.some(person=>person.affiliations.includes(s)));
+    cached.html = { byline, sections:existing.html?.sections ?? [], ...(unassigned.length && {affiliations:unassigned}) };
+  } else {
+    cached.pdf = { url:signed.url, method:signed.method ?? 'cached', affiliations,byline,corresponding:signed.corresponding,
+      ...(signed.authorLine && {authorLine:signed.authorLine}) };
+  }
+  const evidence = storedPaperAuthorEvidence(summary.authorEvidence);
+  const verification=verificationFor(eventId,cached,meta.date??undefined,evidence,summary.authorAwards,catalog);
+  cached.verification={ ...verification, checkedAt:new Date().toISOString() };
+  const retry=verification.identities!=='verified' || (signed.url===links.html && !cached.html?.affiliations?.length
+    && mappedAuthors(cached.html).size<roster.length && !cached.pdf);
+  db.prepare(`INSERT INTO paper_reading(revision_id,evidence_json,retry_after_utc) VALUES(?,?,?)
+    ON CONFLICT(revision_id) DO UPDATE SET evidence_json=excluded.evidence_json,
+    retry_after_utc=excluded.retry_after_utc,last_error=NULL`).run(revision,JSON.stringify(cached),retry ? new Date().toISOString() : null);
+}
+
+// Only regenerate the machine-generated fields. Local edits and separately
+// reviewed public copies retain priority, as do already verified awards.
+export function refreshPaperProfile(db: DatabaseSync, eventId:string, version:string, signed: PaperByline,
+  career?: Awaited<ReturnType<typeof paperCareer>>) {
+  const row=db.prepare('SELECT id,summary_json FROM event_revision WHERE event_id=? AND revision_key=?').get(eventId,version);
+  assert(row);
+  const revision=String(row.id);
+  const metadata=paperMetadata(db,eventId,revision);
+  assert(metadata);
+  const links=paperLinks(eventId,version);
+  assert(links && (signed.url===links.html || signed.url==='https://arxiv.org/pdf/'+links.key),'署名版本不匹配');
+  const authors=printedAuthorNames(metadata.authors,signed.authorLine) ?? metadata.authors;
+  const profile=paperProfile(authors,signed,career,metadata.date ?? undefined);
+  const summary=JSON.parse(String(row.summary_json));
+  const prior=summary.background ?? {};
+  if (!profile.affiliations.length && prior.affiliations?.length) return;
+  if (!career && summary.profileVersion===1 && !prior.affiliations?.length) {
+    const priorWork=summary.authorBackground?.split(/署名机构待核实。|暂未核实本版论文的署名机构。/).at(1)?.trim();
+    if (priorWork) profile.text+=' '+priorWork;
+  }
+  summary.background={...prior,authors,affiliations:profile.affiliations,notes:profile.text};
+  summary.authorBackground=profile.text;
+  summary.profileVersion=1;
+  const sources=[{label:'本文署名',url:signed.url},...(profile.prior?[{label:'作者背景 · 相关工作',url:profile.prior}]:[])];
+  summary.researchLinks=[...sources,...(summary.researchLinks??[]).filter((s:{url:string})=>!sources.some(x=>x.url===s.url))].slice(0,12);
+  if (metadata.date && career?.identities?.length) summary.authorEvidence=mergeVerifiedPaperCredits(
+    summary.authorEvidence,verifiedPaperCredits(db,metadata.date,career));
+  db.prepare('UPDATE event_revision SET summary_json=? WHERE id=?').run(JSON.stringify(summary),revision);
 }
 
 export async function enrichPaperReadings(db: DatabaseSync, shouldContinue = () => true, maxBatches = Infinity, issue?: string) {

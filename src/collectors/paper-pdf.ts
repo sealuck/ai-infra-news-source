@@ -7,8 +7,9 @@ import type { FirstPage } from './pdf-first-page.js';
 type Paper = { title: string; authors: string[] };
 type Propose = (lines: string[]) => Promise<unknown>;
 export type PdfSignature = {
-  url: string; method: 'layout' | 'model'; affiliations: string[];
+  url: string; method: 'layout' | 'model' | 'cached'; affiliations: string[];
   authorLine?: string;
+  corresponding?: string;
   byline: { name: string; affiliations: string[]; groupEmailHashes?: string[] }[];
 };
 const maxBytes = 64 * 1024 * 1024;
@@ -157,6 +158,25 @@ export async function pdfSignature(key: string, page: FirstPage, paper: Paper, p
   const url = 'https://arxiv.org/pdf/' + key;
   const valid = (s: string) => s.length >= 2 && s.length <= 180 && /\p{L}/u.test(s)
     && !containsAuthor(s) && !prose.test(s) && !isAuthorNote(s) && !/^\d|[|]/.test(s) && !normalize(paper.title).includes(normalize(s));
+  // IEEE-style footnote. A funding sentence or a partial list is never
+  // evidence that the entire byline shares an institution.
+  if (page.stamp===key && names.length && new Set(names).size===names.length && names.every(n=>normalize(header.join(' ')).includes(n))) {
+    for (const [i,line] of page.notes.entries()) {
+      const match = /^(.+?)\s+(?:are|is) (?:with|at|from) (?:the )?(.+)$/i.exec(line);
+      if (!match || normalize(match[1].replace(/\band\b/gi,''))!==names.join('')) continue;
+      let value=match[2];
+      for (const more of page.notes.slice(i+1,i+5)) {
+        if (/[.]$|e-?mail|@|correspond/i.test(value) || /^[(©*†‡]|^(?:this work|funded|supported)/i.test(more)) break;
+        value+=' '+more;
+      }
+      const org=withoutContacts(value);
+      if (!valid(org) || !institutional.test(org)) continue;
+      const responsible=page.notes.flatMap(s=>/^\(?corresponding author:\s*([^()]+?)\.?\)?$/i.exec(s.trim())?.[1]??[]);
+      const corresponding=responsible.length===1 ? paper.authors.find(n=>normalize(n)===normalize(responsible[0])) : undefined;
+      return {url,method:'layout',affiliations:[org],...(corresponding && {corresponding}),
+        byline:paper.authors.map(name=>({name,affiliations:[org]}))};
+    }
+  }
   // Some templates print one "Name, Institution, email" line per author.
   // Only use this mapping for an exact, complete sequence of distinct names.
   const inline = header.slice(0, names.length).map((line, i) => {

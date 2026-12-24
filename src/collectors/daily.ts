@@ -109,6 +109,21 @@ export function parseMirror(html: string) {
   return { posts, next: next ? decodeHtml(next) : null };
 }
 
+// oEmbed exposes the primary text, not reply/quote metadata. Use it only
+// for an already identified parent, never to guess who a reply addressed.
+export function embeddedParent(data: Json, author: string, id: string, verifyUrl: string) {
+  const parent = xReplyParent({ replying_to: { url: data.url } });
+  const profile = URL.parse(asText(data.author_url));
+  assert(parent?.id === id && parent.author.toLowerCase() === author.toLowerCase()
+    && profile && ['https://twitter.com','https://x.com'].includes(profile.origin)
+    && profile.pathname.replace(/\/$/,'').toLowerCase() === '/' + author.toLowerCase(), 'X embed identity mismatch');
+  const paragraph = asText(data.html).match(/<blockquote\b[^>]*>\s*<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1];
+  const text = plainText(paragraph ?? '');
+  assert(text, 'Missing X embed text');
+  return sourceRecord('x', author, id, parent.url, { precision: 'instant', utc: postInstant(id) },
+    { author, name: asText(data.author_name), text, verifiedAt: new Date().toISOString(), verifyUrl });
+}
+
 interface TimelineProgress {
   verified: Set<string>;
   unresolved: Map<string, string>;
@@ -461,10 +476,20 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
     // The issue window applies to the reply, never to the post it responds to.
     // Snapshot the timeline records so a fetched parent doesn't start a crawl.
     const posts = records.filter(record => record.source === 'x');
-    async function readPost(author: string, id: string) {
+    async function readPost(author: string, id: string, parent = false) {
       const verifyUrl = 'https://api.fxtwitter.com/' + author + '/status/' + id;
-      const response = object(await readJson(read, verifyUrl));
-      return verifiedXPost(object(response.tweet), author, id, { verifyUrl });
+      try {
+        const response = object(await readJson(read, verifyUrl));
+        return verifiedXPost(object(response.tweet), author, id, { verifyUrl });
+      } catch (error) {
+        if (!parent || deadline.aborted) throw error;
+        const embed = 'https://publish.twitter.com/oembed?url=' + encodeURIComponent('https://x.com/' + author + '/status/' + id);
+        try {
+          return embeddedParent(object(await readJson(read, embed)),author,id,embed);
+        } catch (fallback) {
+          throw new Error(String(error) + ' | X oEmbed: ' + String(fallback));
+        }
+      }
     }
     // A timeline can flag a reply without returning its target. Try the
     // individual status before declaring a gap; never infer it from mentions.
@@ -489,7 +514,7 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
       if (!known.has(parent.id)) parents.set(parent.id, parent);
     }
     await bounded([...parents.values()], parent => scan('x-reply-context', parent.author + '/status/' + parent.id, async () => {
-      add(await readPost(parent.author, parent.id));
+      add(await readPost(parent.author, parent.id, true));
     }), 3);
   })();
 

@@ -24,6 +24,8 @@ import { paperDecisionWriter, reviewedPaper } from './paper-decisions.js';
 import { trackedRepository } from '../core/paper-code.js';
 import { quotedSocialSources } from './social-sources.js';
 import { createPaperEvidenceValidator } from './paper-evidence.js';
+import { savePaperSignature, type PaperByline } from './paper-reading.js';
+import { verifiedPaperAwards } from './paper-credits.js';
 
 interface DailyManifest {
   schemaVersion: 1;
@@ -493,7 +495,50 @@ export function publishDaily(db: DatabaseSync, value: unknown, decisions: unknow
       recordEditionCoverage(db, { ...coverage, unselected: true });
       return { issues: [], entriesInSource: 0, created: 0, linked: 0 };
     }
-    return importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries }, coverage);
+    const result = importDigests(db, { schemaVersion: 1, id: 'daily-collector', source: 'daily-collector', entries }, coverage);
+    const signatures=(decisions as {paperSignatures?: {alias:string; signed:PaperByline}[]}).paperSignatures;
+    if (result.created && signatures?.length) {
+      const catalog=verifiedPaperAwards(db);
+      for (const entry of entries) if (entry.eventKind==='paper') {
+        const signed=signatures.find(s=>s.alias===recordId(entry.primary))?.signed;
+        if (signed) savePaperSignature(db,entry.eventId,entry.revisionKey,signed,catalog);
+      }
+    }
+    return result;
+  });
+}
+
+// A published edition is immutable at the revision level. Append new events
+// only. An alternative primary (e.g. a parent of an already cited reply)
+// must not turn an existing story into a second card.
+export function publishSupplement(db: DatabaseSync, value: unknown, decisions: unknown) {
+  const manifest = readManifest(value);
+  const { window, collection, manifestHash } = manifest;
+  const draft = decisions as { entries: Selection[]; paperExclusions?: {alias: string; reason: string}[] };
+  return transaction(db, () => {
+    const issue = db.prepare("SELECT id,cutoff_utc FROM daily_report WHERE time_zone='Asia/Shanghai' ORDER BY cutoff_utc DESC LIMIT 1").get();
+    assert(issue?.cutoff_utc === window.until, '本期已变更，保留补采结果供后续评审');
+    if (db.prepare('SELECT 1 FROM edition_coverage WHERE manifest_hash=? AND (unselected=1 OR run_id IS NOT NULL)').get(manifestHash))
+      return { issues: [] as string[], entriesInSource: 0, created: 0, linked: 0 };
+    const issued = db.prepare(`SELECT d.event_id,r.revision_key,e.source_record_id FROM daily_report_item d
+      JOIN event_revision r ON r.id=d.revision_id LEFT JOIN revision_evidence e ON e.revision_id=d.revision_id WHERE d.report_id=?`).all(issue.id);
+    const sources = new Map(collection.records.map(item => [item.alias, item.record]));
+    const alreadyUsed = new Set(issued.map(row => row.source_record_id));
+    const exclusions = [...draft.paperExclusions ?? []];
+    const entries = draft.entries.filter(entry => {
+      const record = sources.get(entry.primary);
+      assert(record, '补采条目缺少主来源');
+      const paper = record.source === 'arxiv';
+      const id = paper ? 'arxiv:' + record.externalId : entry.eventId ?? record.source + ':' + record.externalId;
+      const existing = issued.find(row => row.event_id === id);
+      if (!existing && !alreadyUsed.has(entry.primary)) return true;
+      if (paper) exclusions.push({ alias: entry.primary, reason: existing
+        ? '本期已有同一论文的 ' + existing.revision_key + '，保留已发布版本。' : '本期已引用该版本。' });
+      return false;
+    });
+    const result = publishDaily(db, value, { ...draft, entries, paperExclusions: exclusions });
+    acknowledgeSupplements(db, window.issue, collection.records.map(item => item.alias), true);
+    return result;
   });
 }
 

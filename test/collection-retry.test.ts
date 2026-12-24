@@ -19,6 +19,35 @@ const next = issueWindow('2026-12-19');
 const empty: Sources = { repositories: [], accounts: [], feeds: [], paperAuthors: [], categories: [], mirrors: [] };
 const blog = { name: 'Technical Blog', url: 'https://blog.example.org/feed' };
 
+test('a failed X parent retry never reintroduces the reply on its own, and success keeps both records', async t => {
+  const sources={...empty,accounts:['reader']};
+  const start=Date.parse(original.from);
+  const id=(n:number)=>((BigInt(start+n*1000)-1288834974657n)<<22n).toString();
+  const parent='https://x.com/researcher/status/'+id(-1);
+  for (const recovered of [false,true]) {
+    const db=openDatabase(':memory:');
+    t.after(()=>db.close());
+    const state=recoveryState(db);
+    const batch=await scanDaily(sources,original,1,async url=>{
+      if(url.includes('/profile/')) return JSON.stringify({code:200,results:[{id:id(1),created_timestamp:start/1000+1,
+        text:'Congrats!',author:{screen_name:'reader'},replying_to:{url:parent}}]});
+      throw new SourceHttpError(404,url);
+    },state);
+    finishCollection(db,original.issue,sources,batch,state);
+    for(let attempt=1;attempt<=3;attempt++) {
+      assert.equal(db.prepare('UPDATE collection_retry SET due=0').run().changes,1);
+      await retryDue(db,()=>sources,async url=>{
+        assert(!url.includes('/profile/'));
+        if(recovered && attempt===3 && url.includes('/oembed?')) return JSON.stringify({
+          url:parent,author_url:'https://x.com/researcher',html:'<blockquote><p>GPU scheduler design</p></blockquote>'});
+        throw new SourceHttpError(404,url);
+      });
+      assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,recovered && attempt===3?2:0);
+    }
+    assert.equal(db.prepare('SELECT count(*) n FROM collection_retry').get()?.n,0);
+  }
+});
+
 test('same-day recovery requires a zero-selection review and consumes only reviewed records on commit', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());

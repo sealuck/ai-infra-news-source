@@ -162,7 +162,7 @@ function build(db: DatabaseSync) {
     const unindexed = date && signed.length ? { date, authors: signed, byline } : undefined;
     const legacy = reportedOrgs.length ? reportedOrgs : fallback('organization');
     const item = { evidence, unindexed, authors: names(edit?.author ?? primary), affiliations: names(edit?.organization ??
-      (raw.length ? raw : paperInstitutions(legacy, primary))) };
+      paperInstitutions(raw.length ? raw : legacy, primary)) };
     credits.set(revision, item);
     const identities = evidence.flatMap(e => e.identities);
     for (const name of item.authors) {

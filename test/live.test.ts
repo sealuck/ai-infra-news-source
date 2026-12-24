@@ -1077,9 +1077,39 @@ test('daily X sends an older original and its replies to the same review batch r
     assert.equal(evidence?.evidence, parent.text);
     assert.deepEqual(evidence?.published, original.published);
     assert.equal(candidates.filter(row => row.replyTo === parentUrl).length, 2);
-    return Response.json({ choices: [{ message: { content: '{"entries":[]}' } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ entries: [],
+      xExclusions: [{alias:evidence.alias,reason:'原帖没有说明加速器的实现或测试条件。'}] }) } }] });
   });
   assert.equal(result.sent, 3);
+  assert('xReviews' in result.assessment);
+  assert.equal(result.assessment.xReviews?.length, 3);
+  assert(result.assessment.xReviews?.every(row => row.outcome === 'excluded' && row.reason.includes('加速器')));
+});
+
+test('X verifies the embedded parent on a 404, rejects another author and queues a bounded retry', async () => {
+  const window = issueWindow('2026-12-13');
+  const epoch = Date.parse(window.from);
+  const id = (s:number) => ((BigInt(epoch+s*1000)-1288834974657n)<<22n).toString();
+  const parent = 'https://x.com/researcher/status/'+id(-1);
+  const sources = {repositories:[],accounts:['reader'],mirrors:[],categories:[],paperAuthors:[],feeds:[]};
+  async function collect(handle:string, attempts=0) {
+    const state = {cooldowns:new Map(),pending:[] as {source:string;scope:string;due:number;pages:Record<string,string>}[],replyAttempts:attempts};
+    const batch = await scanDaily(sources,window,1,async url=>{
+      if (url.includes('/profile/')) return JSON.stringify({code:200,results:[{id:id(1),created_timestamp:epoch/1000+1,
+        text:'Congrats!',author:{screen_name:'reader'},replying_to:{url:parent}}]});
+      if (url.includes('oembed?')) return JSON.stringify({url:parent,author_url:'https://twitter.com/'+handle,
+        html:'<blockquote class="twitter-tweet"><p lang="en">New GPU compiler</p></blockquote>'});
+      throw new SourceHttpError(404,url);
+    },state);
+    return {posts:batch.records,pending:state.pending};
+  }
+  const success=await collect('researcher');
+  assert.equal(success.posts.find(p=>p.url===parent)?.payload.text,'New GPU compiler');
+  assert.equal(success.pending.length,0);
+  const missing=await collect('unrelated');
+  assert.equal(missing.posts.length,1);
+  assert.equal(missing.pending[0].scope,'researcher/status/'+id(-1));
+  assert.equal((await collect('unrelated',3)).pending.length,0);
 });
 
 test('X recovers a missing reply target from status details and reports unresolved replies without guessing', async () => {

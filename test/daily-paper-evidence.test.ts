@@ -1,5 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { paperProfile } from '../src/app/paper-profile.js';
+import { collectPaperByline, paperLinks } from '../src/app/paper-reading.js';
+
+test('byline profiles use signed mappings, remove duplicate departments and never turn lookup failures into biographies',()=>{
+  const affiliations=['Alpha University, China','College of Computer, Alpha University, China',
+    'School of Computing, National Science Center, Alpha University, China','ORCID: 0000-0000-0000-0000'];
+  const signed={url:'https://arxiv.org/html/2501.11111v1',affiliations,byline:[{name:'Li Wei',affiliations:[affiliations[0]]}]};
+  const profile=paperProfile(['Li Wei','Ann Beta'],signed,{gap:'arXiv 作者补查超时', authors:[
+    {name:'Ann Beta',works:[{title:'Unrelated work',url:'https://example.org',position:1,date:'2021-01-01'}]}]},'2026-01-01');
+  assert.deepEqual(profile.affiliations,['Alpha University, China','National Science Center']);
+  assert.match(profile.text,/Li Wei/);
+  assert.doesNotMatch(profile.text,/通讯作者|超时|补查|Unrelated|ORCID|College of Computer/);
+});
+
+test('flattened affiliations are separated only when a versioned PDF preserves the complete original name sequence',async()=>{
+  const links=paperLinks('arxiv:2612.12345','v1')!;
+  const names=['Alpha Research','Beta Lab','Other University'];
+  const result=await collectPaperByline(links,['First Author'],{html:{byline:[{name:'First Author',affiliations:[names.join(' ')]}],sections:[]}},
+    {pdf:async()=>({url:'https://arxiv.org/pdf/'+links.key,method:'layout',byline:[],affiliations:names})});
+  assert.deepEqual(result.evidence.affiliations,names);
+  assert.deepEqual(result.evidence.byline[0].affiliations, []);
+  const wrong=await collectPaperByline(links,['First Author'],{html:{byline:[{name:'First Author',affiliations:[names.join(' ')]}],sections:[]}},
+    {pdf:async()=>({url:'https://arxiv.org/pdf/2612.12345v2',method:'layout',byline:[],affiliations:names})});
+  assert.equal(wrong.errors.length,1);
+  assert.deepEqual(wrong.evidence.affiliations,[names.join(' ')]);
+});
 import { seedDatabase } from '../src/app/config.js';
 import { bylineIndex } from '../src/app/byline-index.js';
 import { createDailyManifest, prepareDailyPublication, publishDaily } from '../src/app/daily.js';
@@ -78,6 +104,33 @@ test('daily assessment keeps paper-level evidence independent of personal affili
     return Response.json({ choices: [{ message: { content: JSON.stringify(assessment) } }] });
   });
   assert.deepEqual(result.assessment.entries[0].summary.background, { authors: team, affiliations: ['University A', 'Lab B'] });
+  publishDaily(db,manifest,result.assessment);
+  const row=db.prepare('SELECT evidence_json FROM paper_reading').get();
+  assert(row);
+  assert.deepEqual(JSON.parse(String(row.evidence_json)).html.affiliations,['University A','Lab B']);
+  assert.doesNotMatch(result.assessment.entries[0].summary.authorBackground,/Invented Lab|First Author 署名/);
+});
+
+test('an invented editorial quota triggers an individual review with the same paper evidence',async t=>{
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  seedDatabase(db);
+  t.mock.method(globalThis,'fetch',async()=>new Response('',{status:429}));
+  const options=llmSettings({AI_NEWS_LLM_MODEL:'fixture',AI_NEWS_LLM_BASE_URL:'http://127.0.0.1:1'});
+  const {manifest,assessment,entry}=example([current],[{label:'本篇题录',url:current.url}]);
+  let calls=0;
+  const result=await assessDailyWithLlm(db,manifest,options,async(_,init)=>{
+    const d=JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    if (++calls===1) return Response.json({choices:[{message:{content:JSON.stringify({entries:[],
+      paperExclusions:[{alias:entry.primary,reason:'已有其他入选论文，未在名额内优先选入。'}]})}}]});
+    assert.equal(d.repair.primary,entry.primary);
+    assert.deepEqual(d.candidates.map((c:{alias:string})=>c.alias),[entry.primary]);
+    return Response.json({choices:[{message:{content:JSON.stringify(assessment)}}]});
+  });
+  assert.equal(calls,2);
+  assert.equal(result.assessment.entries.length,1);
+  assert('paperExclusions' in result.assessment);
+  assert.deepEqual(result.assessment.paperExclusions,[]);
 });
 
 test('unavailable affiliations add a specific disclosure without losing supported author history or retrying the model', async t => {

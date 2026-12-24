@@ -13,6 +13,19 @@ const paper = { title: 'An Optimizing Compiler', authors: ['Jane Compiler', 'Joh
 const lines = [paper.title, 'Jane Compiler1 John Smith2', '1Alpha University 2Beta Research', 'Abstract'];
 const page = { stamp: key, lines, notes: [] };
 
+test('a named IEEE footnote must cover the complete ordered byline and the right version',async()=>{
+  const header = [paper.title, 'Jane Compiler, Member, IEEE, and John Smith, Senior Member, IEEE','Abstract'];
+  const notes = ['This work was supported by Other University.',
+    'Jane Compiler and John Smith are with the School of','Engineering, Example University (e-mail:','(Corresponding author: John Smith.)'];
+  const signed=await pdfSignature(key,{stamp:key,lines:header,notes},paper);
+  assert.deepEqual(signed?.affiliations,['School of Engineering, Example University']);
+  assert.equal(signed?.corresponding,'John Smith');
+  assert.equal(signed?.byline.length,2);
+  const partial=await pdfSignature(key,{stamp:key,lines:header,notes:['Jane Compiler is with Other University.']},paper);
+  assert(!partial?.affiliations.length);
+  assert.equal(await pdfSignature(key,{stamp:'2612.11111v1',lines:header,notes},paper),null);
+});
+
 test('a truncated author roster requires an exact version stamp, complete ordered names and numbered evidence', async () => {
   const short = { title: paper.title, authors: ['Omar', 'Yunzhao', 'Z. Jonny', 'Y. Charlie'] };
   const row = 'Omar Basit 1 Yunzhao Liu 1 Z. Jonny Kong 1 Y. Charlie Hu 1';
