@@ -34,6 +34,7 @@ test('a failed X parent retry never reintroduces the reply on its own, and succe
       throw new SourceHttpError(404,url);
     },state);
     finishCollection(db,original.issue,sources,batch,state);
+    const notifications:string[]=[];
     for(let attempt=1;attempt<=3;attempt++) {
       assert.equal(db.prepare('UPDATE collection_retry SET due=0').run().changes,1);
       await retryDue(db,()=>sources,async url=>{
@@ -41,8 +42,9 @@ test('a failed X parent retry never reintroduces the reply on its own, and succe
         if(recovered && attempt===3 && url.includes('/oembed?')) return JSON.stringify({
           url:parent,author_url:'https://x.com/researcher',html:'<blockquote><p>GPU scheduler design</p></blockquote>'});
         throw new SourceHttpError(404,url);
-      });
+      },undefined,issue=>notifications.push(issue));
       assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,recovered && attempt===3?2:0);
+      assert.deepEqual(notifications,recovered && attempt===3?[original.issue]:[]);
     }
     assert.equal(db.prepare('SELECT count(*) n FROM collection_retry').get()?.n,0);
   }
@@ -137,6 +139,42 @@ test('a slow feed does not hold up the next feed when another slot is available'
   release();
   assert(calls.includes(feeds[4].url));
   assert.equal((await batch).records.length, 5);
+});
+
+test('each retry signals committed new records without waiting for a slow source', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const sources = { ...empty, feeds: [blog, { name: 'Slow', url: 'https://slow.example.org/feed' }] };
+  const queue = async () => {
+    const state = recoveryState(db);
+    const blocked = await scanDaily(sources, original, 1, async url => { throw new SourceHttpError(429, url, '60'); }, state);
+    finishCollection(db, original.issue, sources, blocked, state);
+    assert.equal(db.prepare('UPDATE collection_retry SET due=0').run().changes,2);
+    db.exec('DELETE FROM collection_cooldown');
+  };
+  const notices: unknown[] = [];
+  const notify = (issue: string) => {
+    notices.push([issue, db.isTransaction, db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n]);
+    throw Error('reviewer unavailable');
+  };
+  let release!: () => void;
+  const slow = new Promise<void>(resolve => { release = resolve; });
+  const transport = async (url:string) => {
+    if (url === blog.url) return feed;
+    await slow;
+    return '<rss><item><pubDate>2025-01-01T00:00:00Z</pubDate></item></rss>';
+  };
+  await queue();
+  const run = retryDue(db, () => sources, transport, undefined, notify);
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  assert.deepEqual(notices, [[original.issue,false,1]]);
+  await run;
+  assert.equal(retryNotice(db),'');
+  await queue();
+  await retryDue(db, () => sources, transport, undefined, notify);
+  assert.deepEqual(notices, [[original.issue,false,1]]);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,1);
 });
 
 test('feed retry survives restart, respects another limit and publishes once as a subsequent supplement', async t => {

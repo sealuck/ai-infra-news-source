@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canPublish, currentCards, matchesEdition } from './publish-pages.mjs';
+import { canPublish, currentCards, matchesEdition, readPublishedFile } from './publish-pages.mjs';
+import { SourceHttpError } from '../dist/src/collectors/arxiv.js';
 
 const issue = '2026-12-21';
+test('a temporary Pages timeout retries only the failed read and preserves HTTP status',async()=>{
+  const url='https://example.github.io/ai-infra-news/inbox/';
+  let calls=0;
+  const html=await readPublishedFile(url,async address=>{
+    assert.equal(address.split('?')[0],url);
+    if (++calls===1) throw new DOMException('timeout','TimeoutError');
+    return 'published';
+  });
+  assert.equal(html,'published');
+  assert.equal(calls,2);
+  for (const status of [404,429]) {
+    let attempts=0;
+    const error=new SourceHttpError(status,url);
+    await assert.rejects(readPublishedFile(url,async()=>{ attempts++; throw error; }),e=>e===error);
+    assert.equal(attempts,1);
+  }
+});
+
 function edition(ids) {
   const cards = ids.map(id => '<article id="review-'+id+'" data-review-row>'+id+'</article>');
   const manifest = { through: issue, pageSize: 2,

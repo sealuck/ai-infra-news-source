@@ -13,6 +13,21 @@ import { root } from '../dist/src/db/connection.js';
 const exec = promisify(execFile);
 const localReader = directory => path => readFile(join(directory,path),'utf8');
 
+// A transient read failure after deployment should retry only that file.
+// Preserve HTTP errors such as a missing first edition or a rate limit.
+export async function readPublishedFile(url, load = publicGitHub) {
+  const signal = AbortSignal.timeout(30_000);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await load(url + '?verify=' + Date.now(), signal);
+    } catch (error) {
+      if (signal.aborted || attempt >= 2 || (error instanceof SourceHttpError &&
+        (error.status < 500 || error.retryAfterMs !== undefined))) throw error;
+      await delay(300 * (attempt + 1), undefined, { signal });
+    }
+  }
+}
+
 export async function currentCards(manifest, load) {
   const { records, pageSize } = manifest;
   assert(records.length && Number.isSafeInteger(pageSize) && pageSize > 0);
@@ -64,9 +79,7 @@ async function main() {
   const base = 'https://' + config.owner.toLowerCase() + '.github.io/ai-infra-news/';
   const origin = 'https://github.com/' + config.owner + '/ai-infra-news.git';
   const read = async f => JSON.parse(await readFile(f,'utf8'));
-  async function online(path) {
-    return publicGitHub(base + path + '?verify=' + Date.now(),AbortSignal.timeout(18000));
-  }
+  const online = path => readPublishedFile(base + path);
   const args = ['scripts/preview-pages.mjs','--build-only',config.from,issue,'--db',resolve(db)];
   if (config.archives === true) args.push('--include-archives');
   if (config.labels === true) args.push('--include-labels');

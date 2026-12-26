@@ -109,12 +109,13 @@ export function readDailyCollectionConfig(issue: string, value: unknown) {
   return { configHash, sources: config.sources };
 }
 
-export function createDailyManifest(window: DailyManifest['window'], batch: Pick<Collection, 'coverage' | 'metrics'> & { records: SourceRecord[] }) {
+export function createDailyManifest(window: DailyManifest['window'], batch: Pick<Collection, 'coverage' | 'metrics'> & { records: SourceRecord[] },
+  recoveryOf?: string) {
   const raw = [...new Map(batch.records.map(record => [recordId(record), record])).entries()];
   const records = raw.sort(([left], [right]) => left.localeCompare(right)).map(([alias, record]) => ({ alias, record }));
   const coverage = batch.coverage.sort((left, right) => left.source.localeCompare(right.source) || left.scope.localeCompare(right.scope));
   const manifest: DailyManifest = { schemaVersion: 1, window, collection: { observedAt: new Date().toISOString(), records, coverage,
-    ...(batch.metrics ? { metrics: batch.metrics } : {}) } };
+    ...(batch.metrics ? { metrics: batch.metrics } : {}) }, ...(recoveryOf && { recoveryOf }) };
   return { ...manifest, manifestHash: hash(manifest) };
 }
 
@@ -167,9 +168,7 @@ export function recoverDaily(db: DatabaseSync, value: unknown, sources = configu
     coverage: collection.coverage.filter(c => c.source !== 'retry'), metrics: collection.metrics };
   const added = appendSupplements(db, window.issue, sources, batch, true);
   if (!added) return { status: 'no-new-evidence' as const };
-  const { manifestHash: _, ...data } = createDailyManifest(window, batch);
-  const recovered = { ...data, recoveryOf };
-  return { status: 'ready' as const, added, manifest: { ...recovered, manifestHash: hash(recovered) } };
+  return { status: 'ready' as const, added, manifest: createDailyManifest(window, batch, recoveryOf) };
 }
 
 export async function verifyDailyReleases(value: unknown, releaseUrls: string[], db: DatabaseSync) {

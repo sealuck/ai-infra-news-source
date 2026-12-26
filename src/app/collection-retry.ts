@@ -45,7 +45,8 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds }), { level: 1 });
     put.run(issue, task.source, task.scope, due, attempts, checkpoint);
   }
-  if (!job && !state.pending.length) return;
+  if (!job && !state.pending.length) return false;
+  let added = false;
   const seen = db.prepare('INSERT OR IGNORE INTO collection_retry_seen VALUES (?,?)');
   const found = db.prepare('INSERT OR IGNORE INTO collection_supplement VALUES (?,?,?)');
   const linked = db.prepare('SELECT 1 FROM revision_evidence WHERE source_record_id=? LIMIT 1');
@@ -56,9 +57,10 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     // The reply is a search seed. A failed final lookup did not recover it.
     if (job.source === 'x-reply-context' && batch.coverage.some(c => c.source === job.source && c.status !== 'complete')) continue;
     if (state.pending.some(t => t.source === 'x-reply-context' && replySeeds([record], t.scope).length)) continue;
-    found.run(alias, issue, JSON.stringify(record));
+    if (found.run(alias, issue, JSON.stringify(record)).changes) added = true;
   }
   db.prepare('DELETE FROM collection_retry_seen WHERE issue=? AND NOT EXISTS (SELECT 1 FROM collection_retry WHERE issue=?)').run(issue, issue);
+  return added;
 }
 
 function includes(values: string[] | undefined, value: string) {
@@ -183,7 +185,8 @@ export function acknowledgeSupplements(db: DatabaseSync, issue: string, aliases:
     .run(issue, JSON.stringify(aliases));
 }
 
-export async function retryDue(db: DatabaseSync, sources: () => Sources, transport = readHtml, signal?: AbortSignal) {
+export async function retryDue(db: DatabaseSync, sources: () => Sources, transport = readHtml, signal?: AbortSignal,
+  onSupplement?: (issue: string) => void) {
   const now = Date.now();
   if (!db.prepare('SELECT 1 FROM collection_retry WHERE due<=? AND lease_until<=? LIMIT 1').get(now, now)) return;
   const lease = now + 5 * minute;
@@ -195,6 +198,7 @@ export async function retryDue(db: DatabaseSync, sources: () => Sources, transpo
   const { cooldowns } = recoveryState(db);
   await Promise.allSettled(jobs.map(async job => {
     const key = [job.issue, job.source, job.scope, lease] as const;
+    let added: boolean;
     try {
       const checkpoint = JSON.parse(inflateSync(job.checkpoint).toString()) as Checkpoint;
       const state: Recovery = { cooldowns, pending: [], pages: checkpoint.pages, signal };
@@ -202,17 +206,24 @@ export async function retryDue(db: DatabaseSync, sources: () => Sources, transpo
       if (input?.paperTracking) state.reviewed = reviewedPaper(db, input.paperTracking.interests, job.issue);
       const batch = input && await scanDaily(input, issueWindow(job.issue), 50, transport, state);
       if (signal?.aborted) throw signal.reason;
-      transaction(db, () => {
+      added = transaction(db, () => {
         const removed = db.prepare('DELETE FROM collection_retry WHERE issue=? AND source=? AND scope=? AND lease_until=?').run(...key);
-        if (!removed.changes) return;
-        if (batch) save(db, job.issue, state, batch, job);
-        else db.prepare('DELETE FROM collection_retry_seen WHERE issue=? AND NOT EXISTS (SELECT 1 FROM collection_retry WHERE issue=?)')
+        if (!removed.changes) return false;
+        if (batch) return save(db, job.issue, state, batch, job);
+        db.prepare('DELETE FROM collection_retry_seen WHERE issue=? AND NOT EXISTS (SELECT 1 FROM collection_retry WHERE issue=?)')
           .run(job.issue, job.issue);
+        return false;
       });
     } catch (error) {
       db.prepare('UPDATE collection_retry SET lease_until=0, due=? WHERE issue=? AND source=? AND scope=? AND lease_until=?')
         .run(Date.now() + (signal?.aborted ? 0 : 5 * minute), ...key);
       if (!signal?.aborted) console.warn('自动补采失败，稍后重试', job.source, job.issue);
+      return;
+    }
+    // Wake the reviewer after this commit, without waiting for slower sources.
+    if (added && onSupplement) {
+      try { await onSupplement(job.issue); }
+      catch { console.warn('补采已保存，未能通知评审任务', job.issue); }
     }
   }));
 }

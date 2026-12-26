@@ -2,13 +2,13 @@ import {paperTopic} from '../src/app/paper-topic.js';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {mkdtempDisposableSync} from 'node:fs';
+import {mkdtempDisposableSync, readdirSync, renameSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {openDatabase} from '../src/db/connection.js';
 import {writeJsonFile} from '../src/core/json.js';
 import {issueWindow} from '../src/core/time.js';
 import {scanDaily} from '../src/collectors/daily.js';
-import {dailyTick, scheduleSlot} from '../src/app/daily-schedule.js';
+import {dailyTick, scheduledIssue, startDailySchedule} from '../src/app/daily-schedule.js';
 import {configuredSources, createDailyManifest, readManifest} from '../src/app/daily.js';
 import {discoverRepositories, runRepositoryJob} from '../src/app/archive-repositories.js';
 import {officialCode} from '../src/core/paper-code.js';
@@ -70,7 +70,7 @@ test('paper index links require exact project, implementation evidence and revie
     if(n) assert.equal(result.evidence[0].url,url);
   }
 });
-test('a late delivery supplements a published issue once in the same slot and survives failed review', async t => {
+test('a late delivery immediately supplements a published issue and survives failed review', async t => {
   const db=openDatabase(':memory:');
   t.after(()=>db.close());
   const directory=mkdtempDisposableSync(join(tmpdir(),'late-'));
@@ -83,7 +83,7 @@ test('a late delivery supplements a published issue once in the same slot and su
   }
   const first=await create('first');
   let reviews=0,sync=0;
-  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T17:48:00+08:00'),{pages:{owner:'example',from:issue}},{
+  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T13:43:00+08:00'),{pages:{owner:'example',from:issue}},{
     async collect(_,file){writeJsonFile(file,first);},async enrich(){},async sync(){sync++;},
     async assess(value) {
       if (++reviews===2) throw Error('offline');
@@ -115,7 +115,7 @@ test('a late delivery supplements a published issue once in the same slot and su
   assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
 });
 
-test('an empty issue receives its first story after the last daily check without another collection',async t=>{
+for (const time of ['13:43','18:03']) test('an empty issue receives its first story at '+time+' without another collection',async t=>{
   const db=openDatabase(':memory:');
   t.after(()=>db.close());
   const directory=mkdtempDisposableSync(join(tmpdir(),'late-empty-'));
@@ -126,7 +126,7 @@ test('an empty issue receives its first story after the last daily check without
   const [late]=createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
     '</pubDate><title>GPU compiler</title><link>https://blog.example.org/late</link></item></rss>')).collection.records;
   let collected=0,reviews=0;
-  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T18:03:00+08:00'),{},{
+  const tick=()=>dailyTick(db,directory.path,new Date(issue+'T'+time+':00+08:00'),{},{
     async collect(_,file){collected++;writeJsonFile(file,first);},async enrich(){},async sync(){},
     async assess(value){
       reviews++;
@@ -143,7 +143,111 @@ test('an empty issue receives its first story after the last daily check without
   assert.deepEqual([collected,reviews,getReport(db,issue).items.length],[1,2,1]);
 });
 
-test('empty daily edition recovers once without a second collection, retries publication independently and handles archive jobs',async t=>{
+test('an interrupted first-edition recovery reuses its snapshot on retry',async t=>{
+  const db=openDatabase(':memory:');
+  t.after(()=>db.close());
+  const directory=mkdtempDisposableSync(join(tmpdir(),'resume-empty-'));
+  t.after(()=>directory.remove());
+  const issue='2026-12-18',window=issueWindow(issue);
+  const first=createDailyManifest(window,{coverage:[],records:[]});
+  const sources={repositories:[],feeds:[configuredSources(db).feeds[0]],accounts:[],paperAuthors:[],categories:[],mirrors:[]};
+  const [late]=createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
+    '</pubDate><title>GPU compiler</title><link>https://blog.example.org/late</link></item></rss>')).collection.records;
+  const attempts:string[][]=[];
+  const tick=(time:string)=>dailyTick(db,directory.path,new Date(issue+'T'+time+':00+08:00'),{},{
+    async collect(_,file){writeJsonFile(file,first);},async enrich(){},async sync(){},
+    async assess(value,progress){
+      const m=readManifest(value);
+      if (m.recoveryOf) {
+        assert.equal(m.recoveryOf,first.manifestHash);
+        attempts.push([m.manifestHash,progress]);
+        if (attempts.length===1) throw Error('interrupted');
+      }
+      return {schemaVersion:2,manifestHash:m.manifestHash,entries:[]};
+    }
+  });
+  assert.equal(await tick('13:40'),'no-edition');
+  db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)').run(late.alias,issue,JSON.stringify(late.record));
+  await assert.rejects(tick('14:39'),/interrupted/);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,1);
+  assert.equal(await tick('14:40'),'no-edition');
+  assert.equal(await tick('14:41'),'no-edition');
+  assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[0],attempts[1]);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
+});
+
+for (const retryOnly of [false,true]) test((retryOnly?'retry worker':'workbench')+
+  ' reviews committed arrivals immediately and drains arrivals during review without a clock tick',async t=>{
+  const issue='2026-12-18', window=issueWindow(issue);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(issue+'T13:41:03+08:00')});
+  const directory=mkdtempDisposableSync(join(tmpdir(),'on-delivery-'));
+  const path=join(directory.path,'news.sqlite');
+  const db=openDatabase(path);
+  t.after(()=>{db.close();directory.remove();});
+  const config={enabled:true,pages:{owner:'example',from:issue}};
+  writeJsonFile(path+'.schedule.json',config);
+  const sources={repositories:[],feeds:[configuredSources(db).feeds[0]],accounts:[],paperAuthors:[],categories:[],mirrors:[]};
+  const first=createDailyManifest(window,await scanDaily({...sources,feeds:[]},window,1));
+  const [one,two]=await Promise.all(['one','two'].map(async id=>createDailyManifest(window,await scanDaily(sources,window,1,
+    async()=>'<rss><item><pubDate>'+window.from+'</pubDate><title>GPU compiler '+id+
+      '</title><link>https://blog.example.org/'+id+'</link></item></rss>')).collection.records[0]));
+  const insert=(item:typeof one)=>db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)')
+    .run(item.alias,issue,JSON.stringify(item.record));
+  let collected=0,synced=0,active=0,launches=0;
+  const failures:unknown[]=[];
+  const reviewed:string[][]=[];
+  let schedule:NonNullable<ReturnType<typeof startDailySchedule>>;
+  const launch=async()=>{
+    try {
+      assert.equal(++active,1);
+      launches++;
+      return await dailyTick(db,path+'.editions',new Date(),config,{
+        async collect(_,file){collected++;writeJsonFile(file,first);},
+        async enrich(){}, async sync(){synced++;},
+        async assess(value){
+          const m=readManifest(value), aliases=m.collection.records.map(item=>item.alias);
+          reviewed.push(aliases);
+          if(aliases.includes(one.alias)){
+            insert(two);
+            schedule.onSupplement(issue);
+            schedule.onSupplement(issue);
+          }
+          return {schemaVersion:2,manifestHash:m.manifestHash,entries:aliases.map(primary=>({
+            primary,title:'编译器新增 GPU 优化 '+(primary===one.alias?'一':'二'),topicId:'compiler',eventKind:'technical_update',
+            reasonToRead:'新增编译路径',summary:{digest:'新增 GPU 编译路径。'}}))};
+        },
+      });
+    } catch(error) {failures.push(error);throw error;} finally {active--;}
+  };
+  if(retryOnly) await launch();
+  schedule=startDailySchedule(db,'test',{retryOnly,launch})!;
+  t.after(()=>schedule.stop());
+  await schedule.idle();
+  assert.equal(launches,1);
+  insert(one);
+  schedule.onSupplement('2026-12-17');
+  await schedule.idle();
+  assert.equal(launches,1);
+  schedule.onSupplement(issue);
+  await Promise.resolve();
+  assert.equal(launches,2);
+  await schedule.idle();
+  if (failures.length) throw failures[0];
+  assert.deepEqual(reviewed,[[],[one.alias],[two.alias]]);
+  assert.deepEqual([collected,synced,launches],[1,2,3]);
+  assert.equal(getReport(db,issue).items.length,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
+  schedule.onSupplement(issue);
+  await schedule.idle();
+  schedule.stop();
+  const restarted=startDailySchedule(db,'test',{launch})!;
+  await restarted.idle();
+  restarted.stop();
+  assert.equal(launches,3);
+});
+
+test('new batches recover an empty issue and unchanged content stays synced throughout the day',async t=>{
   const db=openDatabase(':memory:');
   t.after(()=>db.close());
   const directory=mkdtempDisposableSync(join(tmpdir(),'schedule-'));
@@ -152,37 +256,65 @@ test('empty daily edition recovers once without a second collection, retries pub
   const at=(time:string)=>new Date(issue+'T'+time+':00+08:00');
   const feed=configuredSources(db).feeds[0];
   const sources={ repositories:[], feeds:[feed], accounts:[], paperAuthors:[], categories:[], mirrors:[] };
-  const first=createDailyManifest(window,await scanDaily({...sources,feeds:[]},window,1));
-  const record=createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
-    '</pubDate><title>Compiler adds GPU code generation</title><link>https://blog.example.org/article</link></item></rss>')).collection.records[0];
+  const create=async (id:string)=>createDailyManifest(window,await scanDaily(sources,window,1,async()=>'<rss><item><pubDate>'+window.from+
+    '</pubDate><title>Compiler adds GPU code generation</title><link>https://blog.example.org/'+id+'</link></item></rss>'));
+  const first=await create('initial');
+  const [rejected]=(await create('rejected')).collection.records;
+  const [record]=(await create('article')).collection.records;
+  const deliver=(item:typeof record)=>db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)')
+    .run(item.alias,issue,JSON.stringify(item.record));
   const pages={owner:'example',from:issue};
-  let collection=0,review=0,sync=0;
+  let collection=0,sync=0;
+  const reviewed:string[][]=[];
   const run=(time:string)=>dailyTick(db,directory.path,at(time),{pages},{
     async collect(day,path){assert.equal(day,issue); collection++;writeJsonFile(path,first);},
-    async assess(manifest){review++;const m=readManifest(manifest);return {schemaVersion:2,manifestHash:m.manifestHash,entries:m.recoveryOf ? [{
-      primary:record.alias,eventKind:'technical_update',topicId:'compiler',title:'编译器支持 GPU 代码生成',
-      reasonToRead:'新增编译路径',summary:{digest:'新增 GPU 编译路径。'}}] : []};},
+    async assess(manifest){
+      const m=readManifest(manifest);
+      const aliases=m.collection.records.map(item=>item.alias);
+      reviewed.push(aliases);
+      if (aliases.includes(rejected.alias)) deliver(record);
+      return {schemaVersion:2,manifestHash:m.manifestHash,entries:aliases.includes(record.alias) ? [{
+        primary:record.alias,eventKind:'technical_update',topicId:'compiler',title:'编译器支持 GPU 代码生成',
+        reasonToRead:'新增编译路径',summary:{digest:'新增 GPU 编译路径。'}}] : []};
+    },
     async enrich(){},async sync(){if(++sync===1)throw Error('offline');},
   });
-  assert.equal(scheduleSlot(at('17:40')).slot,'1740');
+  assert.equal(scheduledIssue(at('13:39')),null);
+  assert.equal(scheduledIssue(at('13:40')),issue);
+  assert.equal(scheduledIssue(at('23:59')),issue);
   assert.equal(await run('13:39'),'waiting');
   assert.equal(await run('13:40'),'no-edition');
-  db.prepare('INSERT INTO collection_supplement VALUES (?,?,?)').run(record.alias,issue,JSON.stringify(record.record));
-  assert.equal(await run('14:39'),'no-edition');
-  await assert.rejects(run('14:40'),/offline/);
-  assert.equal(await run('14:42'),'synced');
+  deliver(rejected);
+  assert.equal(await run('13:41'),'no-edition');
+  assert.deepEqual(reviewed,[[first.collection.records[0].alias],[rejected.alias]]);
+  assert.equal(db.prepare('SELECT alias FROM collection_supplement').get()?.alias,record.alias);
+  await assert.rejects(run('13:42'),/offline/);
+  assert.equal(getReport(db,issue).items.length,1);
+  assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
+  assert.equal(await run('13:43'),'synced');
+  assert.equal(await run('14:39'),'synced');
+  assert.equal(sync,2);
+  assert.equal(await run('14:40'),'synced');
   assert.equal(await run('14:47'),'synced');
   assert.equal(await run('17:40'),'synced');
-  assert.deepEqual([collection,review,sync],[1,2,3]);
+  assert.deepEqual(reviewed,[[first.collection.records[0].alias],[rejected.alias],[record.alias]]);
+  assert.deepEqual([collection,sync],[1,2]);
+  const day=join(directory.path,issue);
+  const marker=join(day,'synced.json');
+  assert.deepEqual(readdirSync(day).filter(name=>/^(checked|synced)/.test(name)).sort(),['checked.json','synced.json']);
   const row=getReport(db,issue).items[0];
-  // Old markers contain a count but cannot prove the right content was served.
-  writeJsonFile(join(directory.path,issue,'synced-1740.json'),{count:1});
+  // A count alone cannot prove the right content was served.
+  writeJsonFile(marker,{count:1});
   assert.equal(await run('17:41'),'synced');
-  assert.equal(sync,4);
-  db.prepare('UPDATE event_revision SET title=? WHERE id=?').run('编译器新增 GPU 代码生成路径',row.revision_id);
+  assert.equal(sync,3);
+  // An installation upgraded mid-day can have only the old keyed marker.
+  renameSync(marker,join(day,'synced-1440.json'));
   assert.equal(await run('17:42'),'synced');
+  assert.equal(sync,3);
+  db.prepare('UPDATE event_revision SET title=? WHERE id=?').run('编译器新增 GPU 代码生成路径',row.revision_id);
   assert.equal(await run('17:43'),'synced');
-  assert.deepEqual([collection,review,sync],[1,2,5]);
+  assert.equal(await run('17:44'),'synced');
+  assert.deepEqual([collection,reviewed.length,sync],[1,3,4]);
   assert.equal(row.section,'new');
   decide(db,{itemId:row.item_id,expectedVersion:0,action:'archive',requestId:'archive-1'});
   await runRepositoryJob(db,signal,{...empty,search:async()=>{throw Error('offline');}});

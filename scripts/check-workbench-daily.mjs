@@ -84,15 +84,18 @@ try {
   await retryDue(db,()=>sources,async () => '<rss><item><pubDate>'+window.from+'</pubDate>'+
     '<title>Compiler adds GPU code generation</title><link>https://blog.example.org/article</link></item></rss>');
   assert.equal(retryNotice(db),'');
-  assert.equal(await tick('14:40'),'synced');
+  assert.equal(await tick('13:42'),'synced');
   assert.equal(db.prepare('SELECT count(*) n FROM daily_report_item').get().n,1);
-  assert.equal(await tick('14:41'),'synced');
+  assert.equal(await tick('13:43'),'synced');
   assert.equal(syncs,1);
   db.exec("UPDATE event_revision SET title='编译器支持新的 GPU 代码生成路径'");
-  assert.equal(await tick('14:42'),'synced');
+  assert.equal(await tick('13:44'),'synced');
   assert.equal(syncs,2);
   assert(remoteRead('inbox/').includes('新的 GPU'));
+  assert.equal(await tick('14:40'),'synced');
+  assert.equal(await tick('17:40'),'synced');
+  assert.equal(syncs,2);
   setup('off');
   assert.deepEqual(settings(),{enabled:false});
-  console.log(version, 'OK: fresh DB, HTTP 429, restart, recovery, review, first Git publish, dedup, same-day correction');
+  console.log(version, 'OK: fresh DB, HTTP 429, restart, immediate recovery, review, first Git publish, same-day correction, daily dedup');
 } finally { db.close(); }

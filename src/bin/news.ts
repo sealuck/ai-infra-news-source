@@ -336,19 +336,25 @@ async function main() {
         // Headless daily runs have no workbench process. Scope leases coordinate
         // this short-lived worker with any local server using the same database.
         const lock = new DatabaseSync(dbPath + '.retry.lock');
+        let schedule: ReturnType<typeof startDailySchedule>;
         try {
           try { lock.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE'); }
           catch (error) {
             if (error instanceof Error && 'errcode' in error && error.errcode === 5) return;
             throw error;
           }
+          schedule = startDailySchedule(db, resolve(process.argv[1]), { retryOnly: true });
           while (retryNotice(db)) {
-            await retryDue(db, () => configuredSources(db));
+            await retryDue(db, () => configuredSources(db), undefined, undefined, schedule?.onSupplement);
             const next = db.prepare('SELECT min(max(due,lease_until)) due FROM collection_retry').get()?.due;
             if (typeof next !== 'number') break;
             await sleep(Math.min(60_000, Math.max(1000, next - Date.now())));
           }
-        } finally { lock.close(); }
+        } finally {
+          lock.close();
+          await schedule?.idle();
+          schedule?.stop();
+        }
         return;
       }
       case 'serve': {
@@ -362,13 +368,13 @@ async function main() {
         if (development) (await import('../app/project-sandbox.js')).checkProjectSandbox();
         const server = createReviewServer(db, port, { projectAgent: (task, run) => runProjectAgent(task, db, { ...run, development }) });
         const retryStop = new AbortController();
+        let schedule: ReturnType<typeof startDailySchedule>;
         let retrying: Promise<void> | undefined;
         function checkRetry() {
-          if (!retrying) retrying = retryDue(db, () => configuredSources(db), undefined, retryStop.signal)
+          if (!retrying) retrying = retryDue(db, () => configuredSources(db), undefined, retryStop.signal, schedule?.onSupplement)
             .catch(() => console.warn('补采队列暂时不可用，稍后重试。')).finally(() => { retrying = undefined; });
         }
         let retryTimer: NodeJS.Timeout | undefined;
-        let stopSchedule: (() => void) | undefined;
         let stopRepositories: (() => Promise<void>) | undefined;
         let stopReading: (() => Promise<void>) | undefined;
         try {
@@ -378,7 +384,7 @@ async function main() {
             server.listen(port, host, () => {
               stopReading = startPaperReadingWorker(db);
               stopRepositories = startRepositoryJobs(db);
-              stopSchedule = startDailySchedule(db, resolve(process.argv[1]));
+              schedule = startDailySchedule(db, resolve(process.argv[1]));
               checkRetry();
               retryTimer = setInterval(checkRetry, 15_000).unref();
               void monthlyAwards(root).then(result => {
@@ -390,9 +396,9 @@ async function main() {
           });
         } finally {
           clearInterval(retryTimer);
+          schedule?.stop();
           retryStop.abort();
           await retrying;
-          stopSchedule?.();
           await stopRepositories?.();
           await stopReading?.();
         }
