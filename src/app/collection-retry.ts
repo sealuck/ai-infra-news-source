@@ -12,7 +12,7 @@ import { reviewedPaper } from './paper-decisions.js';
 const minute = 60_000;
 type Batch = Awaited<ReturnType<typeof scanDaily>>;
 type Job = { issue: string; source: string; scope: string; attempts: number; checkpoint: Uint8Array };
-type Checkpoint = { pages: Interrupted['pages']; seeds?: SourceRecord[] };
+type Checkpoint = { pages: Interrupted['pages']; seeds?: SourceRecord[]; paperSearchPages?: Recovery['paperSearchPages'] };
 
 export function recoveryState(db: DatabaseSync): Recovery {
   const rows = db.prepare('SELECT quota, until_ms FROM collection_cooldown WHERE until_ms > ?').all(Date.now());
@@ -36,13 +36,15 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     ON CONFLICT(issue,source,scope) DO UPDATE SET due=max(due,excluded.due),
     attempts=max(attempts,excluded.attempts), checkpoint=excluded.checkpoint`);
   for (const task of state.pending) {
-    const attempts = job && task.source === job.source && task.scope === job.scope ? job.attempts + 1 : 0;
+    // A successful page advance is ordinary work, not another failed attempt.
+    const attempts = !task.continuation && job && task.source === job.source && task.scope === job.scope ? job.attempts + 1 : 0;
     const quota = task.source === 'github-pr' ? 'api.github.com/search' : 'api.github.com';
     const waitingForGitHub = task.source.startsWith('github-') && state.cooldowns.get(quota) === task.due;
     const due = waitingForGitHub ? task.due : Math.max(task.due, Date.now() + minute * Math.min(60, 2 ** attempts));
     const seeds = task.source === 'papers' ? state.seeds ?? batch.records.filter(r => r.source !== 'arxiv')
       : task.source === 'x-reply-context' ? replySeeds(batch.records, task.scope) : undefined;
-    const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds }), { level: 1 });
+    const paperSearchPages = task.source === 'papers' ? state.paperSearchPages : undefined;
+    const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds, paperSearchPages }), { level: 1 });
     put.run(issue, task.source, task.scope, due, attempts, checkpoint);
   }
   if (!job && !state.pending.length) return false;
@@ -111,6 +113,7 @@ function select(job: Job, current: Sources, state: Recovery, checkpoint: Checkpo
       if (!input.feeds.length) return;
       break;
     case 'papers':
+      state.paperSearchPages = checkpoint.paperSearchPages;
       input.paperTracking = current.paperTracking;
       input.paperCategories = current.paperCategories;
       input.categories = current.categories;
@@ -138,9 +141,14 @@ export function retryNotice(db: DatabaseSync) {
   const names: Record<string,string> = { papers: '论文检索', 'official-feed': '官方博客', x: 'X', 'x-reply-context': 'X 原帖',
     'github-release': 'GitHub Release', 'github-pr': 'GitHub PR', 'github-release-tag': 'GitHub 版本',
     'gitcode-release': 'GitCode Release', 'gitcode-pr': 'GitCode PR' };
-  const labels = rows.map(row => (names[String(row.source)] ?? row.source) + ' ' + row.n + ' 项').join('、');
+  // A single paper job covers multiple queries, pages and possibly many papers.
+  const labels = rows.map(row => row.source === 'papers' ? names.papers
+    : (names[String(row.source)] ?? row.source) + ' ' + row.n + ' 项').join('、');
   const due = Math.min(...rows.map(row => Number(row.at_ms)));
   const when = due <= Date.now() ? '即将' : '预计北京时间 ' + new Date(due + 8 * 3600_000).toISOString().slice(5,16).replace('T',' ') + ' ';
+  if (rows.length === 1 && rows[0].source === 'papers') {
+    return '论文检索尚未完成，' + when + '自动继续检索。新找到的论文将优先在当期评审，跨日后转入下一期。';
+  }
   return labels + '未采全，' + when + '自动重试。补回后优先在当期评审，跨日后转入下一期。';
 }
 

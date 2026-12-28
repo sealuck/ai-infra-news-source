@@ -85,6 +85,7 @@ export async function requestLlmJson(options: ReturnType<typeof llmSettings>,
 }
 
 const quotaReason = '日报不限制篇数。请单独判断该论文的技术贡献与启用方向，已有相同成果时指出具体重复项。';
+const missingDecision = '上一轮未给出该论文的评审结论。请独立判断，返回完整条目或在 paperExclusions 给出具体未入选原因。';
 function quotaExclusion(reason: string) {
   return /(?:报道|日报|本批|本期|入选|收录|版面|篇幅|条数|篇数|选稿|优先|未在).{0,14}(?:名额|配额|篇幅有限|篇幅限制|数量限制|条数限制|篇数限制)|(?:名额|篇幅|版面)(?:已满|有限|不足|限制|所限|用尽)|(?:受限于|限于)(?:篇幅|版面|名额)|(?:editorial|selection|daily) (?:quota|limit)/i.test(reason);
 }
@@ -406,7 +407,8 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
     const ask = async (data: typeof input, repair?: { primary: string; reason: string }) =>
       await requestLlmJson(options, [
         { role: 'system', content: guidance + (repair
-          ? '\n只重写 repair.primary 对应的一条，返回一条完整的 entries。其他候选仅可用作参考。按错误原因改正，不保留无依据的论断。若该论文的实际贡献不属任何允许方向，只返回其 paperExclusions 理由和空 entries。' : '') },
+          ? repair.reason === missingDecision ? '\n仅评审 repair.primary 指定的论文。' + missingDecision
+            : '\n只重写 repair.primary 对应的一条，返回一条完整的 entries。其他候选仅可用作参考。按错误原因改正，不保留无依据的论断。若该论文的实际贡献不属任何允许方向，只返回其 paperExclusions 理由和空 entries。' : '') },
         { role: 'user', content: JSON.stringify({ ...data, repair }) },
       ], request) as Draft;
     const saved = cache.read() as (Draft & { split?: boolean }) | undefined;
@@ -520,6 +522,14 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
         && typeof row.reason==='string' && quotaExclusion(row.reason) && !entries.some(e=>e.primary===row.alias))
         repairs.set(row.alias,quotaReason);
     }
+    // A valid JSON batch can still silently omit individual papers. Recheck
+    // only those without a decision, including omissions in old checkpoints.
+    const explained = new Set((Array.isArray(draft.paperExclusions) ? draft.paperExclusions : [])
+      .filter(row => typeof row?.reason === 'string' && row.reason.trim()).map(row => row.alias));
+    for (const alias of available) {
+      if (records.get(alias)?.source === 'arxiv' && !repairs.has(alias) && !explained.has(alias)
+        && !entries.some(e => e.primary === alias)) repairs.set(alias, missingDecision);
+    }
     for (const [primary, reason] of repairs) {
       if (entries.some(entry => entry.primary === primary)) continue;
       const groups = batch.groups.filter(group => group.includes(primary));
@@ -532,7 +542,7 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
           const retry = await ask({ ...input, candidates, eventGroups: groups, xGroups: xGroups.filter(g=>g.includes(primary)),
             topics: paper ? topics.filter(t => paperTopicIds.includes(String(t.id))) : topics }, { primary, reason: feedback });
           const rejection = retry?.paperExclusions?.[0];
-          if (paper && (reason === outsidePaperTopics || reason === quotaReason) &&
+          if (paper && (reason === outsidePaperTopics || reason === quotaReason || reason === missingDecision) &&
               Array.isArray(retry?.entries) && !retry.entries.length && Array.isArray(retry.paperExclusions) &&
               retry.paperExclusions?.length === 1 && rejection?.alias === primary &&
               typeof rejection.reason === 'string' && rejection.reason.trim() && !quotaExclusion(rejection.reason)) {

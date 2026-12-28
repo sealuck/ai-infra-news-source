@@ -13,10 +13,12 @@ export interface Interrupted {
   scope: string;
   due: number;
   pages: Record<string, string>;
+  continuation?: boolean;
 }
 
 export interface Recovery {
   reviewed?: (id: string, version: string) => boolean;
+  paperSearchPages?: Record<string, number>;
   cooldowns: Map<string, number>;
   pending: Interrupted[];
   pages?: Record<string, string>;
@@ -27,8 +29,14 @@ export interface Recovery {
   signal?: AbortSignal;
 }
 
-type Attempt = Interrupted & { failures: Map<string, number>; bytes: number };
+type Attempt = Interrupted & { failures: Map<string, number>; bytes: number; metadataFailures: Set<string> };
 const reserveGitHub = githubBudget(readHtml);
+
+// Discovery can change even when the URL is identical. Only paper-search's
+// validated, version-specific metadata cache may survive a paper retry.
+function reusePages(source: string) {
+  return source !== 'papers' && source !== 'arxiv';
+}
 
 // Associate nested fetches (including fallbacks and pagination) with the
 // configured scope that can be replayed, never with an arbitrary input URL.
@@ -37,8 +45,17 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
   const requests: Record<string, number> = {};
   const retries: Record<string, number> = {};
   const { cooldowns, pending } = recovery;
+  function deferPapers(reason?: 'pagination') {
+    const unit = contexts.getStore();
+    // The rolling feed will move on to the next edition.
+    if (unit?.source === 'papers' && Date.now() < Date.parse(window.until) + 86_400_000) {
+      unit.due = Date.now() + 5 * 60_000;
+      unit.continuation = reason === 'pagination';
+    }
+  }
   async function run<T>(source: string, scope: string, task: () => Promise<T>, complete: (result: T) => boolean) {
-    const unit: Attempt = { source, scope, due: 0, pages: {}, failures: new Map(), bytes: 0 };
+    const unit: Attempt = { source, scope, due: 0, pages: {}, failures: new Map(), bytes: 0, metadataFailures: new Set() };
+    const initialPages = source === 'papers' ? { ...recovery.paperSearchPages } : undefined;
     const result = await contexts.run(unit, task);
     const index = pending.findIndex(x => x.source === source && x.scope === scope);
     if (complete(result)) {
@@ -49,10 +66,16 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       const due = Math.max(Date.now() + 5 * 60_000 * 2 ** (recovery.replyAttempts ?? 0), ...unit.failures.values());
       if (index >= 0) pending.splice(index, 1);
       pending.push({ source, scope, due, pages: {} });
-    } else if (unit.failures.size && source !== 'x-reply-context') {
-      const due = Math.min(...unit.failures.values());
+    } else if ((unit.failures.size || unit.due) && source !== 'x-reply-context') {
+      // An incomplete result must not shorten an explicit rate-limit delay.
+      const due = unit.failures.size ? Math.min(...unit.failures.values()) : unit.due;
       const previous = index < 0 ? undefined : pending.splice(index, 1)[0];
-      pending.push({ source, scope, due, pages: { ...recovery.pages, ...previous?.pages, ...unit.pages } });
+      const pages = reusePages(source) ? { ...recovery.pages, ...previous?.pages, ...unit.pages } : {};
+      // Re-read the pages that produced unverified candidates on a transport
+      // failure. A permanent metadata miss must not block later pages.
+      if (initialPages && unit.metadataFailures.size) recovery.paperSearchPages = initialPages;
+      const continuation = unit.continuation && !unit.failures.size;
+      pending.push({ source, scope, due, pages, ...(continuation ? { continuation } : {}) });
     }
     return result;
   }
@@ -72,14 +95,15 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
         return announced > window.from && announced <= window.until && rows.length > 0;
       } catch { return false; }
     }
-    const saved = recovery.pages?.[key];
-    if (saved !== undefined) {
-      if (usable(saved)) return saved;
-      delete recovery.pages![key];
-    }
+    const cacheable = unit && reusePages(unit.source);
+    const saved = cacheable ? recovery.pages?.[key] : undefined;
+    if (saved !== undefined && usable(saved)) return saved;
     const signals = [metadata ? undefined : deadline, budget, recovery.signal].filter((s): s is AbortSignal => !!s);
     const signal = AbortSignal.any(signals);
-    const failed = (at: number) => unit?.failures.set(key, at);
+    const failed = (at: number) => {
+      unit?.failures.set(key, at);
+      if (metadata) unit?.metadataFailures.add(key);
+    };
     async function attempt() {
       if (signal?.aborted) {
         failed(Date.now() + 60_000);
@@ -88,14 +112,14 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       requests[host] = (requests[host] ?? 0) + 1;
       const body = await transport(url, signal);
       unit?.failures.delete(key);
+      unit?.metadataFailures.delete(key);
       if (!usable(body)) {
         // A successful HTTP response can precede the actual announcement.
-        // Bound retries: the rolling feed will move on to the next edition.
-        if (Date.now() < Date.parse(window.until) + 86_400_000) failed(Date.now() + 5 * 60_000);
+        deferPapers();
         return body;
       }
       // Only persist a bounded set of already successful pages on interruption.
-      if (unit && (unit.bytes += Buffer.byteLength(body)) <= 16 * 1024 * 1024) unit.pages[key] = body;
+      if (cacheable && (unit.bytes += Buffer.byteLength(body)) <= 16 * 1024 * 1024) unit.pages[key] = body;
       return body;
     }
     for (let n = 0; ; n++) {
@@ -132,6 +156,6 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       }
     }
   }
-  return { run, requests, retries, read: (url: string, budget?: AbortSignal) => request(url, budget),
+  return { run, requests, retries, deferPapers, read: (url: string, budget?: AbortSignal) => request(url, budget),
     readPaperMetadata: (url: string, budget?: AbortSignal) => request(url, budget, true) };
 }

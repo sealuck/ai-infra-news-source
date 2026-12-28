@@ -10,7 +10,8 @@ import { sectionFor, type issueWindow } from '../core/time.js';
 import { root } from '../db/connection.js';
 import { parsePaper, plainText, readHtml, SourceHttpError } from './arxiv.js';
 import { arxivApiQuery, arxivAtomPage, arxivSearchPhrases, arxivVersionRecord, arxivXmlField as field } from './arxiv-atom.js';
-import { expectedArxivRssDates } from './arxiv-schedule.js';
+import { scanCategoryUpdates } from './arxiv-updates.js';
+import { arxivRssSchedule, expectedArxivRssDates } from './arxiv-schedule.js';
 import { authorSearchIdentity, bindOpenAlexAuthors, bylineMatches, openAlexArxivCandidate, openAlexAuthorsPage,
   openAlexAuthorUrl, paperAuthors, signatureMatches, type AuthorProfile } from './paper-author-sources.js';
 
@@ -104,11 +105,12 @@ export function paperSearchPage(html: string) {
 export async function collectInterestPapers(tracking: PaperTracking, window: Window,
   linkedRecords: LinkedRecords = { ready: Promise.resolve(), available: () => [] }, read: Read = readHtml,
   categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'], cacheMetadata = read === readHtml, readMetadata = read,
-  reviewed?: (id: string, version: string) => boolean) {
+  reviewed?: (id: string, version: string) => boolean, deferPapers?: (reason?: 'pagination') => void, searchPages: Record<string, number> = {}) {
   const { interests } = tracking;
   const coverage: Collection['coverage'] = [];
   const records = new Map<string, { record: SourceRecord; origins: Origin[] }>();
   const candidates = new Map<string, { id: string; preview?: Preview; origins: Origin[] }>();
+  const verified = new Map<string, SourceRecord>();
   const lower = new Date(Date.parse(window.until) - interests.retrieval.lookbackDays * 86_400_000).toISOString();
   const gaps = (source: string, scope: string, status: 'complete' | 'partial' | 'failed', cursor: string | null, error: string | null, note?: string) =>
     coverage.push({ source, scope, status, cursor, error, ...(note ? { note } : {}) });
@@ -135,18 +137,31 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     } else candidates.set(id, { id, preview, origins: [origin] });
   }
 
+  function consider(row: Preview, url: string) {
+    const result = match(row);
+    if (!result.eligible) return;
+    if (interests.channels.topics.enabled) for (const scope of result.topics) {
+      candidate(row.id, { channel: 'topics', scope, url }, row);
+    }
+    for (const profile of matchByline(row.authors)) {
+      candidate(row.id, { channel: 'authors', scope: profile.name, url, evidence: 'byline' }, row);
+    }
+  }
+
   let earliestRequest = 0;
-  const stopSearchingAt = Date.now() + 60_000;
+  const timeBudgetReached = new Error('Paper request time budget reached');
+  const discoveryStart = Date.now();
+  let stopSearchingAt = discoveryStart + 60_000;
   const paperCooldowns = new Map<string, SourceHttpError>();
   let openAlexCooldown: SourceHttpError | undefined;
   async function paced(url: string, deadline: number, timeoutMs: number, request = read) {
     const host = new URL(url).hostname;
     const cooldown = paperCooldowns.get(host);
     if (cooldown) throw new Error('等待 ' + host + ' 限流恢复，本次未发送请求');
-    if (Math.max(Date.now(), earliestRequest) >= deadline) throw new Error('Paper request time budget reached');
+    if (Math.max(Date.now(), earliestRequest) >= deadline) throw timeBudgetReached;
     await delay(Math.max(0, earliestRequest - Date.now()));
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error('Paper request time budget reached');
+    if (remaining <= 0) throw timeBudgetReached;
     earliestRequest = Date.now() + interests.retrieval.requestIntervalMs;
     try { return await request(url, AbortSignal.timeout(Math.min(timeoutMs, remaining))); }
     catch (error) {
@@ -157,7 +172,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   async function readOpenAlex(url: string, deadline = stopSearchingAt) {
     if (openAlexCooldown) throw new Error('等待 OpenAlex 限流恢复，本次未发送请求');
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error('OpenAlex request time budget reached');
+    if (remaining <= 0) throw timeBudgetReached;
     try { return await read(url, AbortSignal.timeout(Math.min(6500, remaining))); }
     catch (error) {
       if (error instanceof SourceHttpError && error.status === 429) openAlexCooldown = error;
@@ -166,12 +181,12 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   }
   let useDatedTopicSearch = true;
   let usableAuthorFeed = false;
+  const { dates: expectedDates, holiday } = arxivRssSchedule(window);
   if ((interests.channels.topics.enabled || profiles.length) && categories.length) {
     const rss = 'https://rss.arxiv.org/rss/' + categories.join('+');
-    const expectedDates = expectedArxivRssDates(window);
     if (!expectedDates.length) {
       gaps('paper-rss', categories.join(','), 'complete', rss, null,
-        '本期处于 arXiv 周末公告间隔，跳过 RSS。' + (interests.channels.topics.enabled
+        (holiday ? 'arXiv 因假期调整公告时间，本期没有计划发布的 RSS。' : '本期处于 arXiv 周末公告间隔，跳过 RSS。') + (interests.channels.topics.enabled
           ? '按关键词跨分区回查近 ' + interests.retrieval.lookbackDays + ' 天。' : ''));
     } else {
       try {
@@ -188,14 +203,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
         }
         if (currentBatch) for (const row of rows) {
           if (row.announceType) announcements.set(row.id, { announced, type: row.announceType, url: rss });
-          const result = match(row);
-          if (!result.eligible) continue;
-          if (interests.channels.topics.enabled) for (const scope of result.topics) {
-            candidate(row.id, { channel: 'topics', scope, url: rss }, row);
-          }
-          for (const profile of matchByline(row.authors)) {
-            candidate(row.id, { channel: 'authors', scope: profile.name, url: rss, evidence: 'byline' }, row);
-          }
+          consider(row, rss);
         }
         const usableBatch = currentBatch && rows.length > 0;
         const coverageNote = !currentBatch ? 'RSS 批次不属于当期，已按日期补查'
@@ -210,6 +218,25 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
         usableAuthorFeed = !useDatedTopicSearch && rows.every(row => row.authors.length > 0);
         gaps('paper-rss', categories.join(','), 'partial', rss, coverageNote);
       } catch (error) { gaps('paper-rss', categories.join(','), 'failed', rss, String(error)); }
+      if (useDatedTopicSearch && ((interests.channels.topics.enabled && activeTopics.length) || profiles.length)) {
+        // Even a successful API scan is not an announcement. Recheck the feed
+        // later for delayed papers and cross-listings, using the original issue.
+        deferPapers?.();
+        // Only an abnormal RSS batch needs the larger budget. Within the
+        // 100 s discovery deadline, reserve 10 s for other searches and
+        // another 10 s for linked pages even if paging takes the full 80 s.
+        stopSearchingAt = discoveryStart + 90_000;
+        const updates = await scanCategoryUpdates(categories, window.until,
+          url => paced(url, discoveryStart + 80_000, 20_000), (paper, url) => {
+            consider({ ...paper, day: (paper.updated ?? paper.submitted).slice(0, 10) }, url);
+            if (!candidates.has(paper.id)) return;
+            const record = arxivVersionRecord(paper);
+            if (record) verified.set(paper.id, record);
+          });
+        gaps('paper-updates', categories.join(','),
+          updates.error ? (updates.pages ? 'partial' : 'failed') : 'complete', updates.cursor, updates.error,
+          '按最后更新时间回查 48 小时，读取 ' + updates.pages + ' 页，窗口内 ' + updates.count + ' 个论文版本。');
+      }
     }
   }
 
@@ -283,17 +310,29 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   if (rssOnly.length) gaps('paper-authors-rss', rssOnly.map(profile => profile.name).join(', '), 'partial', null,
     '按已订阅的 RSS 板块匹配论文署名，板块以外的投稿未通过作者索引补查。');
 
-  const startSearch = (search: PaperSearch) => ({ ...search, page: 0, done: false, retried: false,
-    incomplete: false, cursor: null as string | null, error: null as string | null });
+  // While waiting for a scheduled announcement, refresh the first page for
+  // late index entries. On days without an announcement, finish one pass.
+  const searchPageSize = Math.min(interests.retrieval.pageSize, 50);
+  const maxPages = interests.retrieval.maxPages;
+  const previous = { ...searchPages };
+  for (const key of Object.keys(searchPages)) delete searchPages[key];
+  const startSearch = (search: PaperSearch) => {
+    const key = hash([window.issue, lower, searchPageSize, maxPages, search]);
+    const next = previous[key] ?? 0;
+    return { ...search, key, next, page: expectedDates.length ? 0 : next, done: false, retried: false,
+      incomplete: false, cursor: null as string | null, error: null as string | null };
+  };
   const searches = Array.from({ length: Math.max(topicGroups.length, authorGroups.length, openAlexGroups.length) }, (_, index) =>
     [openAlexGroups[index], topicGroups[index], authorGroups[index]]).flat().filter(search => search !== undefined).map(startSearch);
-  const searchPageSize = Math.min(interests.retrieval.pageSize, 50);
   const searchCooldown = (search: PaperSearch) => search.provider === 'openalex' ? openAlexCooldown
     : paperCooldowns.get(search.provider === 'topics' ? 'arxiv.org' : 'export.arxiv.org');
-  const pending = (search: typeof searches[number]) => !search.done && search.page < interests.retrieval.maxPages
+  const pending = (search: typeof searches[number]) => !search.done && search.page < maxPages
     && !searchCooldown(search);
-  while (pagesRemaining > 0 && Date.now() < stopSearchingAt && searches.some(pending)) {
-    for (const search of searches.filter(pending)) {
+  // With more queries than requests, finish the outstanding pages first.
+  // A new pass through the whole set starts when all groups have caught up.
+  if (searches.length >= pagesRemaining) for (const search of searches) search.page = search.next;
+  paging: while (pagesRemaining > 0 && Date.now() < stopSearchingAt && searches.some(pending)) {
+    for (const search of searches.filter(pending).sort((a, b) => a.next - b.next)) {
       if (pagesRemaining <= 0 || Date.now() >= stopSearchingAt) break;
       if (!pending(search)) continue;
       pagesRemaining--;
@@ -354,11 +393,15 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
             }
           }
         }
-        search.page++;
+        search.page = Math.max(search.page + 1, search.next);
+        search.next = search.page;
         search.error = null;
         search.incomplete ||= result.size < result.entries;
         search.done = Number.isFinite(result.total) ? search.page * searchPageSize >= result.total : result.entries < searchPageSize;
       } catch (error) {
+        // Pacing can consume the last seconds before a request is even sent.
+        // Leave this page pending instead of treating the query as finished.
+        if (error === timeBudgetReached) break paging;
         const canRetry = !search.retried && error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name);
         search.retried ||= canRetry;
         search.done = !canRetry;
@@ -370,6 +413,8 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
       }
     }
   }
+  const morePages = searches.some(pending);
+  if (morePages) deferPapers?.(expectedDates.length ? undefined : 'pagination');
   for (const search of searches) {
     const cooldown = searchCooldown(search);
     const unfinished = cooldown ? 'Rate limit paused further searches'
@@ -447,7 +492,13 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     return fillsGap;
   });
   const shortlisted = [...new Set([...ranked.filter(entry => entry.configured), ...representatives, ...ranked])].map(entry => entry.item);
-  const metadataRequest = (url: string) => paced(url, Number.POSITIVE_INFINITY, 12_000, readMetadata);
+  let metadataBlocked = false;
+  const metadataRequest = (url: string) => {
+    // A search on the same host may have exhausted its quota before
+    // readMetadata can run and register a transport failure.
+    metadataBlocked ||= paperCooldowns.has(new URL(url).hostname);
+    return paced(url, Number.POSITIVE_INFINITY, 12_000, readMetadata);
+  };
   async function retryMetadata<T>(request: () => Promise<T>): Promise<T> {
     try { return await request(); }
     catch (error) {
@@ -459,10 +510,10 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   }
   const cacheFile = (url: string) => join(root, 'var', 'paper-metadata-cache', hash(url) + '.json');
   async function cachedMetadata(url: string, pinned: boolean): Promise<string | undefined> {
-    if (!cacheMetadata) return undefined;
+    if (!cacheMetadata || !pinned) return undefined;
     try {
       const saved = JSON.parse(await readFile(cacheFile(url), 'utf8')) as { url: string; at: number; body: string };
-      if (saved.url === url && (pinned || Date.now() - saved.at < interests.retrieval.cacheHours * 3_600_000)) return saved.body;
+      if (saved.url === url) return saved.body;
     } catch { /* Cache miss. */ }
     return undefined;
   }
@@ -473,21 +524,21 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     }
   }
 
-  const verified = new Map<string, SourceRecord>();
   const batchUrl = (ids: string[]) => arxivApiQuery({ id_list: [...ids].sort().join(','), max_results: String(ids.length) });
   async function fetchBatch(url: string, ids: string[]) {
-    const cached = await cachedMetadata(url, ids.every(id => /v\d+$/.test(id)));
+    const pinned = ids.every(id => /v\d+$/.test(id));
+    const cached = await cachedMetadata(url, pinned);
     const body = cached ?? await retryMetadata(() => metadataRequest(url));
     const returned = arxivAtomPage(body).papers.map(arxivVersionRecord).filter(paper => paper !== undefined);
     for (const id of ids) {
       const matches = returned.filter(paper => id === paper.externalId + paper.revisionKey || id === paper.externalId);
       if (matches.length === 1) verified.set(id, matches[0]);
     }
-    if (!cached && ids.every(id => verified.has(id))) saveMetadata(url, body);
+    if (pinned && !cached && ids.every(id => verified.has(id))) saveMetadata(url, body);
   }
 
   const missing = new Set<string>();
-  for (const batch of batches(shortlisted, 20)) {
+  for (const batch of batches(shortlisted.filter(item => !verified.has(item.id)), 20)) {
     const ids = batch.map(item => item.id);
     const url = batchUrl(ids);
     try {
@@ -510,10 +561,17 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
       const body = cached ?? await retryMetadata(() => metadataRequest(url));
       const paper = parsePaper(body, id);
       assert(paper.submitted?.precision === 'instant', 'Missing precise submission timestamp');
-      if (!cached) saveMetadata(url, body);
+      if (!cached && /v\d+$/.test(id)) saveMetadata(url, body);
       verified.set(id, paper);
     } catch (error) {
       gaps('paper-metadata', id, 'failed', url, 'Batch response omitted usable version metadata; abstract page: ' + String(error));
+    }
+  }
+  if (metadataBlocked) {
+    Object.assign(searchPages, previous);
+  } else if (morePages || (!expectedDates.length && searches.some(search => search.error || searchCooldown(search)))) {
+    for (const search of searches) {
+      searchPages[search.key] = search.done && !search.error ? maxPages : search.next;
     }
   }
   // A dated hit may have first appeared in an earlier RSS batch. Never infer

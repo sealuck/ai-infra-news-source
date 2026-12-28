@@ -40,7 +40,8 @@ export async function readHtml(url: string, budget?: AbortSignal) {
   const source = new URL(url);
   assert.equal(source.protocol, 'https:', 'Source URL must use HTTPS');
   const isPaperFeed = source.hostname === 'rss.arxiv.org' && source.pathname.startsWith('/rss/');
-  const isPaperSearch = source.hostname === 'arxiv.org' && /^\/(?:search|list)\//.test(source.pathname);
+  const isPaperSearch = (source.hostname === 'arxiv.org' && /^\/(?:search|list)\//.test(source.pathname))
+    || (source.hostname === 'export.arxiv.org' && source.searchParams.get('sortBy') === 'lastUpdatedDate');
   const timeout = AbortSignal.timeout(isPaperFeed ? 25_000 : isPaperSearch ? 20_000 : 12_000);
   const signal = budget ? AbortSignal.any([budget, timeout]) : timeout;
   if (isPaperFeed || isPaperSearch || source.hostname === 'export.arxiv.org') {

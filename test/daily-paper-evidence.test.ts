@@ -133,6 +133,30 @@ test('an invented editorial quota triggers an individual review with the same pa
   assert.deepEqual(result.assessment.paperExclusions,[]);
 });
 
+test('a silent paper omission reopens only that decision and accepts a reasoned rejection', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedDatabase(db);
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 429 }));
+  const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
+  const { manifest, assessment, entry } = example([current, unrelated], [{ label: '本篇题录', url: current.url }]);
+  const alias = manifest.collection.records.find(row => row.record === unrelated)!.alias;
+  const reason = '只用现有的编译器测量应用性能。';
+  let calls = 0;
+  const result = await assessDailyWithLlm(db, manifest, options, async (_, init) => {
+    const data = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    if (++calls === 1) return Response.json({ choices: [{ message: { content: JSON.stringify(assessment) } }] });
+    assert.equal(data.repair.primary, alias);
+    assert.deepEqual(data.candidates.map((c: {alias: string}) => c.alias), [alias]);
+    const decision = { entries: [], paperExclusions: [{ alias, reason }] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(decision) } }] });
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(result.assessment.entries.map(e => e.primary), [entry.primary]);
+  assert('paperExclusions' in result.assessment);
+  assert.deepEqual(result.assessment.paperExclusions, [{ alias, reason }]);
+});
+
 test('unavailable affiliations add a specific disclosure without losing supported author history or retrying the model', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());

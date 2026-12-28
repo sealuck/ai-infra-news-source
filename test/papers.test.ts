@@ -1492,16 +1492,18 @@ test('dated discovery keeps a single-word paper keyword attached to its context'
     const address = new URL(url);
     requests.push(address);
     if (address.hostname === 'rss.arxiv.org') return '<rss><channel><pubDate>Tue, 24 Nov 2026 00:00:00 +0000</pubDate></channel></rss>';
+    if (address.searchParams.get('sortBy') === 'lastUpdatedDate') return atomFeed([]);
     if (address.searchParams.has('id_list')) return atomFeed([atomEntry('2611.10001v1', { title, abstract })]);
     if (address.hostname === 'export.arxiv.org') return '<feed><opensearch:totalResults>2</opensearch:totalResults>'
       + entry('2611.10001', abstract) + entry('2611.10002', 'We present a new GPU kernel.') + '</feed>';
     assert.fail(url);
   });
-  assert.deepEqual(requests.map(url => url.hostname), ['rss.arxiv.org', 'export.arxiv.org', 'export.arxiv.org']);
-  assert.match(requests[1].searchParams.get('search_query')!, /abs:"kernel"\) AND \(ti:"co-executed".*submittedDate:/);
+  assert.deepEqual(requests.map(url => url.hostname), ['rss.arxiv.org', 'export.arxiv.org', 'export.arxiv.org', 'export.arxiv.org']);
+  assert.equal(requests[1].searchParams.get('sortBy'), 'lastUpdatedDate');
+  assert.match(requests[2].searchParams.get('search_query')!, /abs:"kernel"\) AND \(ti:"co-executed".*submittedDate:/);
   assert.deepEqual(result.records.map(row => row.externalId), ['2611.10001']);
   assert.deepEqual(result.coverage.at(-1), { source: 'paper-topics', scope: topic.id, status: 'partial',
-    cursor: requests[1].href, error: 'Dated search cannot guarantee discovery of all revisions or unannounced submissions' });
+    cursor: requests[2].href, error: 'Dated search cannot guarantee discovery of all revisions or unannounced submissions' });
 });
 
 test('dated search keeps precise revision evidence and records gaps rather than guessing dates', async () => {
@@ -1521,6 +1523,7 @@ test('dated search keeps precise revision evidence and records gaps rather than 
   const result = await collectInterestPapers({ interests, authors: ['Niansong Zhang'], linkScopes: [] }, window, undefined, async url => {
     calls.push(url);
     if (url.includes('rss.arxiv.org')) return '<rss><channel><pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate></channel></rss>';
+    if (new URL(url).searchParams.get('sortBy') === 'lastUpdatedDate') return atomFeed([]);
     const ids = new URL(url).searchParams.get('id_list');
     if (ids) {
       assert.equal(ids, '2611.10001v1,2611.10003v2');
@@ -1538,7 +1541,8 @@ test('dated search keeps precise revision evidence and records gaps rather than 
   assert.equal(calls.filter(url => new URL(url).searchParams.has('id_list')).length, 1);
   assert.deepEqual(result.records.map(row => row.externalId), ['2611.10001']);
   assert.deepEqual((result.records[0].payload.discoveredBy as { channel: string }[]).map(origin => origin.channel).sort(), ['authors', 'topics']);
-  assert(result.coverage.every(row => row.status === 'partial'));
+  assert.equal(result.coverage.find(row => row.source === 'paper-updates')?.status, 'complete');
+  assert(result.coverage.filter(row => row.source !== 'paper-updates').every(row => row.status === 'partial'));
   assert.deepEqual(linkedArxivIds('https://papers.cool/arxiv/2611.10003 https://arxiv.org/pdf/2611.10003v2.pdf'), ['2611.10003', '2611.10003v2']);
 });
 
@@ -1862,6 +1866,7 @@ test('an unavailable RSS and a timed out search group still allow a later group 
     const address = new URL(url);
     requests.push(url);
     if (address.hostname === 'rss.arxiv.org') throw new Error('feed unavailable');
+    if (address.searchParams.get('sortBy') === 'lastUpdatedDate') throw new Error('category search unavailable');
     if (address.pathname === '/search/') {
       const query = address.searchParams.get('query')!;
       if (query.includes('"MLIR"')) throw new DOMException('query timed out', 'TimeoutError');
@@ -1871,12 +1876,13 @@ test('an unavailable RSS and a timed out search group still allow a later group 
     assert.equal(address.searchParams.get('id_list'), '2611.10001v1');
     return atomFeed([atomEntry('2611.10001v1', { title: 'GPU profiling' })]);
   });
-  assert.equal(requests.length, 5);
-  assert.match(new URL(requests[2]).searchParams.get('query')!, /GPU profiling/);
-  assert.match(new URL(requests[3]).searchParams.get('query')!, /MLIR/);
+  assert.equal(requests.length, 6);
+  assert.equal(new URL(requests[1]).searchParams.get('sortBy'), 'lastUpdatedDate');
+  assert.match(new URL(requests[3]).searchParams.get('query')!, /GPU profiling/);
+  assert.match(new URL(requests[4]).searchParams.get('query')!, /MLIR/);
   assert.equal(collected.records[0].externalId, '2611.10001');
   assert.deepEqual(collected.coverage.map(({ source, status }) => [source, status]), [
-    ['paper-rss', 'failed'], ['paper-topics', 'failed'], ['paper-topics', 'partial'],
+    ['paper-rss', 'failed'], ['paper-updates', 'failed'], ['paper-topics', 'failed'], ['paper-topics', 'partial'],
   ]);
 });
 
