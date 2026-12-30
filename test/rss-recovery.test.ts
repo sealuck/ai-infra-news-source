@@ -78,7 +78,7 @@ test('a failed category page keeps earlier revisions and leaves dated keyword di
       if (start === '0') return atom(['2611.10001v2'], 2);
       throw Error('Second page unavailable');
     }
-    if (url.hostname === 'arxiv.org' && url.pathname === '/search/') {
+    if (url.hostname === 'arxiv.org' && url.pathname === '/search/advanced') {
       calls.push('search');
       return '<h1>Showing 1 results</h1><li class="arxiv-result"><p class="title">MLIR compiler for TPUs</p>'
         + '<span class="abstract-full" id="2612.12346v1-abstract-full">We introduce an MLIR compiler.'
@@ -118,7 +118,7 @@ test('a slow update scan can finish after 60 seconds without starving keyword di
       t.mock.timers.tick(13_000);
       return atom([++pages === 6 ? '2611.10001v2' : '2612.12345v1'], 6);
     }
-    if (url.pathname === '/search/') {
+    if (url.pathname === '/search/advanced') {
       searched = true;
       return '<h1>No results</h1>';
     }
@@ -141,7 +141,7 @@ test('an empty RSS feed retries category discovery and a restored feed adds only
   const read = async (raw: string) => {
     const url = new URL(raw);
     if (url.hostname === 'rss.arxiv.org') return rss(round === 2 ? ['2611.10001v2', '2612.12346v1'] : []);
-    if (url.hostname === 'arxiv.org' && url.pathname === '/search/') return '<h1>No results</h1>';
+    if (url.hostname === 'arxiv.org' && url.pathname === '/search/advanced') return '<h1>No results</h1>';
     if (url.searchParams.has('id_list')) {
       const ids = url.searchParams.get('id_list')!.split(',') as Id[];
       metadata.push(...ids);

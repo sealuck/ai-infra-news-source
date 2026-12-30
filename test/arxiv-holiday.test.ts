@@ -46,7 +46,7 @@ function fixture(t: TestContext, issue: string, rateLimited = false) {
     if (url.searchParams.get('sortBy') === 'lastUpdatedDate') {
       return '<feed><opensearch:totalResults>0</opensearch:totalResults></feed>';
     }
-    if (url.hostname === 'arxiv.org' && url.pathname === '/search/') {
+    if (url.hostname === 'arxiv.org' && url.pathname === '/search/advanced') {
       if (rateLimited) {
         rateLimited = false;
         throw new SourceHttpError(429, raw, '3600');
@@ -70,10 +70,10 @@ test('a holiday keeps the configured keyword lookback without a missing RSS warn
   const issue = '2026-12-28';
   const { db, state, sources, scan, requests } = fixture(t, issue);
   const result = await scan();
-  assert.deepEqual(requests.map(url => url.pathname), ['/search/']);
+  assert.deepEqual(requests.map(url => url.pathname), ['/search/advanced']);
   assert.equal(requests[0].searchParams.get('date-from_date'), '2026-12-25');
   assert.equal(requests[0].searchParams.get('date-to_date'), issue);
-  assert.match(requests[0].searchParams.get('query') ?? '', /MLIR/);
+  assert.equal(requests[0].searchParams.get('terms-0-term'), '"MLIR"');
   const rss = result.coverage.find(row => row.source === 'paper-rss');
   assert.equal(rss?.status, 'complete');
   assert.match(rss?.note ?? '', /假期/);
@@ -92,7 +92,7 @@ test('a genuine holiday search failure waits out the rate limit and retries the 
   assert.equal(state.pending[0].due, Date.now() + 3_600_000);
   assert.doesNotMatch(retryNotice(db), /论文检索 1 项/);
   await retry();
-  assert.deepEqual(requests.map(url => url.pathname), ['/search/', '/search/']);
+  assert.deepEqual(requests.map(url => url.pathname), ['/search/advanced', '/search/advanced']);
   assert.equal(retryNotice(db), '');
 });
 
@@ -100,12 +100,13 @@ test('a legacy holiday retry with no unfinished search pages clears after a succ
   const issue = '2026-12-28';
   const { db, state, sources, scan, retry, requests } = fixture(t, issue);
   const result = await scan();
-  assert.deepEqual(state.paperSearchPages, {});
   // Older versions scheduled this job solely because the RSS feed was empty.
+  state.paperSearchPages = {};
+  delete state.paperProgress;
   state.pending.push({ source: 'papers', scope: 'discovery', due: Date.now() + 300_000, pages: {} });
   finishCollection(db, issue, sources, result, state);
   await retry();
-  assert.deepEqual(requests.map(url => url.pathname), ['/search/', '/search/']);
+  assert.deepEqual(requests.map(url => url.pathname), ['/search/advanced', '/search/advanced']);
   assert.equal(retryNotice(db), '');
 });
 

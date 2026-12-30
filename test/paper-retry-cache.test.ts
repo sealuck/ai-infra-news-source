@@ -16,6 +16,7 @@ test('paper retries refresh old discovery pages and discard raw checkpoint data,
   const urls = [
     rss,
     'https://arxiv.org/search/?query=compiler',
+    'https://arxiv.org/search/advanced?advanced=&terms-0-field=all&terms-0-term=compiler',
     'https://export.arxiv.org/api/query?search_query=kernel',
     'https://export.arxiv.org/api/query?search_query=cat:cs.PL&sortBy=lastUpdatedDate',
     'https://api.openalex.org/works?filter=author.id:A123',

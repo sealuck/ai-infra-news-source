@@ -568,9 +568,11 @@ export async function scanDaily(sources: Sources, window: Window, limit: number,
         ready: Promise.all([releaseVerification, merges, gitcode]),
         available: () => [...records, ...(recovery.seeds ?? [])].filter(record => record.source !== 'arxiv'),
       };
+      const resume = !!(recovery.paperProgress || recovery.paperSearchPages);
       const found = await collectInterestPapers(sources.paperTracking, window, seeds, read, sources.paperCategories,
         transport === readHtml, readPaperMetadata, recovery.reviewed, deferPapers, recovery.paperSearchPages ??= {},
-        { only: recovery.metadataJob?.items, failed: deferMetadata, queued: id => recovery.queuedPaperIds?.has(id) ?? false });
+        { only: recovery.metadataJob?.items, failed: deferMetadata, queued: id => recovery.queuedPaperIds?.has(id) ?? false,
+          resume, progress: recovery.paperProgress ??= {} });
       records.push(...found.records);
       coverage.push(...found.coverage);
       return;

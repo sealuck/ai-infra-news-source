@@ -12,6 +12,7 @@ import { plainText, readHtml, SourceHttpError } from './arxiv.js';
 import { arxivApiQuery, arxivAtomPage, arxivSearchPhrases, arxivVersionRecord, arxivXmlField as field } from './arxiv-atom.js';
 import { batches, verifyPaperVersions, type Announcement, type FailedLookup, type Origin, type PaperLookup } from './paper-metadata.js';
 import { rssFirstVersion } from './arxiv-rss-record.js';
+import { qualifiedSearchUrl, topicAtomUrl, topicSearchUrl } from './paper-topic-query.js';
 import { scanCategoryUpdates } from './arxiv-updates.js';
 import { arxivRssSchedule, expectedArxivRssDates } from './arxiv-schedule.js';
 import { authorSearchIdentity, bindOpenAlexAuthors, bylineMatches, openAlexArxivCandidate, openAlexAuthorsPage,
@@ -21,7 +22,15 @@ type Read = (url: string, signal?: AbortSignal) => Promise<string>;
 type Window = ReturnType<typeof issueWindow>;
 type Preview = { id: string; title: string; abstract: string; authors: string[]; day?: string; announceType?: string; categories?: string[] };
 type LinkedRecords = { ready: Promise<unknown>; available: () => SourceRecord[] };
-type RssSnapshot = { announced: string; url: string; rows: Pick<Preview, 'id' | 'announceType'>[] };
+type SnapshotRow = Omit<Preview, 'authors'> & { authors?: string[] };
+type RssSnapshot = { announced: string; url: string; rows: SnapshotRow[]; itemCount?: number };
+export type PaperProgress = {
+  feed?: { key: string; supplement: boolean; bylines: boolean };
+  completedCategories?: string[];
+  categoryPolicy?: string;
+  groups?: Record<string, { stalled: number; fallback: boolean }>;
+  linkPages?: string[];
+};
 
 async function savedRss(date: string): Promise<RssSnapshot | undefined> {
   try {
@@ -30,6 +39,16 @@ async function savedRss(date: string): Promise<RssSnapshot | undefined> {
       && Array.isArray(snapshot.rows) && snapshot.rows.every((row: Preview) => typeof row?.id === 'string')) return snapshot;
   } catch { /* Missing, legacy or incomplete snapshot. */ }
   return undefined;
+}
+
+// A rolling feed cannot answer for an older issue. Legacy snapshots may
+// lack bylines or a raw item count; preserve known truncation when present.
+export function restoreRss(snapshot: RssSnapshot | undefined, categories: string[]) {
+  const saved = snapshot?.url.split('/rss/')[1]?.split('+') ?? [];
+  if (!snapshot || !categories.every(category => saved.includes(category))
+    || !snapshot.rows.every(row => row.title && row.abstract)) return { announced: '', rows: [], itemCount: 0 };
+  return { announced: snapshot.announced, itemCount: snapshot.itemCount ?? snapshot.rows.length,
+    rows: snapshot.rows.map(row => ({ ...row, authors: row.authors ?? [] })) };
 }
 
 export function lowFirstVersions(count: number, history: number[]) {
@@ -104,7 +123,8 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   linkedRecords: LinkedRecords = { ready: Promise.resolve(), available: () => [] }, read: Read = readHtml,
   categories = ['cs.PL', 'cs.DC', 'cs.AR', 'cs.PF'], cacheMetadata = read === readHtml, readMetadata = read,
   reviewed?: (id: string, version: string) => boolean, deferPapers?: (reason?: 'pagination') => void, searchPages: Record<string, number> = {},
-  retry?: { only?: PaperLookup[]; failed: (items: FailedLookup[]) => void; queued?: (id: string) => boolean }) {
+  retry?: { only?: PaperLookup[]; failed: (items: FailedLookup[]) => void; queued?: (id: string) => boolean;
+    resume: boolean; progress: PaperProgress }) {
   const { interests } = tracking;
   const coverage: Collection['coverage'] = [];
   const records = new Map<string, { record: SourceRecord; origins: Origin[] }>();
@@ -202,67 +222,97 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     return finish(remaining);
   }
 
+  const progress = retry?.progress ?? {};
+  const historical = retry?.resume && Date.now() >= Date.parse(window.until) + 86_400_000;
+  const policy = paperInterestHash(interests);
+  const resumingPages = Object.keys(progress.groups ?? {}).length > 0 ||
+    Object.values(searchPages).some(next => next < interests.retrieval.maxPages);
   let useDatedTopicSearch = true;
   let usableAuthorFeed = false;
   const { dates: expectedDates, holiday } = arxivRssSchedule(window);
   if ((interests.channels.topics.enabled || profiles.length) && categories.length) {
     const rss = 'https://rss.arxiv.org/rss/' + categories.join('+');
+    const feedKey = hash([window.issue, rss, policy, profiles.map(p => p.aliases)]);
     if (!expectedDates.length) {
       gaps('paper-rss', categories.join(','), 'complete', rss, null,
         (holiday ? 'arXiv 因假期调整公告时间，本期没有计划发布的 RSS。' : '本期处于 arXiv 周末公告间隔，跳过 RSS。') + (interests.channels.topics.enabled
           ? '按关键词跨分区回查近 ' + interests.retrieval.lookbackDays + ' 天。' : ''));
     } else {
-      try {
-        const { announced, rows, itemCount } = paperRss(await paced(rss, stopSearchingAt, 28_000));
-        const currentBatch = announced > window.from && announced <= window.until;
-        const unusuallySmall = cacheMetadata && currentBatch && rows.length > 0 && await unusualBatch(rss, announced, rows);
-        if (currentBatch && rows.length && cacheMetadata) {
-          try {
-            writeJsonFile(join(root, 'var', 'paper-backtest', announced.slice(0, 10) + '.json'), {
-              announced, url: rss, rows,
-            });
-          } catch { /* An unavailable backtest cache must not stop paper collection. */ }
-        }
-        if (currentBatch) for (const row of rows) {
-          if (row.announceType && announcements.get(row.id)?.type !== 'new')
-            announcements.set(row.id, { announced, type: row.announceType, url: rss });
-          consider(row, rss);
-          if (candidates.has(row.id)) {
-            const first = rssFirstVersion(row, announced, rss);
-            if (first) verified.set(row.id, first);
+      if (progress.feed?.key === feedKey) {
+        useDatedTopicSearch = progress.feed.supplement;
+        usableAuthorFeed = progress.feed.bylines;
+        gaps('paper-rss', categories.join(','), useDatedTopicSearch ? 'partial' : 'complete', rss, null,
+          useDatedTopicSearch ? '沿用本期 RSS 检查结果，继续按日期补查。' : '沿用本期已处理的 RSS 公告。');
+      } else {
+        try {
+          const { announced, rows, itemCount } = historical
+            ? restoreRss(await savedRss(expectedDates.at(-1)!), categories)
+            : paperRss(await paced(rss, stopSearchingAt, 28_000));
+          const currentBatch = announced > window.from && announced <= window.until;
+          const unusuallySmall = cacheMetadata && currentBatch && rows.length > 0 && await unusualBatch(rss, announced, rows);
+          if (currentBatch && rows.length && cacheMetadata && !historical) {
+            try {
+              writeJsonFile(join(root, 'var', 'paper-backtest', announced.slice(0, 10) + '.json'), {
+                announced, url: rss, rows, itemCount,
+              });
+            } catch { /* An unavailable backtest cache must not stop paper collection. */ }
           }
-        }
-        const coverageNote = !currentBatch ? 'RSS 批次不属于当期，已按日期补查'
-          : !itemCount ? '当期 RSS 返回空列表，已按日期补查'
-          : !rows.length ? '当期 RSS 记录缺少可解析的论文信息，已按日期补查'
-          : itemCount >= 2000 ? 'RSS reached the 2000-item limit; retaining usable entries and supplementing with dated search'
-          : rows.length < itemCount ? 'Some RSS entries lacked usable metadata; supplementing with dated search'
-          : expectedDates.length > 1 ? 'The edition spans more than one scheduled RSS batch; supplementing with dated search'
-          : unusuallySmall ? '当期 RSS 首版论文数低于近期同分区中位数的三分之一，按日期补查'
-          : null;
-        useDatedTopicSearch = coverageNote !== null;
-        usableAuthorFeed = !useDatedTopicSearch && rows.every(row => row.authors.length > 0);
-        if (useDatedTopicSearch) gaps('paper-rss', categories.join(','), 'partial', rss, coverageNote);
-        else gaps('paper-rss', categories.join(','), 'complete', rss, null, '已读取当期 RSS，共 ' + rows.length + ' 条。');
-      } catch (error) { gaps('paper-rss', categories.join(','), 'failed', rss, String(error)); }
+          if (currentBatch) for (const row of rows) {
+            if (row.announceType && announcements.get(row.id)?.type !== 'new')
+              announcements.set(row.id, { announced, type: row.announceType, url: rss });
+            consider(row, rss);
+            if (candidates.has(row.id)) {
+              const first = rssFirstVersion(row, announced, rss);
+              if (first) verified.set(row.id, first);
+            }
+          }
+          const coverageNote = historical && !currentBatch ? '本期没有可用的 RSS 快照，按日期补查'
+            : !currentBatch ? 'RSS 批次不属于当期，已按日期补查'
+            : !itemCount ? '当期 RSS 返回空列表，已按日期补查'
+            : !rows.length ? '当期 RSS 记录缺少可解析的论文信息，已按日期补查'
+            : itemCount >= 2000 ? 'RSS reached the 2000-item limit; retaining usable entries and supplementing with dated search'
+            : rows.length < itemCount ? 'Some RSS entries lacked usable metadata; supplementing with dated search'
+            : expectedDates.length > 1 ? 'The edition spans more than one scheduled RSS batch; supplementing with dated search'
+            : unusuallySmall ? '当期 RSS 首版论文数低于近期同分区中位数的三分之一，按日期补查'
+            : null;
+          useDatedTopicSearch = coverageNote !== null;
+          usableAuthorFeed = !useDatedTopicSearch && rows.every(row => row.authors.length > 0);
+          if (historical || !useDatedTopicSearch || itemCount >= 2000)
+            progress.feed = { key: feedKey, supplement: useDatedTopicSearch, bylines: usableAuthorFeed };
+          const note = historical ? (currentBatch ? '复用历史 RSS 快照，共 ' + rows.length + ' 条。' : '已跳过滚动 RSS。')
+            : '已读取当期 RSS，共 ' + rows.length + ' 条。';
+          gaps('paper-rss', categories.join(','), useDatedTopicSearch ? 'partial' : 'complete', rss, coverageNote, note);
+        } catch (error) { gaps('paper-rss', categories.join(','), 'failed', rss, String(error)); }
+      }
       if (useDatedTopicSearch && ((interests.channels.topics.enabled && activeTopics.length) || profiles.length)) {
         // Even a successful API scan is not an announcement. Recheck the feed
         // later for delayed papers and cross-listings, using the original issue.
-        deferPapers?.();
+        if (!historical && progress.feed?.key !== feedKey) deferPapers?.();
         // Only an abnormal RSS batch needs the larger budget. Within the
         // 100 s discovery deadline, reserve 10 s for other searches and
         // another 10 s for linked pages even if paging takes the full 80 s.
         stopSearchingAt = discoveryStart + 90_000;
-        const updates = await scanCategoryUpdates(categories, window.until,
-          url => paced(url, discoveryStart + 80_000, 20_000), (paper, url) => {
-            consider({ ...paper, day: (paper.updated ?? paper.submitted).slice(0, 10) }, url);
-            if (!candidates.has(paper.id)) return;
-            const record = arxivVersionRecord(paper);
-            if (record) verified.set(paper.id, record);
-          });
-        gaps('paper-updates', categories.join(','),
-          updates.error ? (updates.pages ? 'partial' : 'failed') : 'complete', updates.cursor, updates.error,
-          '按最后更新时间回查 48 小时，读取 ' + updates.pages + ' 页，窗口内 ' + updates.count + ' 个论文版本。');
+        const reuseScan = (historical || resumingPages || progress.feed?.key === feedKey)
+          && (!progress.categoryPolicy || progress.categoryPolicy === policy);
+        const completed = new Set(reuseScan ? progress.completedCategories : []);
+        const missing = categories.filter(category => !completed.has(category));
+        if (completed.size) gaps('paper-updates', [...completed].join(','), 'complete', null, null, '沿用本期已查完的分区。');
+        if (missing.length) {
+          const updates = await scanCategoryUpdates(missing, window.until,
+            url => paced(url, discoveryStart + 80_000, 20_000), (paper, url) => {
+              consider({ ...paper, day: (paper.updated ?? paper.submitted).slice(0, 10) }, url);
+              if (!candidates.has(paper.id)) return;
+              const record = arxivVersionRecord(paper);
+              if (record) verified.set(paper.id, record);
+            });
+          if (!updates.error) {
+            progress.completedCategories = [...new Set([...completed, ...missing])];
+            progress.categoryPolicy = policy;
+          }
+          gaps('paper-updates', missing.join(','),
+            updates.error ? (updates.pages ? 'partial' : 'failed') : 'complete', updates.cursor, updates.error,
+            '按最后更新时间回查 48 小时，读取 ' + updates.pages + ' 页，窗口内 ' + updates.count + ' 个论文版本。');
+        }
       }
     }
   }
@@ -338,29 +388,37 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
   if (rssOnly.length) gaps('paper-authors-rss', rssOnly.map(profile => profile.name).join(', '), 'partial', null,
     '按已订阅的 RSS 板块匹配论文署名，板块以外的投稿未通过作者索引补查。');
 
-  // While waiting for a scheduled announcement, refresh the first page for
-  // late index entries. On days without an announcement, finish one pass.
+  // Keep offsets for the full query identity. The old /search/ endpoint
+  // ignored the dates, so those offsets cannot index the new result set.
   const searchPageSize = Math.min(interests.retrieval.pageSize, 50);
   const maxPages = interests.retrieval.maxPages;
   const previous = { ...searchPages };
   for (const key of Object.keys(searchPages)) delete searchPages[key];
   const startSearch = (search: PaperSearch) => {
-    const key = hash([window.issue, lower, searchPageSize, maxPages, search]);
+    const key = hash([window.issue, lower, searchPageSize, maxPages, search,
+      ...(search.provider === 'topics' ? ['advanced-date-v1'] : [])]);
     const next = previous[key] ?? 0;
-    return { ...search, key, next, page: expectedDates.length ? 0 : next, done: false, retried: false,
+    const saved = progress.groups?.[key];
+    // Older checkpoints use maxPages as a completion marker. An unfinished
+    // query has an explicit group state, even when its offset passes that mark.
+    const complete = !saved && next >= maxPages;
+    const topic = search.provider === 'topics' || search.provider === 'qualified-topics';
+    const limit = topic ? next + maxPages : maxPages;
+    return { ...search, key, topic, limit, start: next, page: next, complete, done: complete, retried: false,
+      fallback: saved?.fallback ?? false, stalled: saved?.stalled ?? 0,
       incomplete: false, cursor: null as string | null, error: null as string | null };
   };
   const searches = Array.from({ length: Math.max(topicGroups.length, authorGroups.length, openAlexGroups.length) }, (_, index) =>
     [openAlexGroups[index], topicGroups[index], authorGroups[index]]).flat().filter(search => search !== undefined).map(startSearch);
-  const searchCooldown = (search: PaperSearch) => search.provider === 'openalex' ? openAlexCooldown
-    : paperCooldowns.get(search.provider === 'topics' ? 'arxiv.org' : 'export.arxiv.org');
-  const pending = (search: typeof searches[number]) => !search.done && search.page < maxPages
+  type Search = typeof searches[number];
+  const isWeb = (search: Search) => search.provider === 'topics' ? !search.fallback :
+    search.provider === 'qualified-topics' && search.fallback;
+  const searchCooldown = (search: Search) => search.provider === 'openalex' ? openAlexCooldown
+    : paperCooldowns.get(isWeb(search) ? 'arxiv.org' : 'export.arxiv.org');
+  const pending = (search: Search) => !search.done && search.page < search.limit
     && !searchCooldown(search);
-  // With more queries than requests, finish the outstanding pages first.
-  // A new pass through the whole set starts when all groups have caught up.
-  if (searches.length >= pagesRemaining) for (const search of searches) search.page = search.next;
   paging: while (pagesRemaining > 0 && Date.now() < stopSearchingAt && searches.some(pending)) {
-    for (const search of searches.filter(pending).sort((a, b) => a.next - b.next)) {
+    for (const search of searches.filter(pending).sort((a, b) => a.stalled - b.stalled || a.page - b.page)) {
       if (pagesRemaining <= 0 || Date.now() >= stopSearchingAt) break;
       if (!pending(search)) continue;
       pagesRemaining--;
@@ -396,24 +454,21 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
                 { ...paper, day: paper.submitted.slice(0, 10) });
             }
           }
-        } else if (search.provider === 'qualified-topics') {
-          const minute = (utc: string) => utc.replace(/\D/g, '').slice(0, 12);
-          const query = search.query + ' AND submittedDate:[' + minute(lower) + ' TO ' + minute(window.until) + ']';
-          const url = arxivApiQuery({ search_query: query, start: String(search.page * searchPageSize),
-            max_results: String(searchPageSize), sortBy: 'submittedDate', sortOrder: 'descending' });
+        } else if (!isWeb(search)) {
+          const url = topicAtomUrl(search.query, lower, window.until, search.page * searchPageSize, searchPageSize);
           search.cursor = url;
           const page = arxivAtomPage(await paced(url, stopSearchingAt, 9000));
           result = { total: page.total, size: page.papers.length, entries: page.entries };
           for (const row of page.papers) for (const scope of match(row).topics) {
             candidate(row.id, { channel: 'topics', scope, url }, { ...row, day: row.submitted.slice(0, 10) });
+            const record = arxivVersionRecord(row);
+            if (record && candidates.has(row.id) && !verified.has(row.id)) verified.set(row.id, record);
           }
         } else {
-          const url = 'https://arxiv.org/search/?' + new URLSearchParams({ abstracts: 'show', order: '-submitted_date',
-            size: String(searchPageSize), start: String(search.page * searchPageSize),
-            'date-filter_by': 'date_range', 'date-from_date': lower.slice(0, 10), 'date-to_date': window.until.slice(0, 10),
-            'date-date_type': 'submitted_date', searchtype: 'all', query: search.query });
+          const buildUrl = search.provider === 'topics' ? topicSearchUrl : qualifiedSearchUrl;
+          const url = buildUrl(search.query, lower, window.until, search.page * searchPageSize, searchPageSize);
           search.cursor = url;
-          const page = paperSearchPage(await paced(url, stopSearchingAt, 9000));
+          const page = paperSearchPage(await paced(url, stopSearchingAt, 18_000));
           result = { total: page.total, size: page.rows.length, entries: page.size };
           for (const row of page.rows) {
             if (row.day && (row.day > window.until.slice(0, 10) || row.id.endsWith('v1') && row.day < lower.slice(0, 10))) continue;
@@ -422,8 +477,9 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
             }
           }
         }
-        search.page = Math.max(search.page + 1, search.next);
-        search.next = search.page;
+        if (search.topic && result.size < result.entries)
+          throw new Error('Incomplete arXiv search page, retrying at the same offset');
+        search.page++;
         search.error = null;
         search.incomplete ||= result.size < result.entries;
         search.done = Number.isFinite(result.total) ? search.page * searchPageSize >= result.total : result.entries < searchPageSize;
@@ -442,22 +498,38 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
       }
     }
   }
-  const morePages = searches.some(pending);
-  if (morePages) deferPapers?.(expectedDates.length ? undefined : 'pagination');
+  const nextGroups: NonNullable<PaperProgress['groups']> = {};
+  let morePages = false;
   for (const search of searches) {
-    const cooldown = searchCooldown(search);
+    const cooldown = !search.done && searchCooldown(search);
+    const finished = (!search.topic && search.page >= maxPages) || (search.done && !search.error);
+    const stalled = !finished && search.page === search.start && search.error ? search.stalled + 1 :
+      search.page !== search.start ? 0 : search.stalled;
+    const switchSource = search.topic && stalled >= 2;
+    // Web and Atom results are ordered independently. Restart just the
+    // affected query on a switch; version evidence is deduplicated downstream.
+    searchPages[search.key] = finished ? maxPages : switchSource ? 0 : search.page;
+    if (!finished) {
+      morePages = true;
+      nextGroups[search.key] = switchSource ? { stalled: 0, fallback: !search.fallback } : { stalled, fallback: search.fallback };
+    }
     const unfinished = cooldown ? 'Rate limit paused further searches'
       : Date.now() >= stopSearchingAt ? 'Search time exhausted; remaining time reserved for paper metadata'
       : 'Search page budget reached';
-    const pageLimit = search.page >= interests.retrieval.maxPages && !search.done;
+    const pageLimit = search.page >= search.limit && !search.done;
     const error = [search.error, search.incomplete ? 'Some search results lacked usable paper or author metadata' : null,
       pageLimit ? 'Search page limit reached' : search.done ? null : unfinished,
       search.provider === 'openalex' ? 'OpenAlex indexing and publication dates may lag arXiv announcements or revisions'
         : 'Dated search cannot guarantee discovery of all revisions or unannounced submissions'].filter(Boolean).join(' | ');
     const source = search.provider === 'arxiv' ? 'paper-authors'
       : search.provider === 'openalex' ? 'paper-authors-openalex' : 'paper-topics';
-    gaps(source, search.scope, search.page ? 'partial' : 'failed', search.cursor, error);
+    if (search.complete) continue;
+    coverage.push({ source, scope: search.scope, status: search.page ? 'partial' : 'failed', cursor: search.cursor, error,
+      progress: { group: search.key, page: search.page, done: finished, stalled, fallback: search.fallback, switched: switchSource },
+      ...(switchSource && { note: '连续两轮未推进，下一轮切换检索接口。' }) });
   }
+  progress.groups = nextGroups;
+  if (morePages) deferPapers?.('pagination');
 
   if (interests.channels.links.enabled) {
     const wait = new AbortController();
@@ -486,6 +558,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     }
     const stopLinkPagesAt = Math.min(stopSearchingAt + 10_000, Date.now() + 8000);
     for (const page of tracking.pages ?? interests.channels.links.pages) {
+      if (progress.linkPages?.includes(hash(page))) continue;
       const remaining = stopLinkPagesAt - Date.now();
       if (remaining <= 0) {
         gaps('paper-link-page', page, 'partial', null, 'Link page time exhausted; remaining time reserved for paper metadata');
@@ -496,6 +569,7 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
         const direct = hostname === 'arxiv.org' || hostname.endsWith('.arxiv.org');
         const html = direct ? await paced(page, stopLinkPagesAt, remaining) : await read(page, AbortSignal.timeout(remaining));
         for (const id of linkedArxivIds(html)) link(id, page, page);
+        (progress.linkPages ??= []).push(hash(page));
         gaps('paper-link-page', page, 'complete', null, null);
       } catch (error) { gaps('paper-link-page', page, 'failed', page, String(error)); }
     }
@@ -521,11 +595,6 @@ export async function collectInterestPapers(tracking: PaperTracking, window: Win
     return fillsGap;
   });
   const shortlisted = [...new Set([...ranked.filter(entry => entry.configured), ...representatives, ...ranked])].map(entry => entry.item);
-  if (morePages || (!expectedDates.length && searches.some(search => search.error || searchCooldown(search)))) {
-    for (const search of searches) {
-      searchPages[search.key] = search.done && !search.error ? maxPages : search.next;
-    }
-  }
   return finish(shortlisted.filter(item => verified.has(item.id) || !retry?.queued?.(item.id))
     .map(({ id, origins }) => ({ id, origins, announcement: announcements.get(id) })));
 

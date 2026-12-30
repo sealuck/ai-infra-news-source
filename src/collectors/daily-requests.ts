@@ -3,6 +3,7 @@ import timers from 'node:timers/promises';
 import { hash } from '../core/json.js';
 import type { issueWindow } from '../core/time.js';
 import { paperRss } from './paper-search.js';
+import type { PaperProgress } from './paper-search.js';
 import type { FailedLookup, PaperLookup } from './paper-metadata.js';
 import { readHtml, SourceHttpError } from './arxiv.js';
 import { githubBudget } from './github-access.js';
@@ -21,6 +22,7 @@ export interface Interrupted {
 export interface Recovery {
   reviewed?: (id: string, version: string) => boolean;
   paperSearchPages?: Record<string, number>;
+  paperProgress?: PaperProgress;
   metadataJob?: { scope: string; items: PaperLookup[] };
   queuedPaperIds?: Set<string>;
   cooldowns: Map<string, number>;
@@ -52,7 +54,7 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
   function deferPapers(reason?: 'pagination') {
     const unit = contexts.getStore();
     // The rolling feed will move on to the next edition.
-    if (unit?.source === 'papers' && Date.now() < Date.parse(window.until) + 86_400_000) {
+    if (unit?.source === 'papers' && (reason === 'pagination' || Date.now() < Date.parse(window.until) + 86_400_000)) {
       unit.due = Date.now() + 5 * 60_000;
       unit.continuation = reason === 'pagination';
     }

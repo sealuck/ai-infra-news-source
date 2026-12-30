@@ -1499,11 +1499,15 @@ test('dated discovery keeps a single-word paper keyword attached to its context'
       + entry('2611.10001', abstract) + entry('2611.10002', 'We present a new GPU kernel.') + '</feed>';
     assert.fail(url);
   });
-  assert.deepEqual(requests.map(url => url.hostname), ['rss.arxiv.org', 'export.arxiv.org', 'export.arxiv.org', 'export.arxiv.org']);
+  // The Atom hit already supplies the exact version and publication timestamp.
+  assert.deepEqual(requests.map(url => url.hostname), ['rss.arxiv.org', 'export.arxiv.org', 'export.arxiv.org']);
   assert.equal(requests[1].searchParams.get('sortBy'), 'lastUpdatedDate');
   assert.match(requests[2].searchParams.get('search_query')!, /abs:"kernel"\) AND \(ti:"co-executed".*submittedDate:/);
   assert.deepEqual(result.records.map(row => row.externalId), ['2611.10001']);
-  assert.deepEqual(result.coverage.at(-1), { source: 'paper-topics', scope: topic.id, status: 'partial',
+  const { progress, ...coverage } = result.coverage.at(-1)!;
+  assert.equal(progress?.done, true);
+  assert.equal(progress?.page, 1);
+  assert.deepEqual(coverage, { source: 'paper-topics', scope: topic.id, status: 'partial',
     cursor: requests[2].href, error: 'Dated search cannot guarantee discovery of all revisions or unannounced submissions' });
 });
 
@@ -1536,7 +1540,7 @@ test('dated search keeps precise revision evidence and records gaps rather than 
         + '<title>MLIR Compiler</title><published>2026-11-23T12:00:00Z</published><author><name>Niansong Zhang</name></author>'
         + '<summary>We present an MLIR compiler.</summary></entry></feed>';
     }
-    if (url.includes('/search/')) return html;
+    if (new URL(url).pathname === '/search/advanced') return html;
     assert.fail(url);
   });
   assert.equal(calls.filter(url => new URL(url).searchParams.has('id_list')).length, 1);
@@ -1840,6 +1844,8 @@ test('weekend skips RSS but searches all categories over the configured lookback
     return '<h1>Showing 0 results</h1>';
   });
   assert.deepEqual(requests.map(u => u.hostname), ['arxiv.org']);
+  assert.equal(requests[0].pathname, '/search/advanced');
+  assert.equal(requests[0].searchParams.get('terms-0-term'), '"automatic differentiation"');
   assert.equal(requests[0].searchParams.get('date-from_date'), '2026-11-29');
   assert.equal(requests[0].searchParams.get('date-to_date'), '2026-12-06');
   assert.equal(collected.coverage[0].status, 'complete');
@@ -1868,8 +1874,8 @@ test('an unavailable RSS and a timed out search group still allow a later group 
     requests.push(url);
     if (address.hostname === 'rss.arxiv.org') throw new Error('feed unavailable');
     if (address.searchParams.get('sortBy') === 'lastUpdatedDate') throw new Error('category search unavailable');
-    if (address.pathname === '/search/') {
-      const query = address.searchParams.get('query')!;
+    if (address.pathname === '/search/advanced') {
+      const query = address.searchParams.get('terms-0-term')!;
       if (query.includes('"MLIR"')) throw new DOMException('query timed out', 'TimeoutError');
       assert.equal(query, '"GPU profiling" OR "kernel tracing"');
       return html;
@@ -1879,8 +1885,8 @@ test('an unavailable RSS and a timed out search group still allow a later group 
   });
   assert.equal(requests.length, 6);
   assert.equal(new URL(requests[1]).searchParams.get('sortBy'), 'lastUpdatedDate');
-  assert.match(new URL(requests[3]).searchParams.get('query')!, /GPU profiling/);
-  assert.match(new URL(requests[4]).searchParams.get('query')!, /MLIR/);
+  assert.match(new URL(requests[3]).searchParams.get('terms-0-term')!, /GPU profiling/);
+  assert.match(new URL(requests[4]).searchParams.get('terms-0-term')!, /MLIR/);
   assert.equal(collected.records[0].externalId, '2611.10001');
   assert.deepEqual(collected.coverage.map(({ source, status }) => [source, status]), [
     ['paper-rss', 'failed'], ['paper-updates', 'failed'], ['paper-topics', 'failed'], ['paper-topics', 'partial'],
