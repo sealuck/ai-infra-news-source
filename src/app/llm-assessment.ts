@@ -6,6 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { hash, readJson, writeJsonFile } from '../core/json.js';
 import { requestCodexJson } from './llm-codex.js';
 import { paperCodeRepositories, trackedRepository } from '../core/paper-code.js';
+import { paperReferenceDate } from '../core/paper.js';
 import { root } from '../db/connection.js';
 import { allowedPaperTopic, outsidePaperTopics, prepareDailyPublication, readManifest, reviewDaily } from './daily.js';
 import { loadPaperInterests } from './paper-interests.js';
@@ -293,8 +294,7 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
     // Defer suspiciously short rosters until the exact version's signed page is available.
     const incomplete = (record: SourceRecord) => recordAuthors(record).some(name => /^\p{L}+$/u.test(name));
     for (const record of [...queue.filter(row => !incomplete(row)), ...queue.filter(incomplete)]) {
-      const history = record.payload.history as { version: string; submittedAt: string }[] | undefined;
-      const firstDate = history?.find(item => item.version === 'v1')?.submittedAt?.slice(0, 10);
+      const firstDate = paperReferenceDate(record.payload, record.revisionKey).date;
       const authors = recordAuthors(record);
       const line = incomplete(record) ? (await signatures).get(record.url)?.authorLine : undefined;
       if (firstDate) careers.set(record.url, await paperCareer({ id: record.externalId, title: String(record.payload.title),
@@ -335,8 +335,7 @@ export async function assessDailyWithLlm(db: DatabaseSync, manifest: unknown, op
       return { ...entry, summary: { ...entry.summary, background:{authors,affiliations:[] as string[]}, authorBackground:'' } };
     }
     const career = careers.get(paper.url);
-    const history = paper.payload.history as { version: string; submittedAt: string }[] | undefined;
-    const firstDate = history?.find(item => item.version === 'v1')?.submittedAt?.slice(0, 10);
+    const firstDate = paperReferenceDate(paper.payload, paper.revisionKey).date ?? undefined;
     const evidence = firstDate && career?.identities?.length ? verifiedPaperCredits(db, firstDate, career) : undefined;
     const signature = bylines.get(paper.url);
     const { byline = [] } = signature ?? {};

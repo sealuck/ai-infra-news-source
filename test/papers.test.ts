@@ -1395,7 +1395,8 @@ test('RSS discovery reads metadata only for papers that pass the local interest 
   assert.equal(calls.length, 2);
   assert.equal(result.records[0].externalId, '2611.10001');
   assert.equal(result.records[0].published.precision === 'instant' && result.records[0].published.utc, '2026-11-23T12:00:00.000Z');
-  assert.equal(result.coverage[0].status, 'partial');
+  assert.equal(result.coverage[0].status, 'complete');
+  assert.equal(result.coverage[0].error, null);
   const repeat = await collectInterestPapers({ interests, authors: [], linkScopes: [] }, window, undefined,
     async url => { calls.push(url); return rss; }, undefined, false, undefined,
     (id, version) => id === '2611.10001' && version === 'v1');

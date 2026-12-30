@@ -74,7 +74,7 @@ test('holiday retries complete the remaining pages once without polling RSS or e
   assert.equal(retryNotice(db), '');
 });
 
-test('a metadata rate limit on a holiday does not advance past an unverified paper', async t => {
+test('holiday pagination continues independently while rate-limited paper IDs wait for their retry', async t => {
   const holiday = issueWindow('2026-12-28');
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(holiday.until) + 40 * 60_000 });
   const db = openDatabase(':memory:');
@@ -89,8 +89,16 @@ test('a metadata rate limit on a holiday does not advance past an unverified pap
   }, state);
   finishCollection(db, holiday.issue, sources, batch, state);
   assert.equal(batch.records.length, 0);
-  assert.equal(db.prepare('SELECT due FROM collection_retry').get()?.due, Date.now() + 3_600_000);
-  t.mock.timers.tick(3_600_000);
+  assert.equal(db.prepare("SELECT due FROM collection_retry WHERE scope LIKE 'metadata:%'").get()?.due, Date.now() + 3_600_000);
+  assert.equal(db.prepare("SELECT due FROM collection_retry WHERE scope='discovery'").get()?.due, Date.now() + 300_000);
+  assert.match(retryNotice(db), /2026-12-28 的论文版本核验/);
+  assert.match(retryNotice(db), /2026-12-28 的论文检索/);
+  t.mock.timers.tick(300_000);
+  const calls: URL[] = [];
+  await retryDue(db, () => sources, raw => { calls.push(new URL(raw)); return read(raw); });
+  assert(calls.length > 0 && calls.every(url => url.pathname === '/search/'));
+  assert.equal(db.prepare("SELECT due FROM collection_retry WHERE scope LIKE 'metadata:%'").get()?.due, Date.now() + 3_300_000);
+  t.mock.timers.tick(3_300_000);
   await retryDue(db, () => sources, read);
   const records: SourceRecord[] = [];
   appendSupplements(db, holiday.issue, sources, { records, coverage: [] }, true);

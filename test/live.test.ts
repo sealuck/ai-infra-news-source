@@ -1251,7 +1251,10 @@ test('daily arXiv RSS retries a temporary response within a separate request tim
   assert.equal(captured.metrics.requests['rss.arxiv.org'], 2);
   assert.equal(captured.metrics.retries['rss.arxiv.org'], 1);
   assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), [100_000, 28_000, 25_000, 25_000]);
-  assert.match(captured.coverage.find(row => row.source === 'paper-rss')!.error!, /Latest announcement batch/);
+  const rss = captured.coverage.find(row => row.source === 'paper-rss')!;
+  assert.equal(rss.status, 'complete');
+  assert.equal(rss.error, null);
+  assert.match(rss.note!, /当期 RSS，共 1 条/);
 });
 
 test('archiving proposes a verified X author and web approval adds it to daily collection', async () => {

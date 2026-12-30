@@ -12,7 +12,12 @@ import { reviewedPaper } from './paper-decisions.js';
 const minute = 60_000;
 type Batch = Awaited<ReturnType<typeof scanDaily>>;
 type Job = { issue: string; source: string; scope: string; attempts: number; checkpoint: Uint8Array };
-type Checkpoint = { pages: Interrupted['pages']; seeds?: SourceRecord[]; paperSearchPages?: Recovery['paperSearchPages'] };
+type Checkpoint = { pages: Interrupted['pages']; seeds?: SourceRecord[]; paperSearchPages?: Recovery['paperSearchPages'];
+  metadata?: Interrupted['metadata'] };
+
+function readCheckpoint(data: Uint8Array): Checkpoint {
+  return JSON.parse(inflateSync(data).toString()) as Checkpoint;
+}
 
 export function recoveryState(db: DatabaseSync): Recovery {
   const rows = db.prepare('SELECT quota, until_ms FROM collection_cooldown WHERE until_ms > ?').all(Date.now());
@@ -41,10 +46,11 @@ function save(db: DatabaseSync, issue: string, state: Recovery, batch: Batch, jo
     const quota = task.source === 'github-pr' ? 'api.github.com/search' : 'api.github.com';
     const waitingForGitHub = task.source.startsWith('github-') && state.cooldowns.get(quota) === task.due;
     const due = waitingForGitHub ? task.due : Math.max(task.due, Date.now() + minute * Math.min(60, 2 ** attempts));
-    const seeds = task.source === 'papers' ? state.seeds ?? batch.records.filter(r => r.source !== 'arxiv')
+    const discovery = task.source === 'papers' && task.scope === 'discovery';
+    const seeds = discovery ? state.seeds ?? batch.records.filter(r => r.source !== 'arxiv')
       : task.source === 'x-reply-context' ? replySeeds(batch.records, task.scope) : undefined;
-    const paperSearchPages = task.source === 'papers' ? state.paperSearchPages : undefined;
-    const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds, paperSearchPages }), { level: 1 });
+    const paperSearchPages = discovery ? state.paperSearchPages : undefined;
+    const checkpoint = deflateSync(JSON.stringify({ pages: task.pages, seeds, paperSearchPages, metadata: task.metadata }), { level: 1 });
     put.run(issue, task.source, task.scope, due, attempts, checkpoint);
   }
   if (!job && !state.pending.length) return false;
@@ -113,6 +119,10 @@ function select(job: Job, current: Sources, state: Recovery, checkpoint: Checkpo
       if (!input.feeds.length) return;
       break;
     case 'papers':
+      if (scope.startsWith('metadata:')) {
+        if (!current.paperTracking || !checkpoint.metadata?.length) return;
+        state.metadataJob = { scope, items: checkpoint.metadata };
+      }
       state.paperSearchPages = checkpoint.paperSearchPages;
       input.paperTracking = current.paperTracking;
       input.paperCategories = current.paperCategories;
@@ -136,20 +146,26 @@ function stillEnabled(r: SourceRecord, current: Sources) {
 }
 
 export function retryNotice(db: DatabaseSync) {
-  const rows = db.prepare('SELECT source, count(*) n, min(max(due,lease_until)) at_ms FROM collection_retry GROUP BY source').all();
+  const rows = db.prepare(`SELECT kind AS source, paper_issue, count(*) n, min(max(due,lease_until)) at_ms FROM (
+    SELECT CASE WHEN source='papers' AND scope LIKE 'metadata:%' THEN 'paper-metadata' ELSE source END kind,
+      CASE WHEN source='papers' THEN issue END paper_issue, due,lease_until FROM collection_retry
+    ) GROUP BY kind,paper_issue`).all();
   if (!rows.length) return '';
-  const names: Record<string,string> = { papers: '论文检索', 'official-feed': '官方博客', x: 'X', 'x-reply-context': 'X 原帖',
+  const names: Record<string,string> = { papers: '论文检索', 'paper-metadata': '论文版本核验', 'official-feed': '官方博客', x: 'X', 'x-reply-context': 'X 原帖',
     'github-release': 'GitHub Release', 'github-pr': 'GitHub PR', 'github-release-tag': 'GitHub 版本',
     'gitcode-release': 'GitCode Release', 'gitcode-pr': 'GitCode PR' };
   // A single paper job covers multiple queries, pages and possibly many papers.
-  const labels = rows.map(row => row.source === 'papers' ? names.papers
+  const labels = rows.map(row => row.paper_issue ? row.paper_issue + ' 的' + names[String(row.source)]
     : (names[String(row.source)] ?? row.source) + ' ' + row.n + ' 项').join('、');
   const due = Math.min(...rows.map(row => Number(row.at_ms)));
   const when = due <= Date.now() ? '即将' : '预计北京时间 ' + new Date(due + 8 * 3600_000).toISOString().slice(5,16).replace('T',' ') + ' ';
-  if (rows.length === 1 && rows[0].source === 'papers') {
-    return '论文检索尚未完成，' + when + '自动继续检索。新找到的论文将优先在当期评审，跨日后转入下一期。';
+  if (rows.length === 1 && rows[0].source === 'paper-metadata') {
+    return rows[0].paper_issue + ' 的部分论文版本和时间尚未核实，' + when + '自动重试。已核实的论文照常评审。';
   }
-  return labels + '未采全，' + when + '自动重试。补回后优先在当期评审，跨日后转入下一期。';
+  if (rows.length === 1 && rows[0].source === 'papers') {
+    return labels + '尚未完成，' + when + '自动继续检索。新找到的论文将优先在当期评审，跨日后转入下一期。';
+  }
+  return labels + '尚未完成，' + when + '自动重试。补回后优先在当期评审，跨日后转入下一期。';
 }
 
 export function finishCollection(db: DatabaseSync, issue: string, current: Sources, batch: Batch, state: Recovery, includeSupplements = true) {
@@ -157,7 +173,10 @@ export function finishCollection(db: DatabaseSync, issue: string, current: Sourc
   if (includeSupplements) appendSupplements(db, issue, current, batch);
   const notice = retryNotice(db);
   if (!notice) return '';
-  const gaps = batch.coverage.map(row => row.error ?? '');
+  // One failed batch produces a coverage row for each unresolved paper.
+  // Count the response once, even if the request contained twenty IDs.
+  const gaps = [...new Map(batch.coverage.map((row, index) =>
+    [row.source === 'paper-metadata' && row.cursor ? row.cursor : index, row.error ?? ''])).values()];
   const limited = gaps.filter(text => /HTTP 429\b|HTTP 403\b.*remaining=0/.test(text)).length;
   const deferred = gaps.filter(text => text.includes('本次未发送请求')).length;
   const rss = batch.coverage.find(row => row.source === 'paper-rss' && row.error?.startsWith('当期 RSS'));
@@ -208,10 +227,17 @@ export async function retryDue(db: DatabaseSync, sources: () => Sources, transpo
     const key = [job.issue, job.source, job.scope, lease] as const;
     let added: boolean;
     try {
-      const checkpoint = JSON.parse(inflateSync(job.checkpoint).toString()) as Checkpoint;
+      const checkpoint = readCheckpoint(job.checkpoint);
       const state: Recovery = { cooldowns, pending: [], pages: checkpoint.pages, signal };
       const input = select(job, settings, state, checkpoint);
       if (input?.paperTracking) state.reviewed = reviewedPaper(db, input.paperTracking.interests, job.issue);
+      if (input?.paperTracking && !state.metadataJob) {
+        // Discovery may itself be resuming a delayed feed or a page. Do not
+        // bypass the retry delay for IDs owned by another job in this issue.
+        const others = db.prepare("SELECT checkpoint FROM collection_retry WHERE issue=? AND source='papers' AND scope LIKE 'metadata:%'").all(job.issue);
+        state.queuedPaperIds = new Set(others.flatMap(row =>
+          readCheckpoint(row.checkpoint as Uint8Array).metadata?.map(item => item.id) ?? []));
+      }
       const batch = input && await scanDaily(input, issueWindow(job.issue), 50, transport, state);
       if (signal?.aborted) throw signal.reason;
       added = transaction(db, () => {

@@ -11,6 +11,25 @@ export interface PaperMetadata {
   creators: { creatorType: 'author'; firstName?: string; lastName?: string; name?: string }[];
   doi: string | null;
   date: string | null;
+  dateBasis?: 'announcement';
+}
+
+export function validRssAnnouncement(announced: string, url: string) {
+  return /^https:\/\/rss\.arxiv\.org\/rss\/[a-z][\w.-]*(?:\+[a-z][\w.-]*)*$/.test(url)
+    && Number.isFinite(Date.parse(announced)) && new Date(announced).toISOString() === announced;
+}
+
+// The bibliography date also bounds author and award research. RSS's first
+// public announcement can bound that search without becoming a submission.
+export function paperReferenceDate(payload: Record<string, unknown>, version: string): Pick<PaperMetadata, 'date' | 'dateBasis'> {
+  const history = payload.history as { version?: string; submittedAt?: string }[] | undefined;
+  const first = history?.find(item => item.version === 'v1');
+  if (first?.submittedAt) return { date: first.submittedAt.slice(0, 10) };
+  const rss = payload.rssAnnouncement as { announced: string; type: string; url: string } | undefined;
+  if (version === 'v1' && payload.metadataSource === 'rss' && payload.windowBasis === 'announcement'
+    && rss?.type === 'new' && validRssAnnouncement(rss.announced, rss.url))
+    return { date: rss.announced.slice(0, 10), dateBasis: 'announcement' as const };
+  return { date: null };
 }
 
 export function paperMetadata(db: DatabaseSync, eventId: string, revisionId: string): PaperMetadata | null {
@@ -35,6 +54,7 @@ export function paperMetadata(db: DatabaseSync, eventId: string, revisionId: str
   return {
     id: match[1], version: String(record.revision_key), title: payload.title, url: String(record.canonical_url),
     abstract: payload.abstract ?? '', authors: payload.authors, creators, doi: payload.doi ?? null,
-    date: payload.history?.[0]?.submittedAt?.slice(0, 10) ?? null,
+    ...(payload.history?.[0]?.submittedAt ? { date: payload.history[0].submittedAt.slice(0, 10) }
+      : paperReferenceDate(payload, String(record.revision_key))),
   };
 }

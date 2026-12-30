@@ -3,6 +3,7 @@ import timers from 'node:timers/promises';
 import { hash } from '../core/json.js';
 import type { issueWindow } from '../core/time.js';
 import { paperRss } from './paper-search.js';
+import type { FailedLookup, PaperLookup } from './paper-metadata.js';
 import { readHtml, SourceHttpError } from './arxiv.js';
 import { githubBudget } from './github-access.js';
 import type { SourceRecord } from '../app/publication.js';
@@ -14,11 +15,14 @@ export interface Interrupted {
   due: number;
   pages: Record<string, string>;
   continuation?: boolean;
+  metadata?: PaperLookup[];
 }
 
 export interface Recovery {
   reviewed?: (id: string, version: string) => boolean;
   paperSearchPages?: Record<string, number>;
+  metadataJob?: { scope: string; items: PaperLookup[] };
+  queuedPaperIds?: Set<string>;
   cooldowns: Map<string, number>;
   pending: Interrupted[];
   pages?: Record<string, string>;
@@ -29,7 +33,7 @@ export interface Recovery {
   signal?: AbortSignal;
 }
 
-type Attempt = Interrupted & { failures: Map<string, number>; bytes: number; metadataFailures: Set<string> };
+type Attempt = Interrupted & { failures: Map<string, number>; bytes: number; metadataFailures: Map<string, number> };
 const reserveGitHub = githubBudget(readHtml);
 
 // Discovery can change even when the URL is identical. Only paper-search's
@@ -53,9 +57,26 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       unit.continuation = reason === 'pagination';
     }
   }
+  function deferMetadata(unresolved: FailedLookup[]) {
+    const unit = contexts.getStore();
+    if (unit?.source !== 'papers') return;
+    let due = 0;
+    const metadata: PaperLookup[] = [];
+    for (const { paper, urls, invalidResponse } of unresolved) {
+      // A previous search may have put this host on cooldown before a
+      // request could be sent. Permanent misses do not cause endless retries.
+      const at = Math.max(...urls.map(url => unit.metadataFailures.get(hash(url)) ?? cooldowns.get(new URL(url).hostname) ?? 0),
+        invalidResponse && Date.now() < Date.parse(window.until) + 86_400_000 ? Date.now() + 5 * 60_000 : 0);
+      if (!at) continue;
+      due = Math.max(due, at);
+      metadata.push(paper);
+    }
+    if (!metadata.length) return;
+    const scope = recovery.metadataJob?.scope ?? 'metadata:' + hash(metadata.map(item => item.id).sort());
+    pending.push({ source: 'papers', scope, due, pages: {}, metadata });
+  }
   async function run<T>(source: string, scope: string, task: () => Promise<T>, complete: (result: T) => boolean) {
-    const unit: Attempt = { source, scope, due: 0, pages: {}, failures: new Map(), bytes: 0, metadataFailures: new Set() };
-    const initialPages = source === 'papers' ? { ...recovery.paperSearchPages } : undefined;
+    const unit: Attempt = { source, scope, due: 0, pages: {}, failures: new Map(), bytes: 0, metadataFailures: new Map() };
     const result = await contexts.run(unit, task);
     const index = pending.findIndex(x => x.source === source && x.scope === scope);
     if (complete(result)) {
@@ -71,9 +92,6 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       const due = unit.failures.size ? Math.min(...unit.failures.values()) : unit.due;
       const previous = index < 0 ? undefined : pending.splice(index, 1)[0];
       const pages = reusePages(source) ? { ...recovery.pages, ...previous?.pages, ...unit.pages } : {};
-      // Re-read the pages that produced unverified candidates on a transport
-      // failure. A permanent metadata miss must not block later pages.
-      if (initialPages && unit.metadataFailures.size) recovery.paperSearchPages = initialPages;
       const continuation = unit.continuation && !unit.failures.size;
       pending.push({ source, scope, due, pages, ...(continuation ? { continuation } : {}) });
     }
@@ -100,10 +118,8 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
     if (saved !== undefined && usable(saved)) return saved;
     const signals = [metadata ? undefined : deadline, budget, recovery.signal].filter((s): s is AbortSignal => !!s);
     const signal = AbortSignal.any(signals);
-    const failed = (at: number) => {
-      unit?.failures.set(key, at);
-      if (metadata) unit?.metadataFailures.add(key);
-    };
+    const failures = metadata ? unit?.metadataFailures : unit?.failures;
+    const failed = (at: number) => failures?.set(key, at);
     async function attempt() {
       if (signal?.aborted) {
         failed(Date.now() + 60_000);
@@ -111,8 +127,7 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       }
       requests[host] = (requests[host] ?? 0) + 1;
       const body = await transport(url, signal);
-      unit?.failures.delete(key);
-      unit?.metadataFailures.delete(key);
+      failures?.delete(key);
       if (!usable(body)) {
         // A successful HTTP response can precede the actual announcement.
         deferPapers();
@@ -156,6 +171,6 @@ export function dailyRequests(transport: Read, recovery: Recovery, deadline: Abo
       }
     }
   }
-  return { run, requests, retries, deferPapers, read: (url: string, budget?: AbortSignal) => request(url, budget),
+  return { run, requests, retries, deferPapers, deferMetadata, read: (url: string, budget?: AbortSignal) => request(url, budget),
     readPaperMetadata: (url: string, budget?: AbortSignal) => request(url, budget, true) };
 }

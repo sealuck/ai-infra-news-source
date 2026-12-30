@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
 import { hash } from '../core/json.js';
+import { paperReferenceDate } from '../core/paper.js';
 import { compareTime, effectiveDate, issueWindow, sectionFor } from '../core/time.js';
 import type { TimeEvidence } from '../core/time.js';
 
@@ -23,8 +24,13 @@ export function recordSection(record: SourceRecord, window: ReturnType<typeof is
   const rss = record.payload.rssAnnouncement as { announced: string; type: string; url: string };
   assert(record.revisionKey === 'v1' && rss.type === 'new' && rss.url?.startsWith('https://rss.arxiv.org/rss/')
     && record.published.precision === 'instant' && record.published.utc === rss.announced
-    && record.submitted?.precision === 'instant' && record.submitted.utc <= rss.announced
-    && record.submitted.utc < window.until, 'Invalid first arXiv announcement');
+    && (record.submitted === null
+      ? paperReferenceDate(record.payload, record.revisionKey).dateBasis === 'announcement'
+        && /^\d{4}\.\d{4,5}$/.test(record.externalId) && record.url === 'https://arxiv.org/abs/' + record.externalId + 'v1'
+        && Array.isArray(record.payload.authors) && record.payload.authors.length > 0
+        && record.payload.authors.every(name => typeof name === 'string' && name.trim())
+      : record.submitted?.precision === 'instant' && record.submitted.utc <= rss.announced
+        && record.submitted.utc < window.until), 'Invalid first arXiv announcement');
   return rss.announced > window.until ? 'future' : rss.announced > window.from ? 'new' : 'recent';
 }
 export interface Collection {
