@@ -108,6 +108,16 @@ async function main() {
   throw Error('Pages has not yet served the expected edition');
 }
 
+// Windows can briefly retain handles after Git exits. Never mask a Git
+// failure or skip the live edition check because cleanup was delayed.
+export async function cleanupCheckout(temp, remove = rm, warn = console.warn) {
+  try {
+    await remove(temp,{recursive:true,force:true,maxRetries:5,retryDelay:250});
+  } catch (error) {
+    warn('临时发布目录清理失败',temp,error.message);
+  }
+}
+
 export async function publishReader(output,origin,issue,cards) {
   // Publish only generated files from an isolated checkout. Never stage a user's
   // source tree or force push over newer data.
@@ -139,7 +149,7 @@ export async function publishReader(output,origin,issue,cards) {
         await git('push','origin','HEAD:main');
       }
     }
-  } finally { await rm(temp,{recursive:true,force:true}); }
+  } finally { await cleanupCheckout(temp); }
 }
 
 if (import.meta.main) await main();

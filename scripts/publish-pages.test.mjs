@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canPublish, currentCards, matchesEdition, readPublishedFile } from './publish-pages.mjs';
+import { canPublish, cleanupCheckout, currentCards, matchesEdition, readPublishedFile } from './publish-pages.mjs';
 import { SourceHttpError } from '../dist/src/collectors/arxiv.js';
 
 const issue = '2026-12-21';
+test('a locked temporary checkout cannot replace a Git error or prevent live verification',async()=>{
+  const warnings=[];
+  const cleanup=()=>cleanupCheckout('checkout',async(path,options)=>{
+    assert.equal(path,'checkout');
+    assert(options.recursive && options.maxRetries > 0 && options.retryDelay > 0);
+    throw new Error('EBUSY');
+  },(...args)=>warnings.push(args));
+  await cleanup();
+  const pushError=new Error('git push failed');
+  await assert.rejects(async()=>{
+    try { throw pushError; } finally { await cleanup(); }
+  },e=>e===pushError);
+  assert.deepEqual(warnings.map(args=>args.slice(1)),[['checkout','EBUSY'],['checkout','EBUSY']]);
+});
+
 test('a temporary Pages timeout retries only the failed read and preserves HTTP status',async()=>{
   const url='https://example.github.io/ai-infra-news/inbox/';
   let calls=0;
