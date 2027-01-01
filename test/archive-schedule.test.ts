@@ -177,6 +177,36 @@ test('an interrupted first-edition recovery reuses its snapshot on retry',async 
   assert.equal(db.prepare('SELECT count(*) n FROM collection_supplement').get()?.n,0);
 });
 
+test('a cached quota rejection is reassessed from the saved manifest before scheduled publication', async t => {
+  const db = openDatabase(':memory:');
+  const directory = mkdtempDisposableSync(join(tmpdir(), 'stale-paper-review-'));
+  t.after(() => { db.close(); directory.remove(); });
+  const issue = '2026-12-18', window = issueWindow(issue);
+  const manifest = createDailyManifest(window, { coverage: [], records: [{
+    source: 'arxiv', scope: '2612.12345', externalId: '2612.12345', revisionKey: 'v1',
+    url: 'https://arxiv.org/abs/2612.12345v1', published: { precision: 'instant', utc: window.from }, submitted: null,
+    payload: { title: 'MLIR compiler', abstract: 'We use an MLIR compiler as a baseline.' },
+  }] });
+  const alias = manifest.collection.records[0].alias;
+  const common = { schemaVersion: 2, manifestHash: manifest.manifestHash, entries: [] };
+  writeJsonFile(join(directory.path, issue, 'manifest.json'), manifest);
+  writeJsonFile(join(directory.path, issue, 'assessment-initial.json'),
+    { ...common, paperExclusions: [{ alias, reason: '本批已有同类条目。' }] });
+  let runs = 0;
+  const result = await dailyTick(db, directory.path, new Date(issue + 'T13:43:00+08:00'), {}, {
+    async collect() { assert.fail('must reuse the saved source records'); },
+    async assess(value) {
+      assert.equal(readManifest(value).manifestHash, manifest.manifestHash);
+      runs++;
+      return { ...common, paperReviews: [{ alias, verdict: 'background', quote: 'MLIR compiler', reason: '仅作对照。' }] };
+    },
+    async enrich() {}, async sync() {},
+  });
+  assert.equal(result, 'no-edition');
+  assert.equal(runs, 1);
+  assert.equal(db.prepare('SELECT outcome FROM paper_decision').get()?.outcome, 'background');
+});
+
 for (const retryOnly of [false,true]) test((retryOnly?'retry worker':'workbench')+
   ' reviews committed arrivals immediately and drains arrivals during review without a clock tick',async t=>{
   const issue='2026-12-18', window=issueWindow(issue);

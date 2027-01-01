@@ -35,7 +35,7 @@
 <text x="108" y="65.9" fill="#132C42" font-size="28" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">AI Infra 日报</text>
 <rect x="306" y="38" width="2" height="37" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
 <text x="336" y="67.1" fill="#132C42" font-size="34" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">系统模块与调用依赖</text>
-<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2026-12-17      ·      01 / 04</text>
+<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2027-01-01      ·      01 / 04</text>
 <text x="49" y="118.5" fill="#334C61" font-size="21" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">箭头从调用方指向被调用方。实线表示模块调用，虚线表示回调、资源访问或部署。本地运行环境为 Node.js 24 和 TypeScript。</text>
 <rect x="48" y="147" width="1736" height="1.4" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
 <text x="48" y="192.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">01</text>
@@ -92,14 +92,14 @@
 <text x="502" y="461.5" fill="#03675F" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">模型接口与日报评估</text>
 <text x="502" y="493.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">app/llm-assessment.ts</text>
 <text x="502" y="529.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">调用日报服务获取候选与分组</text>
-<text x="502" y="555.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">按需复核论文，再按事件选稿</text>
+<text x="502" y="555.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">逐篇复核贡献，写稿并单篇重试</text>
 </g>
 <g data-node="rules">
 <rect x="948" y="421" width="366" height="153" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
 <rect x="949" y="441" width="5" height="26" rx="2" fill="#285683" stroke="none" stroke-width="1.6"/>
 <text x="970" y="461.5" fill="#285683" font-size="24" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">规则与证据校验</text>
 <text x="970" y="493.2" fill="#536A7D" font-size="17.5" font-family="Consolas, Liberation Mono, monospace" font-weight="400" text-anchor="start">paper-interests · paper-review</text>
-<text x="970" y="529.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">论文匹配、方向与引文校验</text>
+<text x="970" y="529.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">论文匹配、方向、引文与判重校验</text>
 <text x="970" y="555.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">news-policy 筛选和归并其他资讯</text>
 </g>
 <g data-node="config">

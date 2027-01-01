@@ -21,6 +21,7 @@ import { watchCatalog } from './watch-settings.js';
 import { trackedRepositories } from './repository-tracking.js';
 import { effectivePaperCategories } from './paper-subscriptions.js';
 import { paperDecisionWriter, reviewedPaper } from './paper-decisions.js';
+import { revisionCheck, revisionConflict } from './paper-exclusions.js';
 import { trackedRepository } from '../core/paper-code.js';
 import { quotedSocialSources } from './social-sources.js';
 import { createPaperEvidenceValidator } from './paper-evidence.js';
@@ -39,6 +40,7 @@ interface Selection {
   references?: string[];
   eventKind: RevisionDecision['eventKind'];
   eventId?: string;
+  newContribution?: string;
   topicId: string;
   title: string;
   reasonToRead: string;
@@ -274,7 +276,8 @@ function classifyPapers(records: Collection['records'], interests: ReturnType<ty
     const text = { title: String(record.payload.title ?? ''), abstract: String(record.payload.abstract ?? '') };
     const match = dailyPaperMatch(text, interests);
     matches.set(alias, match);
-    if (match.requiresReview) queue.push({ alias, ...text, topics: match.topics, terms: match.terms,
+    // A strict keyword hit is a retrieval decision, not a contribution verdict.
+    if (interests.enabled && match.eligible) queue.push({ alias, ...text, topics: match.topics, terms: match.terms,
       ...(match.crossSentence.length && { crossSentence: match.crossSentence }) });
   }
   return { matches, queue };
@@ -292,7 +295,7 @@ export function reviewDaily(value: unknown, limit: number | null, scope?: string
   for (const { alias, record } of scoped) {
     const title = String(record.payload.title || record.payload.text || record.externalId).replace(/\s+/g, ' ').slice(0, 220);
     const paperMatch = matches.get(alias);
-    const screened = paperMatch ? { ...paperMatch, rule: paperMatch.requiresReview ? 'paper-needs-review'
+    const screened = paperMatch ? { ...paperMatch, rule: paperInterests.enabled && paperMatch.eligible ? 'paper-needs-review'
       : paperMatch.eligible ? 'paper-in-scope' : 'paper-outside-interests' } : screenNews(record);
     if (!screened.eligible) {
       filtered.push({ alias, title, rule: screened.rule, reason: screened.reason });
@@ -336,7 +339,13 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
   const records = new Map(collection.records.map(item => [item.alias, item.record]));
   const { matches, queue } = classifyPapers(collection.records, paperInterests);
   const catalog = paperReviewCatalog(db, paperInterests);
-  const reviewed = validatePaperReviews(queue, assessment.paperReviews ?? [], catalog);
+  // Legacy assessments only reviewed weak matches. Every new automated
+  // assessment covers all matches. Validate every supplied decision either way.
+  const supplied = new Set(Array.isArray(assessment.paperReviews) ? assessment.paperReviews.map(r => r?.alias) : []);
+  const fullReview = assessment.schemaVersion === 2 && !!assessment.paperPolicyHash;
+  const checkRevision = fullReview && queue.length ? revisionCheck(db, window.until) : undefined;
+  const reviewed = validatePaperReviews(queue.filter(p => fullReview || matches.get(p.alias)!.requiresReview || supplied.has(p.alias)),
+    assessment.paperReviews ?? [], catalog);
   const validatePaper = createPaperEvidenceValidator(records.values());
   // A saved manifest may predate a change in tracking settings. Check the
   // current database before assessment and again when publishing the issue.
@@ -395,9 +404,10 @@ function publicationEntries(db: DatabaseSync, manifest: ReturnType<typeof readMa
     }
     if (primary.source === 'arxiv') {
       assert(entry.eventKind === 'paper' && eventId === 'arxiv:' + primary.externalId, 'Paper identity must match arXiv');
+      assert(!checkRevision || checkRevision(primary, entry.summary.versionDelta, entry.newContribution), revisionConflict);
       const match = matches.get(entry.primary)!;
       assert(match.eligible, 'Paper is outside configured interests: ' + match.reason);
-      if (match.requiresReview) assert(reviewed.get(entry.primary)?.verdict === 'direct', 'Paper lacks a positive contribution review');
+      if (match.requiresReview || reviewed.has(entry.primary)) assert(reviewed.get(entry.primary)?.verdict === 'direct', 'Paper lacks a positive contribution review');
       const reviewedTopic = reviewed.get(entry.primary)?.topicId;
       assert(!reviewedTopic || reviewedTopic === entry.topicId, '发布方向与论文复核结论不符');
       if (match.requiresReview && !reviewedTopic && assessment.schemaVersion === 2) {

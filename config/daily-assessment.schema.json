@@ -30,8 +30,11 @@
         "required": ["alias", "reason"],
         "properties": {
           "alias": { "type": "string" },
-          "reason": { "type": "string", "minLength": 1 }
-        }
+          "reason": { "type": "string", "minLength": 1 },
+          "duplicateOf": { "type": "string", "pattern": "^arxiv:[0-9]{4}\\.[0-9]{4,5}$" },
+          "sharedContribution": { "type": "string", "minLength": 32 }
+        },
+        "dependentRequired": { "duplicateOf": ["sharedContribution"], "sharedContribution": ["duplicateOf"] }
       }
     },
     "entries": {
@@ -45,6 +48,7 @@
           "references": { "type": "array", "items": { "type": "string" } },
           "eventKind": { "type": "string", "enum": ["paper", "release", "technical_update"] },
           "eventId": { "type": "string" },
+          "newContribution": { "type": "string", "minLength": 32 },
           "topicId": { "type": "string" },
           "title": { "type": "string" },
           "reasonToRead": { "type": "string" },

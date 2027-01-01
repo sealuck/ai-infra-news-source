@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { hash, readJson, writeJsonFile } from '../core/json.js';
 import { beijingDate, issueWindow } from '../core/time.js';
 import { root, transaction } from '../db/connection.js';
-import { collectDaily, configuredSources, createDailyManifest, publishSupplement, readManifest, registerDailyCandidates,
+import { collectDaily, configuredSources, createDailyManifest, prepareDailyPublication, publishSupplement, readManifest, registerDailyCandidates,
   reviewDaily, publishDaily } from './daily.js';
 import { assessDailyWithLlm } from './llm-assessment.js';
 import { loadPaperInterests } from './paper-interests.js';
@@ -85,10 +85,21 @@ export async function dailyTick(db: DatabaseSync, directory: string, now: Date, 
   if (latest() > until) return 'newer';
   async function assess(value: unknown, name: string) {
     const audit = file('review-' + name);
-    if (!existsSync(audit)) writeJsonFile(audit,reviewDaily(value,null,undefined,loadPaperInterests(db)));
     const target = file('assessment-' + name);
-    if (!existsSync(target)) writeJsonFile(target,await ops.assess(value,target + '.progress'));
-    return readJson(target);
+    if (existsSync(target)) {
+      try {
+        const saved = readJson(target);
+        prepareDailyPublication(db, value, saved);
+        return saved;
+      } catch (error) {
+        if (!(error instanceof SyntaxError || error instanceof assert.AssertionError)) throw error;
+        console.warn('旧评审未通过当前规则校验，使用原采集清单重新评审。');
+      }
+    }
+    writeJsonFile(audit,reviewDaily(value,null,undefined,loadPaperInterests(db)));
+    const result = await ops.assess(value,target + '.progress');
+    writeJsonFile(target,result);
+    return result;
   }
 
   const first = file('manifest');

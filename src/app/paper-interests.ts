@@ -68,6 +68,12 @@ export function loadPaperInterests(db?: DatabaseSync): PaperInterests {
         ...(references?.length ? { references } : {}) });
     }
     value.topics = [...topics.values()];
+    // Local distributed subscriptions share the existing news category.
+    // A display category alone must not opt other workbenches into it.
+    if (!value.topicRoots.includes('distributed') &&
+      value.topics.some(t => t.enabled && (t.id === 'distributed' || t.id.startsWith('distributed/')))) {
+      value.topicRoots.push('distributed');
+    }
     if (!value.topicRoots.includes(setupPaperTopic)
       && [...topics.keys()].some(id => id === setupPaperTopic || id.startsWith(setupPaperTopic + '/'))) {
       value.topicRoots.push(setupPaperTopic);

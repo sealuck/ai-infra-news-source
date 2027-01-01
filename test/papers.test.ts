@@ -1812,14 +1812,20 @@ test('detect an unusually small v1 cohort only with enough comparable history', 
   assert.ok(!lowFirstVersions(1, [5, 4, 6]));
 });
 
-test('record explicit editorial omissions without treating an unexplained omission as a rejection', t => {
+test('a substantiated negative review closes only its own paper, an unsupported duplicate does not', t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const records = ['2611.11221', '2611.11222'].map(id => record(id, 'MLIR Compiler', 'We introduce an MLIR compiler.'));
   const manifest = createDailyManifest(window, { records, coverage: [] });
   const [{ alias, record: paper }, other] = manifest.collection.records;
   const assessment = { schemaVersion: 2, manifestHash: manifest.manifestHash, entries: [],
-    paperExclusions: [{ alias, reason: '重复报道。' }] };
+    paperReviews: [{ alias, verdict: 'background', reason: '仅使用编译器测算能耗。', quote: 'MLIR Compiler' }] };
+  assert.throws(() => publishDaily(db, manifest, { ...assessment, paperReviews: [],
+    paperExclusions: [{ alias, reason: '重复报道。' }] }), /重复论文/);
+  assert.throws(() => publishDaily(db, manifest, { ...assessment, paperReviews: [],
+    paperPolicyHash: reviewDaily(manifest, null).paperPolicy.hash }), /尚未逐篇复核/);
+  assert.throws(() => publishDaily(db, manifest, { ...assessment,
+    paperReviews: [{ ...assessment.paperReviews[0], reason: '与已选论文方向相近。' }] }), /不能在贡献复核/);
   assert.throws(() => publishDaily(db, manifest, { ...assessment, paperExclusions: [{ alias: 'bad', reason: '其他' }] }));
   publishDaily(db, manifest, assessment);
   const skip = reviewedPaper(db, loadPaperInterests(db), window.issue);

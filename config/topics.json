@@ -12,6 +12,18 @@
     "paperScope": "多层中间表示、方言及其变换。"
   },
   {
+    "id": "compiler/pgo",
+    "parentId": "compiler",
+    "label": "性能剖析引导优化（PGO）",
+    "paperScope": "利用程序运行剖析数据指导编译或二进制优化，包含采样、插桩、性能迁移和训练负载代表性评估。排除同名的位姿图优化。"
+  },
+  {
+    "id": "compiler/hls",
+    "parentId": "compiler",
+    "label": "高层次综合（HLS）",
+    "paperScope": "从高层程序综合硬件，关注综合指令搜索、调度、流水线、资源映射及综合反馈。排除同名的流媒体协议。"
+  },
+  {
     "id": "compiler/codegen",
     "parentId": "compiler",
     "label": "算子代码生成",
@@ -34,6 +46,18 @@
     "parentId": "compiler",
     "label": "调度与流水",
     "paperScope": "训练或推理的算子执行计划、计算复用、工作划分、访存与通信重叠、流水化。"
+  },
+  {
+    "id": "compiler/hw-schedule",
+    "parentId": "compiler",
+    "label": "算子负载划分与硬件感知调度",
+    "paperScope": "加速器算子如何在计算引擎、物理核心、线程块或线程束之间划分工作并调度执行，包括开销建模和并行度选择。集群任务调度和请求路由另行判断。"
+  },
+  {
+    "id": "compiler/ascend",
+    "parentId": "compiler",
+    "label": "昇腾算子优化",
+    "paperScope": "面向昇腾 NPU 的算子实现、生成、调优及专项评测，包括 Ascend C、CANN、分块、核内流水和数据搬运。无需跨卡通信，仅在昇腾上运行应用不算。"
   },
   {
     "id": "compiler/lowering",
@@ -69,9 +93,52 @@
     "label": "分布式与通信"
   },
   {
+    "id": "distributed/parallel",
+    "parentId": "distributed",
+    "label": "并行策略",
+    "paperScope": "跨设备的张量、流水线、序列、上下文和混合并行策略，关注任务划分、流水气泡与负载均衡。仅用多卡验证模型不算。"
+  },
+  {
+    "id": "distributed/sharding",
+    "parentId": "distributed",
+    "label": "自动并行与张量分片",
+    "paperScope": "张量或计算图如何分片、重分片，编译器和运行时如何选择设备网格、搜索并行策略并插入通信。排除无关的数据库分片。"
+  },
+  {
+    "id": "distributed/moe",
+    "parentId": "distributed",
+    "label": "MoE 专家并行",
+    "paperScope": "MoE 专家跨设备部署、复制与迁移、负载均衡、token 分发和结果合并。仅改变模型路由精度或单卡算子不算。"
+  },
+  {
+    "id": "distributed/collectives",
+    "parentId": "distributed",
+    "label": "集合通信",
+    "paperScope": "跨设备集合通信算法、通信库、拓扑调度和正确性验证，包括 AllReduce、AllGather、ReduceScatter、All-to-All 和单机模拟多卡通信的测试系统。"
+  },
+  {
     "id": "distributed/overlap",
     "parentId": "distributed",
-    "label": "计算通信重叠"
+    "label": "计算通信重叠",
+    "paperScope": "跨设备通信与计算的重叠、融合和流水调度，关注通信开销如何被隐藏。仅有单卡内算子并发不算。"
+  },
+  {
+    "id": "distributed/training",
+    "parentId": "distributed",
+    "label": "分布式训练",
+    "paperScope": "分布式训练中的数据并行、参数或优化器状态分片、梯度同步、容错与集群效率。只用分布式训练作实验设置不算。"
+  },
+  {
+    "id": "distributed/serving",
+    "parentId": "distributed",
+    "label": "分布式推理",
+    "paperScope": "跨设备的推理服务、预填充与解码分离、注意力与专家分离、请求路由和 KV 缓存迁移。单设备缓存优化归推理服务。"
+  },
+  {
+    "id": "distributed/ascend",
+    "parentId": "distributed",
+    "label": "昇腾分布式系统",
+    "paperScope": "昇腾 NPU 集群、超节点互联、通信库、跨卡执行与训练或推理系统的实现及实测。仅把昇腾作为实验硬件不算。"
   },
   {
     "id": "hardware",

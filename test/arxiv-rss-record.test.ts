@@ -83,8 +83,16 @@ test('RSS assessment checks author history and versioned award evidence, then pu
       problem: '编译问题。', approach: '多层中间表示。', contributions: ['新编译方案。'],
       results: [{ result: '摘要未报告实测结果。', conditions: '实验条件待核实。' }] } };
   const options = llmSettings({ AI_NEWS_LLM_MODEL: 'fixture', AI_NEWS_LLM_BASE_URL: 'http://127.0.0.1:1' });
-  const { assessment } = await assessDailyWithLlm(db, manifest, options, async () =>
-    Response.json({ choices: [{ message: { content: JSON.stringify({ entries: [entry] }) } }] }));
+  const { assessment } = await assessDailyWithLlm(db, manifest, options, async (_, init) => {
+    const data = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+    const draft = data.papers ? {
+      paperReviews: data.papers.map(({ alias }: { alias: string }) => ({
+        alias, choice: 'compiler/mlir', quoteIndex: 0, reason: '直接改进 MLIR 编译器。',
+      })),
+    } : { entries: [entry] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] });
+  });
+  assert.deepEqual(assessment.paperReviews.map(r => [r.alias, r.verdict, r.topicId]), [[primary, 'direct', 'compiler/mlir']]);
   assert.ok(requests.some(request => request.startsWith('https://api.openalex.org/works/')));
   assert.ok(requests.includes('https://arxiv.org/html/' + row.id));
   assert.deepEqual(assessment.entries[0].summary.authorAwards?.map(award => award.name), ['Zhe Zhou']);

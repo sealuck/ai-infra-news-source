@@ -19,7 +19,7 @@
 <text x="108" y="65.9" fill="#132C42" font-size="28" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">AI Infra 日报</text>
 <rect x="306" y="38" width="2" height="37" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
 <text x="336" y="67.1" fill="#132C42" font-size="34" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">数据采集与元数据核验</text>
-<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2026-12-17      ·      02 / 04</text>
+<text x="1784" y="61.1" fill="#536A7D" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="end">2027-01-01      ·      02 / 04</text>
 <text x="49" y="118.5" fill="#334C61" font-size="21" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">daily.ts 中的 collectDaily 调用 scanDaily。论文由 collectInterestPapers 汇集，非论文记录也会提供论文链接。箭头表示数据去向。</text>
 <rect x="48" y="147" width="1736" height="1.4" rx="0" fill="#C9D6DF" stroke="none" stroke-width="1.6"/>
 <text x="48" y="191.1" fill="#9A4231" font-size="20" font-family="Consolas, Liberation Mono, monospace" font-weight="700" text-anchor="start">01</text>
@@ -74,10 +74,10 @@
 <text x="682" y="363.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">每组独立匹配关键词与可选语境词</text>
 <text x="682" y="398.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">标题排除词、算子证据要求在本地执行</text>
 <text x="682" y="433.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start"></text>
-<text x="682" y="468.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">严格命中或待复核都可以成为候选</text>
+<text x="682" y="468.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">严格命中和补充命中都可以成为候选</text>
 <text x="682" y="503.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">无可用线索的预览在此过滤</text>
 <text x="682" y="538.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start"></text>
-<text x="682" y="573.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">不调用模型，筛选规则详见第 3 页。</text>
+<text x="682" y="573.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">此处不调用模型，逐篇复核详见第 3 页。</text>
 </g>
 <g data-node="merge">
 <rect x="660" y="714" width="512" height="182" rx="12" fill="#FFFFFF" stroke="#C9D6DF" stroke-width="1.6"/>
@@ -175,7 +175,7 @@
 <text x="74" y="1310.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">日期和链接</text>
 <text x="300" y="1310.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">预览日期等于窗口起始日的 UTC 日期加 4 分。存在链接来源加 1 分，多个链接不重复累加。</text>
 <text x="74" y="1345.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">示例</text>
-<text x="300" y="1345.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">某论文在贡献句命中，来自关注作者，预览日期符合条件且含链接。核验优先分为 8 + 10 + 4 + 1 = 23，仍需通过复核或选稿。</text>
+<text x="300" y="1345.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">某论文在贡献句命中，来自关注作者，预览日期符合条件且含链接。核验优先分为 8 + 10 + 4 + 1 = 23，仍需逐篇复核技术贡献。</text>
 <text x="74" y="1380.9" fill="#98442F" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="700" text-anchor="start">时间例外</text>
 <text x="300" y="1380.9" fill="#334C61" font-size="19.5" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-weight="400" text-anchor="start">当期 RSS 标为 new、版本为 v1 且提交不晚于公告时，允许早于回看下限。未来提交仍会被排除。</text>
 </svg>
